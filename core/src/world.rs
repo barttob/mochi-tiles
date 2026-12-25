@@ -74,6 +74,22 @@ impl World {
         (!world.desks.is_empty()).then_some(world)
     }
 
+    /// Goes by other settings from now on. What differs from those before is for every screen; a layout that the user
+    /// chose for one screen stays while the settings' is the same.
+    pub fn follow(&mut self, config: &Config) {
+        let old = std::mem::replace(&mut self.layout, config.layout.clone());
+        self.gaps = config.gaps.clone();
+        let master = *config.layout.master.get_ref();
+        for desk in &mut self.desks {
+            if old.default != config.layout.default {
+                desk.workspace.layout = config.layout.default;
+            }
+            if *old.master.get_ref() != master {
+                desk.workspace.master = master / 100.0;
+            }
+        }
+    }
+
     pub fn desks(&self) -> &[Desk] {
         &self.desks
     }
@@ -265,12 +281,21 @@ impl World {
 
     pub fn toggle_floating(&mut self) {
         let Some(id) = self.focused() else { return };
-        let (here, room) = self.here();
-        let floated = here.floats(id);
-        here.toggle_floating(id, &room);
-        if let Some(place) = floated {
-            self.find_room(self.current, id, place);
+        if !self.is_floating(id) {
+            let (here, room) = self.here();
+            here.toggle_floating(id, &room);
+        } else {
+            self.tile(id);
         }
+    }
+
+    /// Has a floating window be tiled. False when there is no room, and it floats on.
+    pub fn tile(&mut self, id: Id) -> bool {
+        let Some(at) = self.desk_of(id) else { return true };
+        let (workspace, room) = self.desk(at);
+        let Some(place) = workspace.floats(id) else { return true };
+        workspace.toggle_floating(id, &room);
+        self.find_room(at, id, place)
     }
 
     pub fn toggle_fullscreen(&mut self) {
@@ -591,5 +616,20 @@ mod tests {
         assert_eq!((w.smallest(1), w.smallest(2)), ((600, 0), (0, 0)));
         w.toggle_floating();
         assert!(w.is_floating(12), "there is still no room for it");
+    }
+
+    #[test]
+    fn other_settings_change_only_what_differs_in_them() {
+        let mut w = World::new(vec![screen("A", 0, 0, 1000, 700, 1.0)], &Config::default()).unwrap();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::default(), false);
+        w.set_layout(Layout::Master);
+        w.follow(&Config::parse("[gaps]\ninner = 20\nouter = 0").unwrap());
+        assert_eq!(w.current().workspace.layout, Layout::Master, "the user chose it");
+        assert_eq!(at(&w, 2).x - at(&w, 1).right(), 20);
+        w.follow(&Config::parse("[gaps]\ninner = 0\nouter = 0\n[layout]\nmaster = 40").unwrap());
+        assert_eq!(at(&w, 1).width, 400);
+        w.follow(&Config::parse("[layout]\ndefault = 'monocle'\nmaster = 40").unwrap());
+        assert_eq!(at(&w, 1), at(&w, 2));
     }
 }

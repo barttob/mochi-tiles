@@ -43,6 +43,12 @@ pub struct Wanted {
     pub borders: Vec<(Id, Colour)>,
 }
 
+enum Job {
+    Arrange(Wanted),
+    /// Windows that are nobody's to move any more go back to where they were before the first time.
+    Release(Vec<Id>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MoverNews {
     /// The window was asked for `asked` and is at `got` for good: the same, unless its program wants otherwise.
@@ -52,14 +58,14 @@ pub enum MoverNews {
 }
 
 pub struct Mover {
-    wanted: Option<Sender<Wanted>>,
+    jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Mover {
     /// Starts the thread once the keeper watches; fails when it does not. News wake `waker`.
     pub fn start(state: PathBuf, waker: Waker) -> Result<(Self, Receiver<MoverNews>), String> {
-        let (tell_wanted, wanted) = mpsc::channel();
+        let (tell_job, jobs) = mpsc::channel();
         let (tell, news) = mpsc::channel();
         let (ready, started) = mpsc::channel();
         let run = move || {
@@ -69,17 +75,26 @@ impl Mover {
             };
             let _ = ready.send(Ok(()));
             // Dropping the way back at the end puts every window back.
-            Run { way_back, asked: HashMap::new(), coloured: HashMap::new(), news: tell, waker }.run(&wanted);
+            Run { way_back, asked: HashMap::new(), coloured: HashMap::new(), news: tell, waker }.run(&jobs);
         };
         let thread = thread::Builder::new().name("tiles-mover".into()).spawn(run).map_err(|error| error.to_string())?;
         started.recv().map_err(|_| "the mover did not start")??;
-        Ok((Self { wanted: Some(tell_wanted), thread: Some(thread) }, news))
+        Ok((Self { jobs: Some(tell_job), thread: Some(thread) }, news))
     }
 
     /// Has the windows be like this. Never waits.
     pub fn arrange(&self, wanted: Wanted) {
-        if let Some(to) = &self.wanted {
-            let _ = to.send(wanted);
+        self.send(Job::Arrange(wanted));
+    }
+
+    /// Puts these windows back and forgets them, until they are named in `arrange` again. Never waits.
+    pub fn release(&self, windows: Vec<Id>) {
+        self.send(Job::Release(windows));
+    }
+
+    fn send(&self, job: Job) {
+        if let Some(to) = &self.jobs {
+            let _ = to.send(job);
         }
     }
 }
@@ -87,7 +102,7 @@ impl Mover {
 impl Drop for Mover {
     /// Waits until every window is back.
     fn drop(&mut self) {
-        self.wanted = None;
+        self.jobs = None;
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -115,23 +130,41 @@ struct Run {
 }
 
 impl Run {
-    fn run(mut self, wanted: &Receiver<Wanted>) {
+    fn run(mut self, jobs: &Receiver<Job>) {
         loop {
             let due = self.asked.values().filter_map(|asked| asked.due).min();
             let next = match due {
-                Some(due) => wanted.recv_timeout(due.saturating_duration_since(Instant::now())),
-                None => wanted.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
+                None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match next {
-                // Only the newest counts.
                 Ok(first) => {
-                    let Wanted { places, borders } = wanted.try_iter().last().unwrap_or(first);
-                    self.bring(places);
-                    self.colour(borders);
+                    let mut newest = None;
+                    for job in std::iter::once(first).chain(jobs.try_iter()) {
+                        match job {
+                            Job::Arrange(wanted) => newest = Some(wanted),
+                            Job::Release(windows) => self.release(&windows),
+                        }
+                    }
+                    if let Some(Wanted { places, borders }) = newest {
+                        self.bring(places);
+                        self.colour(borders);
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => self.look(),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+        }
+    }
+
+    fn release(&mut self, windows: &[Id]) {
+        for id in windows {
+            self.asked.remove(id);
+            self.coloured.remove(id);
+        }
+        let windows: Vec<WindowId> = windows.iter().map(|id| WindowId::from_raw(*id)).collect();
+        if let Err(error) = self.way_back.release(&windows) {
+            eprintln!("mochi-tiles: {error}");
         }
     }
 

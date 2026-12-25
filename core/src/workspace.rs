@@ -57,6 +57,11 @@ impl Workspace {
         self.recent.contains(&id) || self.minimised.iter().any(|(other, _)| *other == id)
     }
 
+    /// Every window known here, the minimised ones last.
+    pub fn all(&self) -> impl Iterator<Item = Id> + '_ {
+        self.recent.iter().copied().chain(self.minimised.iter().map(|(id, _)| *id))
+    }
+
     /// Where the window floats; None for tiled ones and those not in sight.
     pub fn floats(&self, id: Id) -> Option<Rect> {
         self.floating.iter().find(|(other, _)| *other == id).map(|(_, place)| *place)

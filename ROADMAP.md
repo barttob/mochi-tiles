@@ -66,7 +66,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
       ([0011](docs/decisions/0011-room.md))
 - [x] `why`: what decided about each open window, the one in front first
 - [ ] Snap (the shell's) and Windows' own snapping do not fight with it (`docs/mochi.md`)
-- [ ] `tiles.toml` is followed while running, with a template written on the first start
+- [x] `tiles.toml` is followed while running, with a template written on the first start
+      ([0012](docs/decisions/0012-settings.md))
 
 ### Done when
 - [ ] The 20 programs of phase 0 behave, on two screens with different scales

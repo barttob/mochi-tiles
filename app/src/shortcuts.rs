@@ -20,10 +20,24 @@ pub struct Shortcuts {
 
 impl Shortcuts {
     pub fn register(window: Window, shortcuts: Vec<(Hotkey, Command)>) -> Self {
-        let all = shortcuts.into_iter().map(|(key, command)| (key, command, false)).collect();
-        let mut shortcuts = Self { window, all, held: Vec::new() };
-        shortcuts.set_paused(false);
-        shortcuts
+        let mut all = Self { window, all: Vec::new(), held: Vec::new() };
+        all.replace(shortcuts, false);
+        all
+    }
+
+    /// Has these instead of those there were.
+    pub fn replace(&mut self, shortcuts: Vec<(Hotkey, Command)>, paused: bool) {
+        if self.all.iter().map(|(key, command, _)| (*key, *command)).eq(shortcuts.iter().copied()) {
+            return;
+        }
+        self.let_go();
+        self.all = shortcuts.into_iter().map(|(key, command)| (key, command, false)).collect();
+        self.set_paused(paused);
+    }
+
+    fn let_go(&self) {
+        let ours = self.all.iter().enumerate().filter(|(_, (.., ours))| *ours);
+        ours.for_each(|(id, _)| hotkey::unregister(&self.window, id as i32));
     }
 
     /// Takes every shortcut, or while `paused` only those that work then, and lets go of the others. Says which another
@@ -70,7 +84,6 @@ impl Shortcuts {
 
 impl Drop for Shortcuts {
     fn drop(&mut self) {
-        let ours = self.all.iter().enumerate().filter(|(_, (.., ours))| *ours);
-        ours.for_each(|(id, _)| hotkey::unregister(&self.window, id as i32));
+        self.let_go();
     }
 }

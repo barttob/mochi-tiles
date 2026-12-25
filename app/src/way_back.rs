@@ -111,6 +111,19 @@ impl WayBack {
         Ok(taken)
     }
 
+    /// Puts some windows back for good, and forgets those that are back. May wait for their programs, as `restore` does.
+    pub fn release(&mut self, windows: &[WindowId]) -> Result<(), String> {
+        let mut saved = self.saved.clone();
+        let is_one = |was: &mut Was| windows.contains(&WindowId::from_raw(was.id));
+        let ours: Vec<Was> = saved.windows.extract_if(.., is_one).filter(state::is_there).collect();
+        saved.windows.extend(put_back(ours));
+        if saved != self.saved {
+            write(&self.state, &saved)?;
+            self.saved = saved;
+        }
+        Ok(())
+    }
+
     pub fn keeper(&self) -> u32 {
         self.keeper.id()
     }

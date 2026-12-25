@@ -45,7 +45,7 @@ Without `--only`, `start` tiles the windows of every program.
 
 Should a window ever get lost, `mochi-tiles restore` puts back every one that Mochi Tiles has changed.
 
-Its settings are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)). Colours, corners and motion are Mochi
+Its settings are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)), and what you save there applies at once. Colours, corners and motion are Mochi
 Shell's: change them there.
 
 ## For developers

@@ -14,7 +14,8 @@ next and `docs/decisions/` why things are as they are.
 **What works now:** the rules (dwindle, master and monocle layouts, workspaces, floating windows, focus by direction, gaps, window
 rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windows that are open; `render`, which draws the
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
-`quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`;
+`quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`,
+and it follows `tiles.toml` while it runs;
 `why`, which says what decided about each window.
 Everything else is in the ROADMAP.
 
@@ -65,7 +66,7 @@ window events, hotkeys, pipe ──News──▶ Controller ──▶ World (pur
 
 | Path | What |
 | --- | --- |
-|`app/`|`mochi-tiles.exe`: arguments, `resident.rs` (`start`, `quit`), `shortcuts.rs`, `mover.rs`, `found.rs`, `plan`, `why`, `render`, `check`, `restore`, the keeper, `crash-test`, icon and manifest|
+|`app/`|`mochi-tiles.exe`: arguments, `resident.rs` (`start`, `quit`), `shortcuts.rs`, `mover.rs`, `found.rs`, `plan`, `why`, `settings.rs`, `render`, `check`, `restore`, the keeper, `crash-test`, icon and manifest|
 |`core/`|`tiles-core`: `tree.rs` (dwindle), `layout.rs` (layouts, the room there is, neighbours), `why.rs` (reasons in words), `workspace.rs`, `world.rs` (every screen and window), `command.rs` (names and default shortcuts), `config.rs`, `way_back.rs` (what is written down)|
 |`windows/`|`tiles-windows`: this project's own Windows calls: `state.rs` (what a window is like, making it so again), `hiding.rs`, `cloak.rs`, `limits.rs` (the sizes a window takes), `moves.rs`|
 | `look/` | `mochi-look`: Mochi's theme, live |

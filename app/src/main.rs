@@ -11,6 +11,7 @@ mod mover;
 mod plan;
 mod render;
 mod resident;
+mod settings;
 mod shortcuts;
 mod view;
 mod way_back;
@@ -20,7 +21,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use args::Role;
-use tiles_core::config::Config;
 
 fn main() -> ExitCode {
     mochi_windows::system::attach_parent_console();
@@ -32,11 +32,11 @@ fn main() -> ExitCode {
         }
     };
     let done = match role {
-        Role::Plan(options) => settings(options.config.clone()).and_then(|config| plan::run(&options, &config)),
-        Role::Why { program, config } => why::run(program.as_deref(), || settings(config)),
+        Role::Plan(options) => settings::read(options.config.clone()).and_then(|config| plan::run(&options, &config)),
+        Role::Why { program, config } => why::run(program.as_deref(), || settings::read(config)),
         Role::Render(options) => render::run(&options),
-        Role::Check { config } => settings(config).map(|_| println!("ok")),
-        Role::Start { config, only } => settings(config).and_then(|config| resident::start(config, only)),
+        Role::Check { config } => settings::read(config).map(|_| println!("ok")),
+        Role::Start { config, only } => resident::start(config, only),
         Role::Quit => {
             resident::quit().map(|ran| println!("{}", if ran { "every window is back" } else { "it does not run" }))
         }
@@ -78,17 +78,4 @@ fn restore(state: Option<PathBuf>) -> Result<(), String> {
         return Ok(());
     }
     Err(format!("{} did not come back, because their program hangs or runs as administrator; try again", done.left))
-}
-
-/// The settings in `path`, or in %APPDATA%\MochiTiles\tiles.toml, which need not exist.
-fn settings(path: Option<PathBuf>) -> Result<Config, String> {
-    let own = || Some(PathBuf::from(std::env::var_os("APPDATA")?).join("MochiTiles").join("tiles.toml"));
-    let named = path.is_some();
-    let Some(path) = path.or_else(own) else { return Ok(Config::default()) };
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Config::parse(text.trim_start_matches('\u{feff}'))
-            .map_err(|error| format!("{} line {}: {}", path.display(), error.line, error.message)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !named => Ok(Config::default()),
-        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
-    }
 }

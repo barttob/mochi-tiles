@@ -8,7 +8,7 @@ something is not listed here, Mochi Tiles does not do it.
 | What | Why |
 | --- | --- |
 | The titles, programs and places of open windows, when you run `plan`, `why` or `start` | to say or decide where they go. `plan` and `why` print them; those of `plan` are drawn into the picture if you ask for one (program names only), and kept nowhere |
-| `%APPDATA%\MochiTiles\tiles.toml` | your settings |
+| `%APPDATA%\MochiTiles\tiles.toml` | your settings; read again whenever it changes while `start` runs |
 | Mochi Shell's `mochi.toml`, your wallpaper, Windows' dark mode and accent colour | to look the same |
 
 ## What it keeps
@@ -19,5 +19,5 @@ something is not listed here, Mochi Tiles does not do it.
 | `keeper.log` beside it: a line for each crash, with how many windows came back | to find out what went wrong |
 | `windows.broken` beside it, if `windows.state` was damaged | the same |
 
-Only `start` changes windows, and so writes these. `crash-test` keeps its own in the temporary folder and deletes them. Beyond that
+Only `start` changes windows, and so writes these. The first one also writes `tiles.toml`, with every option in it and all switched off. `crash-test` keeps its own in the temporary folder and deletes them. Beyond that
 it writes only the pictures you ask for.

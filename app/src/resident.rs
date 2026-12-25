@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -22,18 +23,18 @@ use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{appbar, system, tiles};
 use tiles_core::Id;
 use tiles_core::command::Command;
-use tiles_core::config::{Config, Treat};
+use tiles_core::config::{Config, Treat, is_news};
 use tiles_core::tree::Axis;
 use tiles_core::why::Reason;
 use tiles_core::world::World;
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
-use crate::found::{examine, screens};
+use crate::found::{compare, examine, screens};
 use crate::mover::{Colour, Mover, MoverNews, Place, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
-use crate::way_back;
 use crate::why::{self, Known};
+use crate::{settings, way_back};
 
 /// Looks at windows that moved, once they have been still for `STILL`.
 const LOOK: usize = 1;
@@ -53,8 +54,8 @@ const ANSWER: Duration = Duration::from_millis(500);
 const BUSY: Duration = Duration::from_secs(2);
 const BACK: Duration = Duration::from_secs(10);
 
-/// Runs until `quit` is asked for, with `only` for the windows of that program.
-pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
+/// Runs until `quit` is asked for, by the settings in a file, with `only` for the windows of that program.
+pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), String> {
     let heard = Rc::new(Heard::default());
     let run: Rc<RefCell<Option<Run>>> = Rc::default();
     let on_event = run.clone();
@@ -95,6 +96,13 @@ pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
     })?;
     system::quit_on_console_close(main);
 
+    let (tell, changes) = mpsc::channel();
+    let waker = window.waker();
+    let on_change = move |config| {
+        let _ = tell.send(config);
+        waker.wake();
+    };
+    let (config, _file) = settings::follow(settings, on_change)?;
     let monitors = monitors::all();
     let world = World::new(screens(&monitors), &config).ok_or("there is no screen")?;
     let (mover, news) = Mover::start(way_back::default_state()?, window.waker())?;
@@ -109,6 +117,8 @@ pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
     });
     *run.borrow_mut() = Some(Run {
         config,
+        changes,
+        mistake: None,
         only,
         world,
         monitors,
@@ -177,8 +187,9 @@ impl Borders {
 }
 
 /// Has Mochi Shell show a few words for a moment, if it runs. Never waits.
-fn show(text: &'static str) {
-    let ask = move || pipe::send(&format!("run blob.peek {text}"), ANSWER);
+fn show(text: &str) {
+    let line = format!("run blob.peek {text}");
+    let ask = move || pipe::send(&line, ANSWER);
     // Without the shell nobody shows it, which is no loss.
     let _ = thread::Builder::new().name("tiles-show".into()).spawn(ask);
 }
@@ -254,6 +265,10 @@ impl Heard {
 
 struct Run {
     config: Config,
+    /// The settings each time their file changed, or what is wrong with it.
+    changes: Receiver<Result<Config, String>>,
+    /// What is wrong with it now. Until it is right the settings before that stay.
+    mistake: Option<String>,
     only: Option<String>,
     world: World,
     monitors: Vec<Monitor>,
@@ -397,8 +412,13 @@ impl Run {
             let changed = std::mem::take(&mut *self.heard.changed.borrow_mut());
             let news: Vec<MoverNews> = self.news.try_iter().collect();
             self.borders = self.looks.try_iter().last().or(self.borders);
-            if changed.is_empty() && news.is_empty() {
+            // Only the last counts: it is what the file says now.
+            let settings = self.changes.try_iter().last();
+            if changed.is_empty() && news.is_empty() && settings.is_none() {
                 break;
+            }
+            if let Some(settings) = settings {
+                self.follow(settings);
             }
             changed.into_iter().for_each(|id| self.look_at(id));
             for news in news {
@@ -430,6 +450,71 @@ impl Run {
         }
     }
 
+    fn forget(&mut self, id: Id) {
+        self.world.close(id);
+        self.settled.remove(&id);
+        self.strays.remove(&id);
+        self.reasons.remove(&id);
+    }
+
+    /// Goes by other settings. Windows for which they say the same as before stay as they are, whatever became of them.
+    fn follow(&mut self, settings: Result<Config, String>) {
+        let new = match settings {
+            Ok(config) => config,
+            Err(error) => {
+                if self.mistake.as_ref() != Some(&error) {
+                    eprintln!("mochi-tiles: {error}");
+                    show(&error.replace(['\r', '\n'], " "));
+                }
+                self.mistake = Some(error);
+                return;
+            }
+        };
+        self.mistake = None;
+        if new == self.config {
+            return;
+        }
+        self.shortcuts.replace(new.shortcuts(), self.paused);
+        self.world.follow(&new);
+        let old = std::mem::replace(&mut self.config, new);
+        let all: Vec<Id> = self.world.desks().iter().flat_map(|desk| desk.workspace.all()).collect();
+        let mut released = Vec::new();
+        for id in all {
+            let window = WindowId::from_raw(id);
+            let Some([was, now]) = compare(window, &old, &self.config) else { continue };
+            if !is_news(was, now) {
+                // The rule may be in another line.
+                if let Some(reason @ Reason::Rule(_)) = self.reasons.get_mut(&id) {
+                    *reason = now.1;
+                }
+                continue;
+            }
+            // A minimised one is new when it comes back.
+            if now.0 == Treat::Ignore || !self.world.in_sight(id) {
+                self.forget(id);
+                if now.0 == Treat::Ignore {
+                    released.push(id);
+                }
+                continue;
+            }
+            let mut reason = now.1;
+            if now.0 == Treat::Tile {
+                if !self.world.tile(id) {
+                    reason = Reason::NoRoom;
+                }
+            } else if let Some(place) = placement::frame(window).filter(|_| !self.world.is_floating(id)) {
+                self.world.float(id, place);
+            }
+            self.strays.remove(&id);
+            self.reasons.insert(id, reason);
+        }
+        if !released.is_empty() {
+            self.mover.release(released);
+        }
+        // Those that were left alone may be ours now.
+        self.look_at_all();
+    }
+
     fn why(&self) -> Fields {
         let known = Known {
             config: &self.config,
@@ -441,7 +526,10 @@ impl Run {
                 placement::frame(WindowId::from_raw(id)).is_some_and(|place| self.covers_a_screen(id, &place))
             },
         };
-        why::answer(&known, self.paused.then_some("Mochi Tiles is paused and moves nothing."))
+        let paused = self.paused.then(|| "Mochi Tiles is paused and moves nothing.".to_string());
+        let mistake = self.mistake.as_ref().map(|error| format!("{error}\nThe settings before that are in use."));
+        let note: Vec<String> = paused.into_iter().chain(mistake).collect();
+        why::answer(&known, (!note.is_empty()).then(|| note.join("\n")).as_deref())
     }
 
     /// Tells the world what is true of a window now.
@@ -465,10 +553,7 @@ impl Run {
                     }
                 }
                 _ => {
-                    self.world.close(id);
-                    self.settled.remove(&id);
-                    self.strays.remove(&id);
-                    self.reasons.remove(&id);
+                    self.forget(id);
                     self.heard.named.borrow_mut().remove(&id);
                 }
             }

@@ -1,7 +1,17 @@
 # tiles.toml
 
-`%APPDATA%\MochiTiles\tiles.toml`. Without it, the defaults apply. `mochi-tiles check` says what is wrong with it, and in which
-line; `tiles_core::config::TEMPLATE` has every option at its default.
+`%APPDATA%\MochiTiles\tiles.toml`. The first `mochi-tiles start` writes it, with every option at its default and switched off. Without
+it, the defaults apply.
+
+**Saved changes apply at once.** A mistake changes nothing: the settings before it stay in use, and the mistake is shown with its line, by
+Mochi Shell's Blob if the shell runs, by `mochi-tiles why`, and by `mochi-tiles check` at any time. Only a start needs a file without one.
+
+What a change does to the windows that are open:
+
+- A window is tiled, floats or is let go only if the rules now say something else about it than before. One that you made float stays so
+  when you change something else.
+- One that is to be ignored goes back to where it was before it was tiled.
+- Another `default` layout or `master` is for every screen. A layout you chose with a shortcut stays while `default` is the same.
 
 Colours, corners and motion are not here: they are Mochi Shell's `[glaze]`, in `%APPDATA%\MochiShell\mochi.toml` or Mochi Tune.
 

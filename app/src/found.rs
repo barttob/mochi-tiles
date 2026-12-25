@@ -41,10 +41,17 @@ pub fn examine(id: WindowId, config: &Config, only: Option<&str>) -> Option<Foun
     if only.is_some_and(|only| !program(only).eq_ignore_ascii_case(program(&exe))) {
         return None;
     }
-    let traits =
-        Traits { exe: &exe, title: &title, class: &class, topmost: now.topmost, fixed: !limits::is_resizable(id) };
-    let (treat, reason) = config.treat(traits);
+    let fixed = !limits::is_resizable(id);
+    let (treat, reason) = config.treat(Traits { exe: &exe, title: &title, class: &class, topmost: now.topmost, fixed });
     Some(Found { id, treat, reason, place: placement::frame(id)?, exe, title })
+}
+
+/// What to do with a window by the settings there were and by the new ones; also of a minimised one. None when it is gone.
+pub fn compare(id: WindowId, old: &Config, new: &Config) -> Option<[(Treat, Reason); 2]> {
+    let AppWindow { title, class, .. } = AppWindow::of(id);
+    let (exe, topmost) = (tasks::identity(id)?.exe, state::look(id).ok()?.topmost);
+    let traits = Traits { exe: &exe, title: &title, class: &class, topmost, fixed: !limits::is_resizable(id) };
+    Some([old, new].map(|config| config.treat(traits)))
 }
 
 /// What would come of the windows that are open now if Mochi Tiles started: the world, and what was found on each of

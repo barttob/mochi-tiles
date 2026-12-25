@@ -242,6 +242,14 @@ impl Config {
     }
 }
 
+/// Whether what is to be done with a window changed with the settings, so that it is done anew. Otherwise what became of
+/// the window stays: its user may have made it float.
+pub fn is_news(old: (Treat, Reason), new: (Treat, Reason)) -> bool {
+    let by_rule = |reason| matches!(reason, Reason::Rule(_));
+    // A new rule counts also when it says what would have been done anyway: the window may float for want of room.
+    old.0 != new.0 || by_rule(new.1) && !by_rule(old.1)
+}
+
 /// What a new tiles.toml holds: every option at its default, switched off.
 pub const TEMPLATE: &str = "\
 # tiles.toml: Mochi Tiles settings.
@@ -345,6 +353,16 @@ mod tests {
             (why("code.exe", true), why("a.exe", true), why("a.exe", false)),
             (Reason::Rule(5), Reason::OnTop, Reason::Ordinary)
         );
+    }
+
+    #[test]
+    fn only_a_rule_that_changes_something_for_a_window_is_news() {
+        let (tile, float) = ((Treat::Tile, Reason::Ordinary), (Treat::Float, Reason::Fixed));
+        let rule = |treat, line| (treat, Reason::Rule(line));
+        assert!(is_news(tile, rule(Treat::Float, 3)) && is_news(rule(Treat::Float, 3), tile));
+        assert!(is_news(tile, rule(Treat::Tile, 3)) && is_news(rule(Treat::Ignore, 1), float));
+        assert!(!is_news(rule(Treat::Float, 3), rule(Treat::Float, 9)), "it only moved to another line");
+        assert!(!is_news(rule(Treat::Tile, 3), tile) && !is_news(float, float));
     }
 
     #[test]
