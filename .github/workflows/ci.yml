@@ -1,0 +1,30 @@
+# Checks every push and pull request. Releases come with the installer (ROADMAP); Mochi's own way of making them is in
+# reference/.github/workflows/ci.yml.
+name: ci
+
+on: [push, pull_request]
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        # Mochi's shared crates are tested where they are made.
+        run: cargo test --workspace --exclude mochi-core --exclude mochi-glaze --exclude mochi-ui --exclude mochi-windows
+      - name: Release build
+        run: cargo build --release
+      - name: Program size
+        shell: pwsh
+        run: |
+          $size = (Get-Item target/release/mochi-tiles.exe).Length / 1MB
+          "mochi-tiles.exe: {0:N2} MB" -f $size
+          if ($size -gt 5) { throw "mochi-tiles.exe is over the 5 MB budget" }

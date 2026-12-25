@@ -1,0 +1,123 @@
+# Mochi Tiles and Mochi Shell
+
+Mochi Tiles is a program of its own: its own repository, releases, settings and process. It works without Mochi Shell and
+never needs it. With it, the two behave as one.
+
+## What comes from the shell
+
+| Here | What | Edited here? |
+| --- | --- | --- |
+| `mochi/` | The shell's shared crates, fonts and brand, compiled as they are | **Never** |
+| `look/src/theme.rs` | How `[glaze]` becomes a theme | **Never** |
+| `reference/` | The shell's own code, decisions and screenshots, to learn from; not compiled | **Never** |
+| `look/src/lib.rs`, `docs/design.md`, `assets/make.py`, `scripts/sync-mochi.ps1` | The same in Mochi Files and Mochi Tiles | Yes, in both |
+
+`mochi/REVISION` says which commit they are from. To take the shell's newer ones:
+
+```powershell
+scripts/sync-mochi.ps1 -From D:\DEV\mochi     # a checkout; without -From, the dev branch from GitHub
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+`scripts/reference.txt` lists what goes into `reference/`. The shared crates take their dependencies' versions from this
+workspace; the script says when the shell's differ.
+
+### Something is missing in the shared crates
+
+1. Is it only for Mochi Tiles? Put it in a crate of this project. A Windows call goes into `tiles-windows`, a crate you create the
+   first time one is needed, modelled on `mochi-windows`: the only one with `unsafe`, a safe function around each call,
+   a `// SAFETY:` note wherever a pointer is followed, `unsafe_op_in_unsafe_fn` denied.
+2. Would the shell use it too, or is it a mistake in a shared crate? Change it **in the shell's repository** first, test it
+   there, then sync. A change made in `mochi/` is lost at the next sync.
+
+`WindowId::from_raw` and `raw` carry window handles between the two Windows crates.
+
+## Names that must not collide
+
+| | Mochi Shell | Mochi Tiles |
+| --- | --- | --- |
+| Program | `mochi.exe` | `mochi-tiles.exe` |
+| Settings | `%APPDATA%\MochiShell\mochi.toml` | `%APPDATA%\MochiTiles\` |
+| State | `%LOCALAPPDATA%\MochiShell` | `%LOCALAPPDATA%\MochiTiles` |
+| Pipe | `\\.\pipe\MochiShell-<session>` | `\\.\pipe\MochiTiles-<session>` |
+| Program folder | `%LOCALAPPDATA%\Programs\MochiShell` | `%LOCALAPPDATA%\Programs\MochiTiles` |
+
+`%APPDATA%\MochiShell` and `%LOCALAPPDATA%\MochiShell` belong to the shell: read `mochi.toml`, write nothing there. The
+shell's uninstaller may delete both folders. `mochi_windows::pipe::name()` is the shell's pipe; for your own, use
+`pipe::name().replace("MochiShell", "MochiTiles")` with `PipeServer::start_at` and `pipe::send_to`.
+
+`tasks::is_mochi` means "of this process". The shell's windows are another program's here, and this program's are to the
+shell.
+
+## Talking to the shell
+
+One request line and one answer line on its pipe (`reference/docs/decisions/0036-poke.md`):
+
+```rust
+let reply = poke::read_reply(&pipe::send("run blob.peek Copied 3 files", Duration::from_millis(300))?);
+```
+
+- Always from a thread that may wait, never the interface thread. No answer means the shell is not running: carry on
+  without it, and say nothing.
+- `mochi_core::command::BUILT_IN` lists every command. A shell older or newer than this program may not know one: it
+  answers `error: …`, which is as good as no answer.
+- Only offer what has a use without the shell too. Nothing may depend on it.
+
+
+### What fits together
+
+| With the shell | How | Needs a change in the shell |
+| --- | --- | --- |
+| **The same look, live** | `look/` | no, done |
+| Tiles keep clear of the Bar | the Bar is an app bar, so `Monitor::work` leaves it out already | no |
+| Workspaces on the Bar | the custom Bit below | no; a Bit of its own later |
+| Changes of layout or mode shown for a moment | `run blob.peek <text>` | no |
+| Pop runs this program's commands | `[pop.scripts]` in mochi.toml | no; a source of its own later |
+| Flip, Tasks and Spread know windows on hidden workspaces | see below | **yes** |
+
+Workspaces on the Bar, from the status file this program writes (ROADMAP, phase 3):
+
+```toml
+[bit.workspaces]
+type = "custom"
+file = 'C:\Users\me\AppData\Local\MochiTiles\status.json'
+every = "1s"
+text = "{shown}"
+on_wheel_up = "mochi-tiles run workspace.previous"
+on_wheel_down = "mochi-tiles run workspace.next"
+```
+
+### Where the two get in each other's way
+
+These are certain to come up. Solve each in the phase the ROADMAP names, and write down what was chosen.
+
+1. **Snap.** The shell's Snap moves windows on Shift-drag and Win+Ctrl+Alt+arrows. Its decision record turns tiling down on
+   purpose ("places a window when asked and then leaves it alone"), which is why this is a program of its own. A tiled
+   window that Snap moves must go back to its tile, or start to float. Suggest `[snap] enabled = false` on the first start
+   and explain why; never change mochi.toml. The shell's profiles can also put saved windows in place (`snap.open`): treat
+   that like a user's drag.
+2. **Hidden workspaces disappear from Flip and Tasks.** Flip and the taskbar leave out windows that are cloaked or not
+   visible (`is_cloaked`, `takes_button` in `mochi/core/mochi-windows/src/tasks.rs`), which is how other workspaces are
+   hidden. For the taskbar that may be right. For Alt+Tab it is not: switching to such a window should show its workspace.
+   The way: this program answers `windows` on its pipe with the hidden windows and their workspaces; the shell's Flip service
+   adds them and asks this program to focus one instead of doing so itself. That is a change to the shell. Until then, say
+   so in the README.
+3. **Two keyboard hooks.** The shell has a low-level hook for Win, Alt+Tab and Win+Tab, and installs it afresh every
+   30 seconds, so which of two programs' hooks sees a key first keeps changing. A hook here that swallows a Win key leaves
+   the shell believing Win is still held. **So: no hook. Use `RegisterHotKey`** (`mochi_windows::hotkey`), and Alt as the
+   default modifier. If Win shortcuts turn out to be a must, the shell's hook should take them for this program (a new
+   part of `KeyPolicy`, sent over the pipe), and a hook of its own runs only while the shell does not.
+4. **Shortcuts already taken.** The shell has Alt+Space, Alt+Tab, Ctrl+Alt+Tab, Win, Win+Tab, Win+1 to 9, Win+Alt+Z,
+   Win+Alt+O and Win+Ctrl+Alt+arrows by default. `RegisterHotKey` fails for one that is taken: name it, and go on.
+5. **Virtual desktops.** Spread shows Windows' desktops; workspaces are not those. Tile only windows of the desktop shown,
+   and keep a set of workspaces for each desktop (`mochi_windows::desktops::read` and `watch`).
+6. **The shell's own windows.** Its Bar, Blob, Pop and the like are tool windows and are never offered to this program.
+   Mochi Tune and Mochi Files are ordinary windows and tile like any other. Tune should float by default.
+7. **The Bar comes and goes** (fullscreen programs, `reserve = false`, a restart). The work area changes and
+   `WM_SETTINGCHANGE` says so: lay out again, once, after things have settled.
+
+## Licences
+
+Mochi Shell and this project are under the MIT licence, and so is everything in `mochi/` and `reference/`. The fonts are
+under the SIL Open Font License, whose texts are beside them. For other projects' code see `docs/inspiration.md`: some of it
+must not be copied.

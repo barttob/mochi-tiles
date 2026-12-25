@@ -1,0 +1,16 @@
+[package]
+name = "mochi-look"
+description = "Mochi Shell's look for programs beside it: the theme its mochi.toml, Windows and the wallpaper give"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mochi-core.workspace = true
+mochi-glaze.workspace = true
+mochi-windows.workspace = true
+
+[lints]
+workspace = true

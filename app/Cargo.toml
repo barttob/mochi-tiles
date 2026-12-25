@@ -1,0 +1,20 @@
+[package]
+name = "mochi-tiles"
+description = "mochi-tiles.exe: Mochi's tiling window manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+mochi-core.workspace = true
+mochi-glaze.workspace = true
+mochi-look.workspace = true
+mochi-ui.workspace = true
+mochi-windows.workspace = true
+tiles-core.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,128 @@
+# Mochi Tiles roadmap
+
+What to build, in which order, and how to tell that each phase is finished. A box is ticked when it was tried, not when it was
+written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-finished-when).
+
+| Phase | Builds | Release |
+| --- | --- | --- |
+| 0 | The rules, and proof that windows always come back | none |
+| 1 | One workspace on each screen, by keyboard | none |
+| 2 | Workspaces | 0.1, private |
+| 3 | Commands, modes, and Mochi's Bar | 0.2, private |
+| 4 | The mouse, the scratchpad, rules | 0.3, first public alpha |
+| 5 | More layouts | 0.4 |
+| 6 | Groups and motion | 0.5, beta |
+| 7 | Finish | 1.0 |
+
+## Phase 0: the rules and the way back
+
+**Goal:** find out whether the hard parts work before building on them. Code of the experiments may be thrown away.
+
+- [x] A workspace with Mochi's shared crates, and a script that brings them up to date
+- [x] Mochi's look from `mochi.toml`, the flavour and the wallpaper
+- [x] Dwindle, master and monocle; gaps; focus by direction and last use; floating windows; tested without Windows
+- [x] `tiles.toml` with rules, and mistakes with their line
+- [x] `plan`: the open windows on every screen, with rules, scale and Mochi's Bar taken into account; moves nothing
+- [ ] CI has run on GitHub
+
+### Experiments, in this order
+1. [ ] `tiles-windows`, the crate for this project's own Windows calls
+2. [ ] **The way back:** what each window was like, on the disk; `restore`; the watching process. On windows the program opens
+   itself
+3. [ ] **Hiding:** cloaking, `SW_HIDE`, a corner. Measure how quick each is, what programs notice, what Flip and Tasks show, what is left
+   after a crash. Choose, with a decision record
+4. [ ] **Refusals:** a list of 20 common programs, with smallest sizes, steps, and those that move themselves back
+5. [ ] **Shortcuts:** `RegisterHotKey` with Alt beside a running Mochi Shell; which are taken
+
+### Done when
+- [ ] 100 ends by force (`Stop-Process -Force`) at random moments leave every window visible and where it was
+- [ ] The same after Explorer restarts, after signing out and in, and with the watching process ended as well (then with `restore`)
+- [ ] Every limit found is in `docs/windows.md` or a decision record
+
+| If this fails | Then |
+| --- | --- |
+| Windows do not always come back | Do not hide windows: no workspaces, only tiling of what is seen |
+| Cloaking cannot be relied on | A corner of the screen, and say so in the README |
+| Alt shortcuts clash too much | Ask the shell's hook for Win shortcuts (a change in the shell) |
+
+## Phase 1: one workspace on each screen
+
+**Goal:** useful every day, on one workspace.
+
+- [ ] `World` in `tiles-core`: screens, their workspaces, every window once; with tests of random runs
+- [ ] The resident program: controller, Mover, `TaskWatcher`, one at a time for each session, quitting puts everything back
+- [ ] `--only <exe>` for trying it out without touching other windows
+- [ ] New windows get their tile; closed, minimised and restored ones as well
+- [ ] `[keys]` and `mod`: focus, move, float, fullscreen, close, layout, turn, grow
+- [ ] A shortcut that is taken is named, and the others work
+- [ ] Pause, which lets go of every shortcut but its own
+- [ ] Focus and moves go on to the next screen at the edge
+- [ ] Border colours: `accent` for the window in use, `border` for the others, from the theme, live
+- [ ] Programs that refuse a size sit in the middle of their tile
+- [ ] `why`: what decided about the window in front
+- [ ] Snap (the shell's) and Windows' own snapping do not fight with it (`docs/mochi.md`)
+- [ ] `tiles.toml` is followed while running, with a template written on the first start
+
+### Done when
+- [ ] The 20 programs of phase 0 behave, on two screens with different scales
+- [ ] Budgets are met with 20 windows
+- [ ] You have used it for a week
+
+## Phase 2: workspaces
+
+- [ ] Show, send a window to, next, previous, last used; made when gone to and gone when left empty
+- [ ] Each belongs to a screen; moving one to another screen
+- [ ] A program that asks for attention marks its workspace; one that is brought to the front shows it
+- [ ] Unplugging and plugging in screens, docking, sleep: everything is back where it was
+- [ ] A set of workspaces for each virtual desktop of Windows
+- [ ] `[workspace.<name>]`: screen, layout, gaps, kept when empty
+- [ ] The shell's Flip finds windows on hidden workspaces (a change in the shell, `docs/mochi.md`); until then the README says so
+- [ ] Layouts and workspaces come back after a restart. This is stored: `docs/privacy.md` in the same change
+
+**Done when** a week with six workspaces on two screens needs neither the taskbar nor `restore`.
+
+## Phase 3: commands, modes, the Bar
+
+- [ ] Every action has a name; shortcuts, `mochi-tiles run` and scripts use the same ones, on a pipe of its own (the shell's Poke is the
+      model: same answers, `--json`, the signed-in user only)
+- [ ] `state --json`, and `watch`, which writes a line for each change
+- [ ] `status.json` for Mochi's custom Bit, and the settings for it in the README
+- [ ] Modes, shown while they last
+- [ ] In the shell: a Bit for workspaces and a source for Pop, once the custom Bit has shown what is needed
+
+## Phase 4: the mouse and the scratchpad
+
+- [ ] Dragging a tile shows where it would land, as Snap's zones look; letting go swaps or splits
+- [ ] Dragging an edge between tiles resizes both
+- [ ] Alt and the left button moves, Alt and the right one resizes, anywhere in a window
+- [ ] A scratchpad: a workspace that drops in over the one shown and goes again
+- [ ] Rules for the workspace, size and place of a window, without focus, pinned to every workspace
+- [ ] The focus follows the pointer, and the pointer the focus; both off by default
+- [ ] A list of rules for known troublemakers, in the program, that the user's rules come before
+
+### Before others get it
+- [ ] Installer and uninstaller for one user, start at sign-in, signed updates after a click, local crash reports (from
+      `reference/tools/fresh/`, with this program's own names and **its own signing key**)
+- [ ] Uninstalling and updating put every window back first
+- [ ] README with real pictures, and what to do when something goes wrong, `restore` first
+
+## Phase 5: layouts
+
+- [ ] Scrolling: columns on a strip wider than the screen
+- [ ] Master with several masters, on any side, and centred for very wide screens
+- [ ] `layout.next left`: where the next window goes, shown before it opens
+- [ ] A layout for each workspace, changed while running
+- [ ] No gaps or borders around a window that is alone, if wanted
+
+## Phase 6: groups and motion
+
+- [ ] Groups: several windows in one tile, with tabs in Mochi's look
+- [ ] Windows and workspaces move with Mochi's springs, if the experiments in `docs/windows.md` are good enough
+- [ ] A picture of all workspaces: a part of the shell's Spread, or here; decide with a record
+
+## Phase 7: 1.0
+
+- [ ] A section in Mochi Tune, or a window of its own: decide with a record
+- [ ] Ten people use it for two weeks, and nobody has to look for a window
+- [ ] Tried on Windows Insider builds before each release, cloaking above all
+- [ ] Every budget is met on an old laptop
