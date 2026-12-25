@@ -16,7 +16,7 @@ rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windo
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
 `quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`,
 and it follows `tiles.toml` while it runs;
-`why`, which says what decided about each window.
+`why`, which says what decided about each window; workspaces, whose windows `mover.rs` hides.
 Everything else is in the ROADMAP.
 
 ## Always give the windows back
@@ -42,7 +42,7 @@ This rule goes before every other one. A window manager that dies badly leaves p
 What is there:
 
 ```
-window events, `quit`, `why` on the pipe ──▶ resident.rs (Controller) ──▶ World ──▶ places ──▶ mover.rs (thread) ──▶ WayBack ──▶ windows
+window events, `quit`, `why`, `run window.focus` on the pipe ──▶ resident.rs (Controller) ──▶ World ──▶ places ──▶ mover.rs (thread) ──▶ WayBack ──▶ windows
 monitors, tasks ────────────────────▶ plan.rs ───────────────────▶ World ──▶ places ──▶ words or a picture
 ```
 

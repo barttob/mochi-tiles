@@ -116,6 +116,9 @@ fn facts(known: &Known, window: WindowId) -> Facts {
     if state::look(window).is_ok_and(|now| now.minimised) {
         return Facts::Minimised;
     }
+    if let Some(workspace) = world.workspace_of(id).filter(|_| !world.in_sight(id)) {
+        return Facts::Hidden(workspace.name.clone());
+    }
     if !world.in_sight(id) {
         return match (examine(window, config, None), examine(window, config, only)) {
             (Some(_), None) => Facts::NotAsked,

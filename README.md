@@ -32,6 +32,8 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt+Plus, Alt+Minus | wider, narrower; with Shift taller, lower |
 | Alt+V, Alt+F, Alt+Q | let it float, give it the whole screen, close it |
 | Alt+T, Alt+M | turn the split, next layout |
+| Alt+1 to 9 | go to that workspace; with Shift, take the window along |
+| Alt+Period, Alt+Comma, Alt+Backtick | next workspace, the one before it, the one used last |
 | Alt+Shift+P | pause, for a game or a program that needs these keys; again to go on |
 | Alt+Shift+E | put every window back and quit |
 
@@ -42,6 +44,9 @@ Without `--only`, `start` tiles the windows of every program.
 | `dwindle` | each window halves the one it opens beside |
 | `master` | the first window large at the left, the others stacked at the right |
 | `monocle` | every window as large as the screen |
+
+A workspace belongs to a screen. There is one as soon as you go to it, and it is gone once you leave it empty. Alt+Tab and Mochi's taskbar find
+the windows of all of them, and go there.
 
 Snapping, by Windows or by Mochi's Snap, is for floating windows: a tile goes back to its place. Taken to another screen, it stays there.
 

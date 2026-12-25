@@ -1,6 +1,6 @@
 //! The shortcuts: registering them, and telling a press from a key that is held (docs/decisions/0006-shortcuts.md).
 
-use mochi_core::hotkey::Hotkey;
+use mochi_core::hotkey::{ALT, Hotkey};
 use mochi_core::keys::vk;
 use mochi_windows::window::{self, Window};
 use mochi_windows::{hotkey, keyboard};
@@ -16,23 +16,31 @@ pub struct Shortcuts {
     all: Vec<(Hotkey, Command, bool)>,
     /// Keys of shortcuts that are down since their first press.
     held: Vec<u16>,
+    paused: bool,
+    /// Mochi's Pop is open, which has Alt and the digits for its rows.
+    pop: bool,
 }
 
 impl Shortcuts {
     pub fn register(window: Window, shortcuts: Vec<(Hotkey, Command)>) -> Self {
-        let mut all = Self { window, all: Vec::new(), held: Vec::new() };
-        all.replace(shortcuts, false);
+        let mut all = Self { window, all: Vec::new(), held: Vec::new(), paused: false, pop: false };
+        all.replace(shortcuts);
         all
     }
 
     /// Has these instead of those there were.
-    pub fn replace(&mut self, shortcuts: Vec<(Hotkey, Command)>, paused: bool) {
-        if self.all.iter().map(|(key, command, _)| (*key, *command)).eq(shortcuts.iter().copied()) {
+    pub fn replace(&mut self, shortcuts: Vec<(Hotkey, Command)>) {
+        if self
+            .all
+            .iter()
+            .map(|(key, command, _)| (key, command))
+            .eq(shortcuts.iter().map(|(key, command)| (key, command)))
+        {
             return;
         }
         self.let_go();
         self.all = shortcuts.into_iter().map(|(key, command)| (key, command, false)).collect();
-        self.set_paused(paused);
+        self.take();
     }
 
     fn let_go(&self) {
@@ -40,11 +48,25 @@ impl Shortcuts {
         ours.for_each(|(id, _)| hotkey::unregister(&self.window, id as i32));
     }
 
-    /// Takes every shortcut, or while `paused` only those that work then, and lets go of the others. Says which another
-    /// program has, and goes on with the rest.
+    /// While paused only those are ours that work then.
     pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        self.take();
+    }
+
+    /// While Pop is open its keys are free for it.
+    pub fn set_pop(&mut self, open: bool) {
+        if self.pop != open {
+            self.pop = open;
+            self.take();
+        }
+    }
+
+    /// Takes every shortcut that is to be ours now, and lets go of the others. Says which another program has, and goes on
+    /// with the rest.
+    fn take(&mut self) {
         for (id, (key, command, ours)) in self.all.iter_mut().enumerate() {
-            let wanted = !paused || command.works_paused();
+            let wanted = (!self.paused || command.works_paused()) && !(self.pop && is_row(key));
             if *ours && !wanted {
                 hotkey::unregister(&self.window, id as i32);
                 *ours = false;
@@ -63,7 +85,7 @@ impl Shortcuts {
         // Windows would change the keyboard layout after Alt+Shift.
         keyboard::tap(vk::MASK);
         // One may still be on its way while it is let go of.
-        let (key, command, _) = *self.all.get(usize::try_from(id).ok()?).filter(|(.., ours)| *ours)?;
+        let (key, command, _) = self.all.get(usize::try_from(id).ok()?).filter(|(.., ours)| *ours)?.clone();
         // The masking key makes Windows send held keys again, although it was asked not to.
         if self.held.contains(&key.vk) {
             return command.repeats().then_some(command);
@@ -80,6 +102,11 @@ impl Shortcuts {
             self.window.kill_timer(HELD);
         }
     }
+}
+
+/// Whether Pop has this for one of its first nine rows.
+fn is_row(key: &Hotkey) -> bool {
+    key.modifiers == ALT && (u16::from(b'1')..=u16::from(b'9')).contains(&key.vk)
 }
 
 impl Drop for Shortcuts {

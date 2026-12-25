@@ -1,7 +1,8 @@
-//! The Mover: brings windows to the places the world wants and colours their borders, on a thread of its own. It moves only
+//! The Mover: brings windows to the places the world wants, hides those of other workspaces and colours borders, on a
+//! thread of its own. It moves only
 //! what is not there yet, looks whether a move worked, asks a few times, and then accepts what the program made of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
@@ -9,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use mochi_core::geometry::Rect;
 use mochi_windows::placement;
-use mochi_windows::toplevel::WindowId;
+use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::Waker;
 use tiles_core::Id;
 use tiles_core::layout::centred;
+use tiles_windows::hiding::{Hiding, is_in_sight};
 use tiles_windows::state;
 
 use crate::way_back::{Change, WayBack};
@@ -21,6 +23,10 @@ use crate::way_back::{Change, WayBack};
 const SETTLE: Duration = Duration::from_millis(120);
 /// How often a window is asked for one place.
 const TRIES: u8 = 3;
+/// How often a hidden window that does not come back at once is asked again, and how long after: its program is busy, or
+/// Explorer is away.
+const SHOWS: u8 = 40;
+const SHOW_AGAIN: Duration = Duration::from_millis(50);
 
 /// Where a window goes. One that does not take that size gets the middle of it, but stays on the screen.
 #[derive(Clone, Copy, Debug)]
@@ -36,11 +42,21 @@ pub struct Place {
 /// Red, green, blue.
 pub type Colour = [u8; 3];
 
-/// How the windows are to be. Those that are not named are left alone, or get their own border back.
+/// How the windows are to be. Those that are not named are left alone, in sight, and get their own border back.
 #[derive(Default)]
 pub struct Wanted {
     pub places: Vec<Place>,
     pub borders: Vec<(Id, Colour)>,
+    /// To be hidden, with the name of their workspace.
+    pub hidden: Vec<(Id, String)>,
+    /// To come to the front once all that is done, for one that is hidden cannot; `Desktop` when there is no window.
+    pub front: Option<Front>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Front {
+    Window(Id),
+    Desktop,
 }
 
 enum Job {
@@ -55,6 +71,8 @@ pub enum MoverNews {
     Settled { id: Id, asked: Rect, got: Rect },
     /// Windows does not let us move it: its program runs as administrator.
     Refused(Id),
+    /// What was to come to the front was asked to.
+    Front,
 }
 
 pub struct Mover {
@@ -75,7 +93,9 @@ impl Mover {
             };
             let _ = ready.send(Ok(()));
             // Dropping the way back at the end puts every window back.
-            Run { way_back, asked: HashMap::new(), coloured: HashMap::new(), news: tell, waker }.run(&jobs);
+            let (asked, coloured, showing) = (HashMap::new(), HashMap::new(), HashMap::new());
+            let (hiding, hidden, stubborn) = (Hiding::new(), HashSet::new(), HashSet::new());
+            Run { way_back, asked, coloured, hiding, hidden, showing, stubborn, news: tell, waker }.run(&jobs);
         };
         let thread = thread::Builder::new().name("tiles-mover".into()).spawn(run).map_err(|error| error.to_string())?;
         started.recv().map_err(|_| "the mover did not start")??;
@@ -125,6 +145,13 @@ struct Run {
     asked: HashMap<Id, Asked>,
     /// The windows whose border has a colour of ours.
     coloured: HashMap<Id, Colour>,
+    hiding: Hiding,
+    /// The windows hidden here, also those that are on their way back.
+    hidden: HashSet<Id>,
+    /// Those that did not come back at once: how often they are asked still, and when next.
+    showing: HashMap<Id, (u8, Instant)>,
+    /// Those that cannot be hidden.
+    stubborn: HashSet<Id>,
     news: Sender<MoverNews>,
     waker: Waker,
 }
@@ -132,26 +159,39 @@ struct Run {
 impl Run {
     fn run(mut self, jobs: &Receiver<Job>) {
         loop {
-            let due = self.asked.values().filter_map(|asked| asked.due).min();
+            let again = self.showing.values().map(|(_, due)| *due);
+            let due = self.asked.values().filter_map(|asked| asked.due).chain(again).min();
             let next = match due {
                 Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
                 None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match next {
                 Ok(first) => {
-                    let mut newest = None;
+                    let mut newest: Option<Wanted> = None;
                     for job in std::iter::once(first).chain(jobs.try_iter()) {
                         match job {
-                            Job::Arrange(wanted) => newest = Some(wanted),
+                            Job::Arrange(mut wanted) => {
+                                wanted.front = wanted.front.or(newest.and_then(|before| before.front));
+                                newest = Some(wanted);
+                            }
                             Job::Release(windows) => self.release(&windows),
                         }
                     }
-                    if let Some(Wanted { places, borders }) = newest {
+                    if let Some(Wanted { places, borders, hidden, front }) = newest {
                         self.bring(places);
+                        // Those that come, first: the desktop would show in between.
+                        self.uncover(&hidden);
+                        self.hide(hidden);
                         self.colour(borders);
+                        if let Some(front) = front {
+                            self.to_front(front);
+                        }
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => self.look(),
+                Err(RecvTimeoutError::Timeout) => {
+                    self.look();
+                    self.show_again();
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
@@ -161,11 +201,74 @@ impl Run {
         for id in windows {
             self.asked.remove(id);
             self.coloured.remove(id);
+            self.hidden.remove(id);
+            self.showing.remove(id);
         }
         let windows: Vec<WindowId> = windows.iter().map(|id| WindowId::from_raw(*id)).collect();
         if let Err(error) = self.way_back.release(&windows) {
             eprintln!("mochi-tiles: {error}");
         }
+    }
+
+    /// Shows the windows that are hidden and not to be any more.
+    fn uncover(&mut self, hidden: &[(Id, String)]) {
+        let stays = |id: &Id| hidden.iter().any(|(other, _)| other == id);
+        self.stubborn.retain(stays);
+        self.showing.retain(|id, _| !stays(id));
+        let back: Vec<Id> = self.hidden.iter().copied().filter(|id| !stays(id)).collect();
+        back.into_iter().for_each(|id| self.show(id, SHOWS));
+    }
+
+    fn show(&mut self, id: Id, tries: u8) {
+        let window = WindowId::from_raw(id);
+        self.showing.remove(&id);
+        if state::look(window).is_err() || self.hiding.show(window).is_ok() {
+            self.hidden.remove(&id);
+        } else if tries > 0 {
+            self.showing.insert(id, (tries - 1, Instant::now() + SHOW_AGAIN));
+        }
+    }
+
+    fn show_again(&mut self) {
+        let now = Instant::now();
+        let due = self.showing.iter().filter(|(_, (_, due))| *due <= now);
+        let due: Vec<(Id, u8)> = due.map(|(id, (tries, _))| (*id, *tries)).collect();
+        due.into_iter().for_each(|(id, tries)| self.show(id, tries));
+    }
+
+    fn hide(&mut self, mut windows: Vec<(Id, String)>) {
+        windows.retain(|(id, _)| {
+            let is_done = self.hidden.contains(id) && !is_in_sight(WindowId::from_raw(*id));
+            !is_done && !self.stubborn.contains(id)
+        });
+        if windows.is_empty() {
+            return;
+        }
+        let ids: Vec<WindowId> = windows.iter().map(|(id, _)| WindowId::from_raw(*id)).collect();
+        let taken = match self.way_back.take(&ids, Change::Any) {
+            Ok(taken) => taken,
+            Err(error) => return eprintln!("mochi-tiles: no window is hidden: {error}"),
+        };
+        for (id, name) in windows {
+            let window = WindowId::from_raw(id);
+            if taken.contains(&window) && self.hiding.hide(window, &name).is_ok() {
+                self.hidden.insert(id);
+            } else {
+                self.stubborn.insert(id);
+            }
+        }
+    }
+
+    fn to_front(&self, front: Front) {
+        let window = match front {
+            Front::Window(id) => Some(WindowId::from_raw(id)),
+            // Or keys would go on to a window that is hidden.
+            Front::Desktop => state::desktop(),
+        };
+        if let Some(window) = window {
+            toplevel::force_to_front(window);
+        }
+        self.tell(MoverNews::Front);
     }
 
     fn colour(&mut self, borders: Vec<(Id, Colour)>) {

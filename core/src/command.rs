@@ -6,7 +6,7 @@ use mochi_core::snap::Dir;
 
 use crate::layout::Layout;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Goes to the window that way, or on to the next screen.
     Focus(Dir),
@@ -20,6 +20,18 @@ pub enum Command {
     /// Turns the split the window in use is in.
     Turn,
     Use(Layout),
+    /// Shows the workspace of that name, which is made when there is none.
+    Show(String),
+    NextWorkspace,
+    PreviousWorkspace,
+    /// The one in use before.
+    LastWorkspace,
+    /// Has the workspace in use go to the next screen that way.
+    MoveWorkspace(Dir),
+    /// Sends the window in use to a workspace, and stays.
+    Send(String),
+    /// Takes the window in use along to a workspace.
+    Take(String),
     NextLayout,
     /// Moves nothing and lets go of the other shortcuts, until it is asked for again.
     Pause,
@@ -27,11 +39,14 @@ pub enum Command {
     Quit,
 }
 
+/// Of a workspace's name.
+const LONGEST: usize = 32;
+
 const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir::Up, "up"), (Dir::Down, "down")];
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 22] = [
+    pub const DEFAULTS: [(&str, &str); 48] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -52,6 +67,32 @@ impl Command {
         ("layout.use dwindle", ""),
         ("layout.use master", ""),
         ("layout.use monocle", ""),
+        ("workspace.show 1", "Mod+1"),
+        ("workspace.show 2", "Mod+2"),
+        ("workspace.show 3", "Mod+3"),
+        ("workspace.show 4", "Mod+4"),
+        ("workspace.show 5", "Mod+5"),
+        ("workspace.show 6", "Mod+6"),
+        ("workspace.show 7", "Mod+7"),
+        ("workspace.show 8", "Mod+8"),
+        ("workspace.show 9", "Mod+9"),
+        ("window.take 1", "Mod+Shift+1"),
+        ("window.take 2", "Mod+Shift+2"),
+        ("window.take 3", "Mod+Shift+3"),
+        ("window.take 4", "Mod+Shift+4"),
+        ("window.take 5", "Mod+Shift+5"),
+        ("window.take 6", "Mod+Shift+6"),
+        ("window.take 7", "Mod+Shift+7"),
+        ("window.take 8", "Mod+Shift+8"),
+        ("window.take 9", "Mod+Shift+9"),
+        ("window.send 1", ""),
+        ("workspace.next", "Mod+Period"),
+        ("workspace.previous", "Mod+Comma"),
+        ("workspace.last", "Mod+Backtick"),
+        ("workspace.move left", ""),
+        ("workspace.move down", ""),
+        ("workspace.move up", ""),
+        ("workspace.move right", ""),
         ("tiles.pause", "Mod+Shift+P"),
         ("tiles.quit", "Mod+Shift+E"),
     ];
@@ -63,6 +104,10 @@ impl Command {
             let found = DIRS.iter().find(|(_, word)| Some(*word) == argument).map(|(dir, _)| *dir);
             found.ok_or(format!("{name} needs left, right, up or down"))
         };
+        let workspace = || {
+            let short = |name: &&str| name.chars().count() <= LONGEST;
+            argument.filter(short).map(str::to_string).ok_or(format!("{name} needs a workspace, such as 1 or mail"))
+        };
         let (command, takes_one) = match name {
             "window.focus" => (Self::Focus(dir()?), true),
             "window.move" => (Self::Move(dir()?), true),
@@ -71,6 +116,13 @@ impl Command {
                 let layout = argument.and_then(Layout::parse);
                 (Self::Use(layout.ok_or("layout.use needs dwindle, master or monocle")?), true)
             }
+            "workspace.show" => (Self::Show(workspace()?), true),
+            "workspace.move" => (Self::MoveWorkspace(dir()?), true),
+            "window.send" => (Self::Send(workspace()?), true),
+            "window.take" => (Self::Take(workspace()?), true),
+            "workspace.next" => (Self::NextWorkspace, false),
+            "workspace.previous" => (Self::PreviousWorkspace, false),
+            "workspace.last" => (Self::LastWorkspace, false),
             "window.float" => (Self::Float, false),
             "window.fullscreen" => (Self::Fullscreen, false),
             "window.close" => (Self::Close, false),
@@ -87,12 +139,12 @@ impl Command {
     }
 
     /// Whether its shortcut stays while everything else is paused.
-    pub fn works_paused(self) -> bool {
+    pub fn works_paused(&self) -> bool {
         matches!(self, Self::Pause | Self::Quit)
     }
 
     /// Whether holding its shortcut does it again and again.
-    pub fn repeats(self) -> bool {
+    pub fn repeats(&self) -> bool {
         matches!(self, Self::Grow(_))
     }
 }
@@ -105,6 +157,13 @@ impl fmt::Display for Command {
             Self::Focus(dir) => write!(f, "window.focus {}", word(dir)),
             Self::Move(dir) => write!(f, "window.move {}", word(dir)),
             Self::Grow(dir) => write!(f, "window.grow {}", word(dir)),
+            Self::Show(name) => write!(f, "workspace.show {name}"),
+            Self::MoveWorkspace(dir) => write!(f, "workspace.move {}", word(dir)),
+            Self::Send(name) => write!(f, "window.send {name}"),
+            Self::Take(name) => write!(f, "window.take {name}"),
+            Self::NextWorkspace => f.write_str("workspace.next"),
+            Self::PreviousWorkspace => f.write_str("workspace.previous"),
+            Self::LastWorkspace => f.write_str("workspace.last"),
             Self::Float => f.write_str("window.float"),
             Self::Fullscreen => f.write_str("window.fullscreen"),
             Self::Close => f.write_str("window.close"),
@@ -137,6 +196,8 @@ mod tests {
             ("layout.use spiral", "needs dwindle"),
             ("window.float left", "more than"),
             ("window.focus left right", "more than"),
+            ("workspace.show", "needs a workspace"),
+            ("workspace.show my mail", "more than"),
             ("window.dance", "not a command"),
             ("", "not a command"),
         ] {

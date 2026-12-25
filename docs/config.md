@@ -36,13 +36,20 @@ command is taken from the default that had it. Keys are letters, digits, F1 to F
 | `layout.turn` | Mod+T | the window and the one beside it go above each other, or back |
 | `layout.next` | Mod+M | the next layout: dwindle, master, monocle |
 | `layout.use dwindle` (`master`, `monocle`) | none | that layout |
+| `workspace.show 1` (or any name) | Mod+1 to 9 | goes to that workspace, on the screen it belongs to; there is one as soon as you go to it, and it is gone once you leave it empty |
+| `window.take 1` (or any name) | Mod+Shift+1 to 9 | goes there with the window |
+| `window.send 1` (or any name) | none | sends the window there and stays |
+| `workspace.next`, `workspace.previous` | Mod+Period, Mod+Comma | goes round the workspaces of the screen in use |
+| `workspace.last` | Mod+Backtick | the one in use before |
+| `workspace.move left` (`down`, `up`, `right`) | none | the whole workspace goes to the screen that way |
 | `tiles.pause` | Mod+Shift+P | moves nothing and frees every other shortcut but the next, for a game or a program that needs them; again, and every window goes to its place |
 | `tiles.quit` | Mod+Shift+E | puts every window back and ends, also while paused |
 
 What is done to a window is done to the one in front, and only if Mochi Tiles tiles it or lets it float. From another program's window,
 `window.focus` goes back to the tiles.
 
-A program does not get these shortcuts any more while Mochi Tiles runs and is not paused. To have the arrows, which take Back and Forward from
+A program does not get these shortcuts any more while Mochi Tiles runs and is not paused. While Mochi's Pop is open, it keeps
+Alt+1 to Alt+9 for its rows. To have the arrows, which take Back and Forward from
 browsers:
 
 ```toml
@@ -99,10 +106,6 @@ do = "float"
 Names to use when their phase comes, so that they fit the rest. None of this is read yet, and using it is an error.
 
 ```toml
-[keys]                            # phase 2
-"workspace.show 1" = "Mod+1"
-"window.send 1" = "Mod+Shift+1"
-
 [workspace.1]                     # phase 2
 screen = 2
 layout = "master"

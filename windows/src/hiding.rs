@@ -81,6 +81,12 @@ fn is_marked(id: WindowId) -> bool {
     !unsafe { GetPropW(hwnd(id), w!("MochiTiles.Workspace")) }.is_invalid()
 }
 
+/// Whether the window can be seen, as far as Windows goes. One that `Hiding` hid can be again: Windows takes the cloak off
+/// when somebody activates it.
+pub fn is_in_sight(id: WindowId) -> bool {
+    is_visible(id) && !is_cloaked(id)
+}
+
 /// Whether the window is cloaked, by us or by Windows.
 pub fn is_cloaked(id: WindowId) -> bool {
     let mut cloaked = 0u32;

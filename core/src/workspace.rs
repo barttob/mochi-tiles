@@ -62,6 +62,15 @@ impl Workspace {
         self.recent.iter().copied().chain(self.minimised.iter().map(|(id, _)| *id))
     }
 
+    /// Whether it has no window, minimised ones counted.
+    pub fn is_empty(&self) -> bool {
+        self.recent.is_empty() && self.minimised.is_empty()
+    }
+
+    pub fn is_minimised(&self, id: Id) -> bool {
+        self.minimised.iter().any(|(other, _)| *other == id)
+    }
+
     /// Where the window floats; None for tiled ones and those not in sight.
     pub fn floats(&self, id: Id) -> Option<Rect> {
         self.floating.iter().find(|(other, _)| *other == id).map(|(_, place)| *place)
@@ -256,19 +265,6 @@ impl Workspace {
         }
     }
 
-    /// Takes in every window of `other`, whose screen is gone. The window in use here stays so.
-    pub fn absorb(&mut self, other: Self, carry: impl Fn(Rect) -> Rect) {
-        let (own, fullscreen) = (self.focused(), self.fullscreen);
-        for id in other.recent.iter().rev() {
-            self.open(*id, other.floats(*id).map(&carry));
-        }
-        self.minimised.extend(other.minimised.iter().map(|(id, float)| (*id, float.map(&carry))));
-        if let Some(own) = own {
-            self.focus(own);
-            self.fullscreen = fullscreen;
-        }
-    }
-
     /// Changes the place of every floating window, minimised ones too.
     pub fn carry(&mut self, carry: impl Fn(Rect) -> Rect) {
         let minimised = self.minimised.iter_mut().filter_map(|(_, float)| float.as_mut());
@@ -369,10 +365,8 @@ mod tests {
         w.focus(2);
         w.toggle_fullscreen(2);
         w.focus(4);
-        w.absorb(with(1), |place| place);
-        assert_eq!((w.focused(), w.fullscreen()), (Some(4), Some(2)), "windows from a screen that is gone wait behind");
         w.close(4);
-        assert_eq!((w.focused(), w.fullscreen()), (Some(1), None));
+        assert_eq!((w.focused(), w.fullscreen()), (Some(2), Some(2)));
     }
 
     #[test]

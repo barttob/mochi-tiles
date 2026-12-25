@@ -225,7 +225,7 @@ impl Config {
             !own.iter().any(|(taken, other)| other == command || taken.is_some() && taken == hotkey)
         };
         let defaults = Command::DEFAULTS.iter().filter_map(|(name, shortcut)| read(name, shortcut)).filter(free);
-        let all: Vec<_> = defaults.chain(own.iter().copied()).collect();
+        let all: Vec<_> = defaults.chain(own.iter().cloned()).collect();
         all.into_iter().filter_map(|(hotkey, command)| Some((hotkey?, command))).collect()
     }
 
@@ -278,6 +278,32 @@ pub const TEMPLATE: &str = "\
 # \"layout.use dwindle\" = \"\"              # the layouts by name: dwindle, master, monocle
 # \"layout.use master\" = \"\"
 # \"layout.use monocle\" = \"\"
+# \"workspace.show 1\" = \"Mod+1\"          # a name will do as well: \"workspace.show mail\"
+# \"workspace.show 2\" = \"Mod+2\"
+# \"workspace.show 3\" = \"Mod+3\"
+# \"workspace.show 4\" = \"Mod+4\"
+# \"workspace.show 5\" = \"Mod+5\"
+# \"workspace.show 6\" = \"Mod+6\"
+# \"workspace.show 7\" = \"Mod+7\"
+# \"workspace.show 8\" = \"Mod+8\"
+# \"workspace.show 9\" = \"Mod+9\"
+# \"window.take 1\" = \"Mod+Shift+1\"       # goes there with the window
+# \"window.take 2\" = \"Mod+Shift+2\"
+# \"window.take 3\" = \"Mod+Shift+3\"
+# \"window.take 4\" = \"Mod+Shift+4\"
+# \"window.take 5\" = \"Mod+Shift+5\"
+# \"window.take 6\" = \"Mod+Shift+6\"
+# \"window.take 7\" = \"Mod+Shift+7\"
+# \"window.take 8\" = \"Mod+Shift+8\"
+# \"window.take 9\" = \"Mod+Shift+9\"
+# \"window.send 1\" = \"\"                   # sends the window there and stays; for any workspace
+# \"workspace.next\" = \"Mod+Period\"       # of the screen in use
+# \"workspace.previous\" = \"Mod+Comma\"
+# \"workspace.last\" = \"Mod+Backtick\"     # the one in use before
+# \"workspace.move left\" = \"\"             # the whole workspace goes to the screen that way
+# \"workspace.move down\" = \"\"
+# \"workspace.move up\" = \"\"
+# \"workspace.move right\" = \"\"
 # \"tiles.pause\" = \"Mod+Shift+P\"          # moves nothing and frees the other shortcuts, until pressed again
 # \"tiles.quit\" = \"Mod+Shift+E\"           # puts every window back and ends, also while paused
 

@@ -31,7 +31,7 @@ use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
 use crate::found::{compare, examine, screens};
-use crate::mover::{Colour, Mover, MoverNews, Place, Wanted};
+use crate::mover::{Colour, Front, Mover, MoverNews, Place, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
 use crate::why::{self, Known};
 use crate::{settings, way_back};
@@ -81,11 +81,16 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
             window::quit_thread(main);
             return "ok".into();
         }
-        if line.trim() != "why" {
-            return "error: this Mochi Tiles knows only `quit` and `why`".into();
-        }
+        let ask = match line.trim() {
+            "why" => Ask::Why,
+            // How Mochi Shell has a window shown that is on a hidden workspace.
+            other => match other.strip_prefix("run window.focus ").map(|id| id.trim().parse()) {
+                Some(Ok(id)) => Ask::Focus(id),
+                _ => return "error: this Mochi Tiles knows only `quit`, `why` and `run window.focus <id>`".into(),
+            },
+        };
         let (answer, reply) = Answer::channel();
-        let sent = asker.send(answer).is_ok();
+        let sent = asker.send((ask, answer)).is_ok();
         waker.wake();
         let reply = if sent { reply.recv_timeout(BUSY).ok() } else { None };
         poke::reply_line(&reply.unwrap_or_else(|| Err("Mochi Tiles is busy; try again".into())))
@@ -134,6 +139,8 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         borders: None,
         look,
         looks,
+        turned: false,
+        turning: false,
         unsnapped: None,
         paused: false,
         heard: heard_too,
@@ -203,6 +210,8 @@ fn show(text: &str) {
 struct Heard {
     /// Windows to look at again.
     changed: RefCell<Vec<WindowId>>,
+    /// The window that came to the front last.
+    activated: Cell<Option<Id>>,
     /// Windows of the world that moved, and when last.
     moved: RefCell<HashMap<Id, Instant>>,
     /// The window the user holds, or let go a moment ago.
@@ -229,7 +238,11 @@ impl Heard {
                 }
             };
             match news {
-                WatchNews::Changed(id) | WatchNews::Activated(Some(id)) => note(id),
+                WatchNews::Changed(id) => note(id),
+                WatchNews::Activated(Some(id)) => {
+                    heard.activated.set(Some(toplevel::root_owner(id).raw()));
+                    note(id);
+                }
                 WatchNews::Redrawn(id) if !heard.named.borrow().contains(&id.raw()) => note(id),
                 WatchNews::Replaced { old, new } => [old, new].into_iter().for_each(note),
                 // No window is in use any more, which its border shows.
@@ -266,6 +279,12 @@ impl Heard {
     }
 }
 
+/// What another process wants to know, or to have done.
+enum Ask {
+    Why,
+    Focus(Id),
+}
+
 struct Run {
     config: Config,
     /// The settings each time their file changed, or what is wrong with it.
@@ -283,13 +302,16 @@ struct Run {
     strays: HashMap<Id, (u8, Instant)>,
     /// What decided about each window of the world.
     reasons: HashMap<Id, Reason>,
-    /// Those who want to know that.
-    asked: Receiver<Answer>,
+    asked: Receiver<(Ask, Answer)>,
     shortcuts: Shortcuts,
     /// None until the look is read, a moment after the start.
     borders: Option<Borders>,
     look: LookWatch,
     looks: Receiver<Borders>,
+    /// The world's window in use is to come to the front with the next arrangement.
+    turned: bool,
+    /// The Mover is at that. Until then Windows' window in front is not the one in use.
+    turning: bool,
     /// The tile that Windows snapped last, and when.
     unsnapped: Option<(Id, Instant)>,
     /// Nothing is moved now. The world still hears what opens and closes.
@@ -305,7 +327,7 @@ impl Run {
             WindowEvent::Timer(HELD) => self.shortcuts.look_at_held(),
             WindowEvent::Hotkey(id) => {
                 if let Some(command) = self.shortcuts.pressed(id) {
-                    self.run(command);
+                    self.run(&command);
                     self.catch_up(window);
                 }
             }
@@ -330,8 +352,11 @@ impl Run {
 
     /// Does what a shortcut asks for. What is done to a window is done to the one in front, and only if it is one of the
     /// world's: another could not be meant.
-    fn run(&mut self, command: Command) {
-        let front = toplevel::foreground();
+    fn run(&mut self, command: &Command) {
+        let mut front = toplevel::foreground();
+        if self.turned || self.turning {
+            front = self.world.focused().map(WindowId::from_raw);
+        }
         let own = front.map(toplevel::root_owner).filter(|front| self.world.in_sight(front.raw()));
         if let Some(own) = own {
             self.world.focus(own.raw());
@@ -341,16 +366,43 @@ impl Run {
             Command::Focus(dir) => {
                 // From another program's window, back to the tiles first.
                 if own.is_some() || front == state::desktop() || self.world.focused().is_none() {
-                    self.world.focus_toward(dir);
+                    self.world.focus_toward(*dir);
                 }
                 self.bring_focused_to_front();
             }
-            Command::Use(layout) => self.world.set_layout(layout),
+            Command::Use(layout) => self.world.set_layout(*layout),
             Command::NextLayout => self.world.next_layout(),
+            Command::Show(name) => {
+                self.world.show(name);
+                self.turn();
+            }
+            Command::NextWorkspace | Command::PreviousWorkspace => {
+                self.world.show_next(*command == Command::NextWorkspace);
+                self.turn();
+            }
+            Command::LastWorkspace => {
+                self.world.show_last();
+                self.turn();
+            }
+            Command::MoveWorkspace(dir) => {
+                self.world.move_workspace(*dir);
+                self.turn();
+            }
             Command::Pause => self.set_paused(!self.paused),
             Command::Quit => window::quit(),
             _ if own.is_none() => {}
-            Command::Move(dir) => drop(self.world.shift(dir)),
+            Command::Send(name) => {
+                if self.world.send_to(name) {
+                    self.turned = true;
+                    show(&format!("Sent to workspace {name}"));
+                }
+            }
+            Command::Take(name) => {
+                self.world.send_to(name);
+                self.world.show(name);
+                self.turn();
+            }
+            Command::Move(dir) => drop(self.world.shift(*dir)),
             Command::Grow(dir) => {
                 let (axis, by) = match dir {
                     Dir::Right => (Axis::Across, GROW),
@@ -366,12 +418,17 @@ impl Run {
             // The one in front itself, which may be a dialog of the world's window.
             Command::Close => front.into_iter().for_each(toplevel::close),
         }
-        self.note_floats(&floating, own.filter(|_| command == Command::Float).map(WindowId::raw));
+        self.note_floats(&floating, own.filter(|_| *command == Command::Float).map(WindowId::raw));
+    }
+
+    /// Another workspace is shown: what is in use there comes to the front, once it is in sight.
+    fn turn(&mut self) {
+        self.turned = true;
+        show(&format!("Workspace {}", self.world.current().workspace.name));
     }
 
     fn floating(&self) -> HashSet<Id> {
-        let places = self.world.places().into_iter().map(|(id, _)| id);
-        places.filter(|id| self.world.is_floating(*id)).collect()
+        self.world.all().filter(|id| self.world.is_floating(*id)).collect()
     }
 
     /// Notes why windows float now that did not in `before`: the user wanted it of `by_hand`, others found no room.
@@ -390,10 +447,14 @@ impl Run {
         self.paused = paused;
         self.shortcuts.set_paused(paused);
         // The Mover may be about to ask a window once more.
-        self.mover.arrange(Wanted::default());
+        self.mover.arrange(Wanted { hidden: self.hidden(), ..Wanted::default() });
         self.settled.clear();
         self.strays.clear();
         show(if paused { "Mochi Tiles is paused" } else { "Mochi Tiles goes on" });
+    }
+
+    fn hidden(&self) -> Vec<(Id, String)> {
+        self.world.hidden().map(|(id, name)| (id, name.to_string())).collect()
     }
 
     fn bring_focused_to_front(&self) {
@@ -407,7 +468,7 @@ impl Run {
     /// were.
     fn look_at_all(&self) {
         let mut all: Vec<WindowId> = tasks::switch_windows(None).into_iter().rev().map(|window| window.id).collect();
-        all.extend(self.heard.known.borrow().iter().map(|id| WindowId::from_raw(*id)));
+        all.extend(self.world.all().map(WindowId::from_raw));
         self.heard.changed.borrow_mut().extend(all);
     }
 
@@ -419,7 +480,8 @@ impl Run {
             self.borders = self.looks.try_iter().last().or(self.borders);
             // Only the last counts: it is what the file says now.
             let settings = self.changes.try_iter().last();
-            if changed.is_empty() && news.is_empty() && settings.is_none() {
+            let asked: Vec<(Ask, Answer)> = self.asked.try_iter().collect();
+            if changed.is_empty() && news.is_empty() && settings.is_none() && asked.is_empty() {
                 break;
             }
             if let Some(settings) = settings {
@@ -436,6 +498,7 @@ impl Run {
                             self.ask_smallest(id, true);
                         }
                     }
+                    MoverNews::Front => self.turning = false,
                     MoverNews::Refused(id) => {
                         if let Some(place) = placement::frame(WindowId::from_raw(id)) {
                             self.world.float(id, place);
@@ -444,15 +507,39 @@ impl Run {
                     }
                 }
             }
+            for (ask, answer) in asked {
+                answer.send(match ask {
+                    Ask::Why => Ok(self.why()),
+                    Ask::Focus(id) => self.bring(id).map(|()| Fields::new()),
+                });
+            }
+        }
+        // Its program, or something else that finds hidden windows, brought it to the front.
+        if let Some(id) = self.heard.activated.take()
+            && !self.turning
+            && toplevel::foreground().map(toplevel::root_owner) == Some(WindowId::from_raw(id))
+            && self.world.show_window(id)
+        {
+            self.turn();
         }
         self.arrange();
-        while let Ok(answer) = self.asked.try_recv() {
-            answer.send(Ok(self.why()));
-        }
         // Noted while this thread was busy, when no message gets through.
         if !self.heard.changed.borrow().is_empty() {
             window.waker().wake();
         }
+    }
+
+    /// Goes to a window, wherever it is.
+    fn bring(&mut self, id: Id) -> Result<(), String> {
+        if self.world.show_window(id) {
+            self.turn();
+        } else if self.world.in_sight(id) {
+            self.world.focus(id);
+            self.bring_focused_to_front();
+        } else {
+            return Err("that window is on no workspace".into());
+        }
+        Ok(())
     }
 
     fn forget(&mut self, id: Id) {
@@ -479,10 +566,10 @@ impl Run {
         if new == self.config {
             return;
         }
-        self.shortcuts.replace(new.shortcuts(), self.paused);
+        self.shortcuts.replace(new.shortcuts());
         self.world.follow(&new);
         let old = std::mem::replace(&mut self.config, new);
-        let all: Vec<Id> = self.world.desks().iter().flat_map(|desk| desk.workspace.all()).collect();
+        let all: Vec<Id> = self.world.all().collect();
         let mut released = Vec::new();
         for id in all {
             let window = WindowId::from_raw(id);
@@ -495,7 +582,7 @@ impl Run {
                 continue;
             }
             // A minimised one is new when it comes back.
-            if now.0 == Treat::Ignore || !self.world.in_sight(id) {
+            if now.0 == Treat::Ignore || self.world.is_minimised(id) {
                 self.forget(id);
                 if now.0 == Treat::Ignore {
                     released.push(id);
@@ -547,14 +634,19 @@ impl Run {
         if self.world.holds(id) {
             match now {
                 Ok(now) if now.minimised => self.world.minimise(id),
-                Ok(_) if tasks::is_app(window) => {
+                Ok(_) if tasks::is_app(window) || tasks::workspace(window).is_some() => {
                     // Programs say something else while they start than later on.
                     self.ask_smallest(id, false);
-                    if !self.world.in_sight(id)
+                    if self.world.is_minimised(id)
                         && let Some(place) = placement::frame(window)
-                        && self.world.open(id, "", place, false)
                     {
-                        self.reasons.insert(id, Reason::NoRoom);
+                        let hidden = self.world.desks().iter().all(|desk| !desk.workspace.holds(id));
+                        if self.world.open(id, "", place, false) {
+                            self.reasons.insert(id, Reason::NoRoom);
+                        }
+                        if hidden {
+                            self.turn();
+                        }
                     }
                 }
                 _ => {
@@ -708,18 +800,29 @@ impl Run {
 
     /// Hands the places that follow from the world to the Mover.
     fn arrange(&mut self) {
-        let front = toplevel::foreground().map(toplevel::root_owner);
+        let front = toplevel::foreground();
+        self.shortcuts.set_pop(front.is_some_and(|front| AppWindow::of(front).title == "Mochi Pop"));
+        let mut front = front.map(toplevel::root_owner);
+        if self.turned || self.turning {
+            front = self.world.focused().map(WindowId::from_raw);
+        }
         if let Some(front) = front {
             self.world.focus(front.raw());
         }
         let mut places = self.world.places();
         *self.heard.known.borrow_mut() = places.iter().map(|(id, _)| *id).collect();
 
+        let hidden = self.hidden();
+        let focused = self.world.focused().map_or(Front::Desktop, Front::Window);
+        let to_front = std::mem::take(&mut self.turned).then_some(focused);
+        self.turning |= to_front.is_some();
         if self.paused {
-            return;
+            // Whoever goes to a hidden window, by the taskbar or Flip, gets it nevertheless.
+            return self.mover.arrange(Wanted { hidden, front: to_front, ..Wanted::default() });
         }
         // A game or video in front has its screen for itself.
         let alone = front
+            .filter(|front| !self.world.holds(front.raw()) || self.world.in_sight(front.raw()))
             .and_then(|front| Some((front, placement::frame(front)?)))
             .filter(|(front, place)| self.covers_a_screen(front.raw(), place))
             .and_then(|(front, _)| monitors::of_window(front))
@@ -741,7 +844,8 @@ impl Run {
         let own = front.map(WindowId::raw);
         let colour = |id: Id, borders: Borders| (id, if own == Some(id) { borders.in_use } else { borders.other });
         let borders = |borders| self.heard.known.borrow().iter().map(|id| colour(*id, borders)).collect();
-        self.mover.arrange(Wanted { places, borders: self.borders.map(borders).unwrap_or_default() });
+        let borders = self.borders.map(borders).unwrap_or_default();
+        self.mover.arrange(Wanted { places, borders, hidden, front: to_front });
     }
 }
 

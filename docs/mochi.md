@@ -73,7 +73,7 @@ let reply = poke::read_reply(&pipe::send("run blob.peek Copied 3 files", Duratio
 | Workspaces on the Bar | the custom Bit below | no; a Bit of its own later |
 | Changes of layout or mode shown for a moment (pause does it) | `run blob.peek <text>` | no |
 | Pop runs this program's commands | `[pop.scripts]` in mochi.toml | no; a source of its own later |
-| Flip, Tasks and Spread know windows on hidden workspaces | `mochi_windows::tiles`: mark what is hidden, answer `window.focus`; see below | no, done there; this program's part comes with workspaces |
+| Flip, Tasks and Spread know windows on hidden workspaces | `mochi_windows::tiles`: mark what is hidden, answer `window.focus`; see below | no, done on both sides |
 
 Workspaces on the Bar, from the status file this program writes (ROADMAP, phase 3):
 
@@ -95,7 +95,7 @@ These are certain to come up. Solve each in the phase the ROADMAP names, and wri
    snapped again and again. Over the edge of a screen it is tiled on the next one. Windows' own snapping is treated the same. The
    shell's profiles can put saved windows in place too (`snap.open`): tiles go back from that as well.
 2. **Hidden workspaces would disappear from Flip and Tasks**, which leave out windows that are cloaked or not visible. The
-   shell lists them when this program marks them, and asks this program to show one that is chosen
+   shell lists them when this program marks them, and asks this program to show one that is chosen. Done (0014) but for virtual desktops
    (`reference/docs/decisions/0042-tiles-workspaces.md`, `mochi_windows::tiles`). This program's part:
    - `tiles::mark(id, workspace)` before hiding a window, `tiles::unmark(id)` after showing it, in that order, or its
      taskbar button goes and comes back.
@@ -114,7 +114,7 @@ These are certain to come up. Solve each in the phase the ROADMAP names, and wri
 4. **Shortcuts already taken.** The shell has Alt+Space, Alt+Tab, Ctrl+Alt+Tab, Win, Win+Tab, Win+1 to 9, Win+Alt+Z,
    Win+Alt+O and Win+Ctrl+Alt+arrows by default. `RegisterHotKey` fails for one that is taken: name it, and go on. The
    other way round, **Pop uses Alt+1 to Alt+9 for its rows while it is open** and would not get them any more
-   (`docs/decisions/0006-shortcuts.md`): solve it in phase 2, before `workspace.show` has them.
+   (`docs/decisions/0006-shortcuts.md`): solved in 0014: they are let go of while Pop is open.
 5. **Virtual desktops.** Spread shows Windows' desktops; workspaces are not those. Tile only windows of the desktop shown,
    and keep a set of workspaces for each desktop (`mochi_windows::desktops::read` and `watch`).
 6. **The shell's own windows.** Its Bar, Blob, Pop and the like are tool windows and are never offered to this program.

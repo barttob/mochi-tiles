@@ -1,4 +1,4 @@
-//! The world: every screen, the workspace on it, and every window once. Commands and news change it; where the windows go
+//! The world: every screen, its workspaces, and every window once. Commands and news change it; where the windows go
 //! follows from it, and nothing else decides that.
 
 use mochi_core::geometry::Rect;
@@ -42,11 +42,40 @@ impl Screen {
     }
 }
 
-/// A screen and the workspace it shows.
+/// A screen and its workspaces. Each has a name of its own in the whole world.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Desk {
     pub screen: Screen,
+    /// The one it shows, which may be empty.
     pub workspace: Workspace,
+    /// The others, none of them empty.
+    pub hidden: Vec<Workspace>,
+}
+
+impl Desk {
+    fn all(&self) -> impl Iterator<Item = &Workspace> {
+        std::iter::once(&self.workspace).chain(&self.hidden)
+    }
+
+    fn all_mut(&mut self) -> impl Iterator<Item = &mut Workspace> {
+        std::iter::once(&mut self.workspace).chain(&mut self.hidden)
+    }
+
+    /// Shows `next` instead of the one shown, which is gone when it is empty.
+    fn turn_to(&mut self, next: Workspace) {
+        let old = std::mem::replace(&mut self.workspace, next);
+        if !old.is_empty() {
+            self.hidden.push(old);
+        }
+    }
+}
+
+/// Where a workspace is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Spot {
+    desk: usize,
+    /// Its place among the hidden ones; None for the one shown.
+    hidden: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +84,8 @@ pub struct World {
     desks: Vec<Desk>,
     /// The one in use.
     current: usize,
+    /// The workspace shown before the last change.
+    last: Option<String>,
     layout: LayoutConfig,
     gaps: Gaps,
     smallest: Smallest,
@@ -66,6 +97,7 @@ impl World {
         let mut world = Self {
             desks: Vec::new(),
             current: 0,
+            last: None,
             layout: config.layout.clone(),
             gaps: config.gaps.clone(),
             smallest: Smallest::new(),
@@ -74,18 +106,18 @@ impl World {
         (!world.desks.is_empty()).then_some(world)
     }
 
-    /// Goes by other settings from now on. What differs from those before is for every screen; a layout that the user
-    /// chose for one screen stays while the settings' is the same.
+    /// Goes by other settings from now on. What differs from those before is for every workspace; a layout that the user
+    /// chose for one stays while the settings' is the same.
     pub fn follow(&mut self, config: &Config) {
         let old = std::mem::replace(&mut self.layout, config.layout.clone());
         self.gaps = config.gaps.clone();
         let master = *config.layout.master.get_ref();
-        for desk in &mut self.desks {
+        for workspace in self.desks.iter_mut().flat_map(Desk::all_mut) {
             if old.default != config.layout.default {
-                desk.workspace.layout = config.layout.default;
+                workspace.layout = config.layout.default;
             }
             if *old.master.get_ref() != master {
-                desk.workspace.master = master / 100.0;
+                workspace.master = master / 100.0;
             }
         }
     }
@@ -104,22 +136,145 @@ impl World {
         self.current().workspace.focused()
     }
 
-    /// Whether the window is known, in sight or minimised.
-    pub fn holds(&self, id: Id) -> bool {
-        self.desk_of(id).is_some()
+    /// Every window known.
+    pub fn all(&self) -> impl Iterator<Item = Id> + '_ {
+        self.workspaces().flat_map(Workspace::all)
     }
 
-    /// Whether the window is known and not minimised.
+    /// Whether the window is known: in sight, minimised, or on a hidden workspace.
+    pub fn holds(&self, id: Id) -> bool {
+        self.workspace_of(id).is_some()
+    }
+
+    /// Whether the window is on a workspace that is shown, and not minimised.
     pub fn in_sight(&self, id: Id) -> bool {
         self.desks.iter().any(|desk| desk.workspace.recent().contains(&id))
     }
 
+    pub fn is_minimised(&self, id: Id) -> bool {
+        self.workspaces().any(|workspace| workspace.is_minimised(id))
+    }
+
     pub fn is_floating(&self, id: Id) -> bool {
-        self.desks.iter().any(|desk| desk.workspace.floats(id).is_some())
+        self.workspaces().any(|workspace| workspace.floats(id).is_some())
     }
 
     pub fn is_fullscreen(&self, id: Id) -> bool {
-        self.desks.iter().any(|desk| desk.workspace.fullscreen() == Some(id))
+        self.workspaces().any(|workspace| workspace.fullscreen() == Some(id))
+    }
+
+    /// The workspace that has the window, shown or not.
+    pub fn workspace_of(&self, id: Id) -> Option<&Workspace> {
+        self.workspaces().find(|workspace| workspace.holds(id))
+    }
+
+    /// The windows to be hidden with their workspace, by its name. Not the minimised ones, which are out of sight already.
+    pub fn hidden(&self) -> impl Iterator<Item = (Id, &str)> {
+        let hidden = self.desks.iter().flat_map(|desk| &desk.hidden);
+        hidden.flat_map(|workspace| workspace.recent().iter().map(|id| (*id, workspace.name.as_str())))
+    }
+
+    fn workspaces(&self) -> impl Iterator<Item = &Workspace> {
+        self.desks.iter().flat_map(Desk::all)
+    }
+
+    /// Shows workspace `name` on the screen it belongs to, and goes there. One that there is not is made on the screen in
+    /// use. False when it was in use already.
+    pub fn show(&mut self, name: &str) -> bool {
+        let before = self.current().workspace.name.clone();
+        if before == name {
+            return false;
+        }
+        match self.spot_named(name) {
+            Some(Spot { desk, hidden: None }) => self.current = desk,
+            Some(Spot { desk, hidden: Some(at) }) => {
+                let next = self.desks[desk].hidden.remove(at);
+                self.desks[desk].turn_to(next);
+                self.current = desk;
+            }
+            None => {
+                let next = self.new_workspace(name.into());
+                self.desks[self.current].turn_to(next);
+            }
+        }
+        self.last = Some(before);
+        true
+    }
+
+    /// Shows the workspace of a window that is on a hidden one. False when it is on none.
+    pub fn show_window(&mut self, id: Id) -> bool {
+        let hidden = |workspace: &&Workspace| workspace.recent().contains(&id);
+        let name = self.desks.iter().flat_map(|desk| &desk.hidden).find(hidden).map(|workspace| workspace.name.clone());
+        let Some(name) = name else { return false };
+        self.show(&name);
+        self.focus(id);
+        true
+    }
+
+    /// Shows the next workspace of the screen in use, or the one before, by name and round and round. False when it is the
+    /// only one.
+    pub fn show_next(&mut self, forward: bool) -> bool {
+        let desk = self.current();
+        let mut names: Vec<&str> = desk.all().map(|workspace| workspace.name.as_str()).collect();
+        names.sort_by_key(|name| order(name));
+        let at = names.iter().position(|name| *name == desk.workspace.name).unwrap_or(0);
+        let next = names[(at + if forward { 1 } else { names.len() - 1 }) % names.len()].to_string();
+        self.show(&next)
+    }
+
+    /// Shows the workspace that was in use before the last change. False when there was none.
+    pub fn show_last(&mut self) -> bool {
+        self.last.clone().is_some_and(|name| self.show(&name))
+    }
+
+    /// Sends the window in use to workspace `name`, which is made on the screen in use when there is none. What is shown
+    /// stays. False when it is there already.
+    pub fn send_to(&mut self, name: &str) -> bool {
+        let Some(id) = self.focused().filter(|_| self.current().workspace.name != name) else { return false };
+        let to = self.spot_named(name).unwrap_or_else(|| {
+            let made = self.new_workspace(name.into());
+            let desk = &mut self.desks[self.current];
+            desk.hidden.push(made);
+            Spot { desk: self.current, hidden: Some(desk.hidden.len() - 1) }
+        });
+        self.send(id, self.current, to, None);
+        true
+    }
+
+    /// Moves the workspace in use to the next screen in direction `dir`, and goes along. False when there is no such screen.
+    pub fn move_workspace(&mut self, dir: Dir) -> bool {
+        let Some(to) = self.next_screen(dir) else { return false };
+        let first = |hidden: &[Workspace]| (0..hidden.len()).min_by_key(|at| order(&hidden[*at].name));
+        let next = match first(&self.desks[self.current].hidden) {
+            Some(at) => self.desks[self.current].hidden.remove(at),
+            None => self.new_workspace(free_name(&self.desks)),
+        };
+        let (from, area) = (self.desks[self.current].screen.work, self.desks[to].screen.work);
+        let mut moved = std::mem::replace(&mut self.desks[self.current].workspace, next);
+        moved.carry(|place| carried(place, from, area));
+        self.desks[to].turn_to(moved);
+        self.current = to;
+        true
+    }
+
+    fn new_workspace(&self, name: String) -> Workspace {
+        Workspace::new(name, self.layout.default, self.layout.master.get_ref() / 100.0)
+    }
+
+    fn spot_named(&self, name: &str) -> Option<Spot> {
+        self.spot(|workspace| workspace.name == name)
+    }
+
+    fn spot(&self, is: impl Fn(&Workspace) -> bool) -> Option<Spot> {
+        self.desks.iter().enumerate().find_map(|(desk, on)| {
+            let at = on.all().position(&is)?;
+            Some(Spot { desk, hidden: at.checked_sub(1) })
+        })
+    }
+
+    /// Workspaces that lost their last window while hidden are gone.
+    fn tidy(&mut self) {
+        self.desks.iter_mut().for_each(|desk| desk.hidden.retain(|workspace| !workspace.is_empty()));
     }
 
     /// Where every window in sight goes, pixels, on each screen the floating ones last.
@@ -129,8 +284,9 @@ impl World {
         self.desks.iter().flat_map(on).collect()
     }
 
-    /// The screens Windows has now, the main one first. Windows of one that is gone go to the main one. Without any, as
-    /// for a moment while they are being found, everything stays as it is.
+    /// The screens Windows has now, the main one first. The workspaces of one that is gone go to the main one, where
+    /// the one that was in use is shown. Without any screen, as for a moment while they are being found, everything stays as it
+    /// is.
     pub fn set_screens(&mut self, screens: Vec<Screen>) {
         if screens.is_empty() {
             return;
@@ -142,12 +298,13 @@ impl World {
                 Some(at) => {
                     let mut desk = old.remove(at);
                     let from = desk.screen.work;
-                    desk.workspace.carry(|place| carried(place, from, screen.work));
+                    desk.all_mut().for_each(|workspace| workspace.carry(|place| carried(place, from, screen.work)));
                     Desk { screen, ..desk }
                 }
                 None => {
-                    let master = self.layout.master.get_ref() / 100.0;
-                    Desk { screen, workspace: Workspace::new("1", self.layout.default, master) }
+                    // The names of those that wait to be looked at are taken too.
+                    let workspace = self.new_workspace(free_name(self.desks.iter().chain(&old)));
+                    Desk { screen, workspace, hidden: Vec::new() }
                 }
             };
             self.desks.push(desk);
@@ -155,28 +312,32 @@ impl World {
         let to = self.desks[0].screen.work;
         for gone in old {
             let (from, in_use) = (gone.screen.work, current.as_ref() == Some(&gone.screen.name));
-            let focused = gone.workspace.focused();
-            let tiles = gone.workspace.places(&gone.screen.room(&self.gaps, &self.smallest));
-            self.desks[0].workspace.absorb(gone.workspace, |place| carried(place, from, to));
-            for (id, place) in tiles {
-                self.find_room(0, id, carried(place, from, to));
-            }
-            if let Some(focused) = focused.filter(|_| in_use) {
-                self.desks[0].workspace.focus(focused);
+            let main = &mut self.desks[0];
+            for (at, mut workspace) in std::iter::once(gone.workspace).chain(gone.hidden).enumerate() {
+                workspace.carry(|place| carried(place, from, to));
+                if at == 0 && in_use {
+                    main.turn_to(workspace);
+                } else if !workspace.is_empty() {
+                    main.hidden.push(workspace);
+                }
             }
         }
         self.current = self.desks.iter().position(|desk| Some(&desk.screen.name) == current.as_ref()).unwrap_or(0);
     }
 
     /// A window opened at `place`, or came back after being minimised: it is in use now. It goes to the screen `on`, where
-    /// it is tiled, or floats where it is when it is to or there is no room. One that is known stays on its screen, as it
-    /// was. True when it floats for want of room.
+    /// it is tiled, or floats where it is when it is to or there is no room. One that is known stays on its workspace, as
+    /// it was, and that is shown. True when it floats for want of room.
     pub fn open(&mut self, id: Id, on: &str, place: Rect, floats: bool) -> bool {
-        let at = self.desk_of(id).or_else(|| self.desks.iter().position(|desk| desk.screen.name == on));
-        self.current = at.unwrap_or(self.current);
         let known = self.in_sight(id);
+        if let Some(name) = self.workspace_of(id).map(|workspace| workspace.name.clone()) {
+            self.show(&name);
+        } else {
+            let at = self.desks.iter().position(|desk| desk.screen.name == on);
+            self.current = at.unwrap_or(self.current);
+        }
         self.here().0.open(id, floats.then_some(place));
-        !known && !self.find_room(self.current, id, place)
+        !known && !self.find_room(self.shown(self.current), id, place)
     }
 
     /// Notes the smallest size a window takes, pixels.
@@ -190,8 +351,8 @@ impl World {
     }
 
     /// Has a tiled window that does not fit go where there is room for it, or float at `place`. False when there was none.
-    fn find_room(&mut self, at: usize, id: Id, place: Rect) -> bool {
-        let (workspace, room) = self.desk(at);
+    fn find_room(&mut self, at: Spot, id: Id, place: Rect) -> bool {
+        let (workspace, room) = self.space(at);
         // Only the dwindle layout has more than one place for it.
         if workspace.floats(id).is_none() && !workspace.fits(&room) && !workspace.find_room(id, &room) {
             workspace.float(id, place);
@@ -201,22 +362,23 @@ impl World {
     }
 
     pub fn close(&mut self, id: Id) {
-        if let Some(at) = self.desk_of(id) {
-            self.desks[at].workspace.close(id);
+        if let Some(at) = self.spot_of(id) {
+            self.space(at).0.close(id);
             self.smallest.remove(&id);
+            self.tidy();
         }
     }
 
     /// A window was minimised; `open` brings it back.
     pub fn minimise(&mut self, id: Id) {
-        if let Some(at) = self.desk_of(id) {
-            self.desks[at].workspace.minimise(id);
+        if let Some(at) = self.spot_of(id) {
+            self.space(at).0.minimise(id);
         }
     }
 
-    /// Windows says that `id` has the keyboard. Unknown and minimised windows change nothing.
+    /// Windows says that `id` has the keyboard. Unknown, minimised and hidden windows change nothing.
     pub fn focus(&mut self, id: Id) {
-        if let Some(at) = self.desk_of(id).filter(|at| self.desks[*at].workspace.recent().contains(&id)) {
+        if let Some(at) = self.desks.iter().position(|desk| desk.workspace.recent().contains(&id)) {
             self.current = at;
             self.here().0.focus(id);
         }
@@ -225,7 +387,7 @@ impl World {
     /// The user or its program moved a window. A floating one stays there, and belongs to the screen its middle is on.
     /// False for tiled ones: `places` says where they belong.
     pub fn moved(&mut self, id: Id, place: Rect) -> bool {
-        let Some(from) = self.desk_of(id) else { return false };
+        let Some(from) = self.shown_with(id) else { return false };
         if !self.desks[from].workspace.moved(id, place) {
             return false;
         }
@@ -233,7 +395,7 @@ impl World {
         let to = self.desks.iter().position(|desk| desk.screen.work.overlaps(&middle));
         if let Some(to) = to.filter(|to| *to != from) {
             let in_use = self.focused() == Some(id);
-            self.send(id, from, to, Some(place));
+            self.send(id, from, self.shown(to), Some(place));
             if in_use {
                 self.current = to;
             }
@@ -274,7 +436,7 @@ impl World {
             return true;
         }
         let (Some(id), Some(to)) = (self.focused(), self.next_screen(dir)) else { return false };
-        self.send(id, self.current, to, None);
+        self.send(id, self.current, self.shown(to), None);
         self.current = to;
         true
     }
@@ -293,12 +455,12 @@ impl World {
     /// is there already, or nobody knows the screen.
     pub fn take_to(&mut self, id: Id, on: &str) -> bool {
         let to = self.desks.iter().position(|desk| desk.screen.name == on);
-        let (Some(from), Some(to)) = (self.desk_of(id), to) else { return false };
+        let (Some(from), Some(to)) = (self.shown_with(id), to) else { return false };
         if from == to {
             return false;
         }
         let whole = self.is_fullscreen(id);
-        self.send(id, from, to, None);
+        self.send(id, from, self.shown(to), None);
         self.current = to;
         self.set_fullscreen(id, whole);
         true
@@ -306,8 +468,8 @@ impl World {
 
     /// Has a floating window be tiled. False when there is no room, and it floats on.
     pub fn tile(&mut self, id: Id) -> bool {
-        let Some(at) = self.desk_of(id) else { return true };
-        let (workspace, room) = self.desk(at);
+        let Some(at) = self.spot_of(id) else { return true };
+        let (workspace, room) = self.space(at);
         let Some(place) = workspace.floats(id) else { return true };
         workspace.toggle_floating(id, &room);
         self.find_room(at, id, place)
@@ -321,17 +483,17 @@ impl World {
 
     /// The user gave a window the whole screen with its own button, or took it back.
     pub fn set_fullscreen(&mut self, id: Id, on: bool) {
-        if let Some(at) = self.desk_of(id)
+        if let Some(at) = self.spot_of(id)
             && self.is_fullscreen(id) != on
         {
-            self.desks[at].workspace.toggle_fullscreen(id);
+            self.space(at).0.toggle_fullscreen(id);
         }
     }
 
     /// Has a window float where it is, for one that does not stay in its tile.
     pub fn float(&mut self, id: Id, place: Rect) {
-        if let Some(at) = self.desk_of(id) {
-            self.desks[at].workspace.float(id, place);
+        if let Some(at) = self.spot_of(id) {
+            self.space(at).0.float(id, place);
         }
     }
 
@@ -358,15 +520,25 @@ impl World {
     }
 
     fn here(&mut self) -> (&mut Workspace, Room<'_>) {
-        self.desk(self.current)
+        self.space(self.shown(self.current))
     }
 
-    fn desk(&mut self, at: usize) -> (&mut Workspace, Room<'_>) {
-        let Desk { screen, workspace } = &mut self.desks[at];
+    fn space(&mut self, at: Spot) -> (&mut Workspace, Room<'_>) {
+        let Desk { screen, workspace, hidden } = &mut self.desks[at.desk];
+        let workspace = at.hidden.map_or(workspace, |at| &mut hidden[at]);
         (workspace, screen.room(&self.gaps, &self.smallest))
     }
 
-    fn desk_of(&self, id: Id) -> Option<usize> {
+    fn shown(&self, desk: usize) -> Spot {
+        Spot { desk, hidden: None }
+    }
+
+    fn spot_of(&self, id: Id) -> Option<Spot> {
+        self.spot(|workspace| workspace.holds(id))
+    }
+
+    /// The screen that shows the workspace of the window.
+    fn shown_with(&self, id: Id) -> Option<usize> {
         self.desks.iter().position(|desk| desk.workspace.holds(id))
     }
 
@@ -376,16 +548,27 @@ impl World {
         beside(&screens, self.current as Id, dir, &[]).map(|at| at as usize)
     }
 
-    /// Moves a window to another screen: tiled as it was, or floating at `place`, which is as far from the corner as it was
-    /// when nobody says.
-    fn send(&mut self, id: Id, from: usize, to: usize, place: Option<Rect>) {
-        let (old, new) = (self.desks[from].screen.work, self.desks[to].screen.work);
+    /// Moves a window from the workspace that screen `from` shows to another one: tiled as it was, or floating at `place`,
+    /// which is as far from the screen's corner as it was when nobody says.
+    fn send(&mut self, id: Id, from: usize, to: Spot, place: Option<Rect>) {
+        let (old, new) = (self.desks[from].screen.work, self.desks[to.desk].screen.work);
         let was = self.places().into_iter().find(|(other, _)| *other == id).map_or(new, |(_, place)| place);
         let place = place.unwrap_or_else(|| carried(was, old, new));
         let floats = self.desks[from].workspace.close(id).is_some();
-        self.desks[to].workspace.open(id, floats.then_some(place));
+        self.space(to).0.open(id, floats.then_some(place));
         self.find_room(to, id, place);
     }
+}
+
+/// The lowest number that is no workspace's name.
+fn free_name<'a>(desks: impl IntoIterator<Item = &'a Desk>) -> String {
+    let taken: Vec<&str> = desks.into_iter().flat_map(Desk::all).map(|workspace| workspace.name.as_str()).collect();
+    (1..).map(|number: u32| number.to_string()).find(|name| !taken.contains(&name.as_str())).unwrap_or_default()
+}
+
+/// Numbers by their value, then names by the alphabet.
+fn order(name: &str) -> (u32, String) {
+    name.parse().map_or_else(|_| (u32::MAX, name.to_lowercase()), |number| (number, String::new()))
 }
 
 /// Where a floating window goes when its screen changes from `from` to `to`: nowhere while it can still be seen, else as
@@ -484,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_of_a_screen_that_goes_away_go_to_the_main_one() {
+    fn workspaces_of_a_screen_that_goes_away_go_to_the_main_one() {
         let mut w = world();
         w.open(1, "A", Rect::default(), false);
         w.open(2, "B", Rect::default(), false);
@@ -495,15 +678,21 @@ mod tests {
         w.set_screens(vec![]);
         assert_eq!(w.desks().len(), 2, "Windows has not found its screens yet");
         w.set_screens(vec![two().remove(0)]);
-        assert_eq!((w.focused(), w.places().len()), (Some(2), 3));
+        assert_eq!((w.focused(), w.places().len()), (Some(2), 2), "the one in use is shown");
+        assert_eq!(w.hidden().collect::<Vec<_>>(), [(1, "1")]);
         assert_eq!(at(&w, 3), Rect::new(440, 1140, 400, 300), "inside, as far from the corner as there is room");
         w.open(4, "gone", Rect::default(), false);
-        assert_eq!((w.focused(), w.places().len()), (Some(4), 4));
+        assert_eq!((w.focused(), w.places().len()), (Some(4), 3));
+        w.show("1");
 
         let lower = vec![screen("A", 0, 80, 3440, 1360, 1.0)];
+        w.show("2");
         w.moved(3, Rect::new(500, 500, 400, 300));
         w.set_screens(lower);
-        assert_eq!((at(&w, 1).y, at(&w, 3)), (88, Rect::new(500, 500, 400, 300)), "still seen, so it stays");
+        w.show("1");
+        assert_eq!(at(&w, 1).y, 88, "hidden ones have the new screen too");
+        w.show("2");
+        assert_eq!(at(&w, 3), Rect::new(500, 500, 400, 300), "still seen, so it stays");
     }
 
     /// Numbers that are the same in every run (xorshift).
@@ -521,13 +710,18 @@ mod tests {
     /// What must hold whatever happened before.
     fn check(w: &World, open: &BTreeSet<Id>, minimised: &BTreeSet<Id>, told: &str) {
         for id in open {
-            assert_eq!(w.desks.iter().filter(|desk| desk.workspace.holds(*id)).count(), 1, "{id} is once: {told}");
-            assert_eq!(w.in_sight(*id), !minimised.contains(id), "{told}");
+            assert_eq!(w.workspaces().filter(|workspace| workspace.holds(*id)).count(), 1, "{id} is once: {told}");
+            assert_eq!(w.is_minimised(*id), minimised.contains(id), "{told}");
         }
         let places = w.places();
         let seen: BTreeSet<Id> = places.iter().map(|(id, _)| *id).collect();
         assert_eq!(seen.len(), places.len(), "one place for each: {told}");
-        assert_eq!(seen, open - minimised, "every window in sight has a place: {told}");
+        let hidden: BTreeSet<Id> = w.hidden().map(|(id, _)| id).collect();
+        assert!(seen.iter().all(|id| w.in_sight(*id) && !hidden.contains(id)), "{told}");
+        assert_eq!(&seen | &hidden, open - minimised, "every other window has a place or is hidden: {told}");
+        let names: BTreeSet<&str> = w.workspaces().map(|workspace| workspace.name.as_str()).collect();
+        assert_eq!(names.len(), w.workspaces().count(), "a name of its own for each: {told}");
+        assert!(w.desks.iter().flat_map(|desk| &desk.hidden).all(|workspace| !workspace.is_empty()), "{told}");
         assert!(w.current < w.desks.len());
         let here = &w.current().workspace;
         assert!(w.focused().map_or(here.recent().is_empty(), |id| seen.contains(&id)), "{told}");
@@ -559,7 +753,8 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(20);
+                let what = random.below(26);
+                let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
                     0..=2 if open.len() < 9 => {
@@ -603,9 +798,18 @@ mod tests {
                         screens.truncate(random.below(4));
                         w.set_screens(screens);
                     }
+                    20 => drop(w.show(name)),
+                    21 => drop(w.send_to(name)),
+                    22 => drop(w.show_next(random.below(2) == 0)),
+                    23 => drop(w.show_last()),
+                    24 => drop(w.move_workspace(dir)),
+                    25 => {
+                        w.show_window(some);
+                        assert!(w.in_sight(some) || !open.contains(&some) || minimised.contains(&some));
+                    }
                     _ => {}
                 }
-                told = format!("{told}, {what} {some} {dir:?}");
+                told = format!("{told}, {what} {some} {dir:?} {name}");
                 check(&w, &open, &minimised, &told);
             }
         }
@@ -661,5 +865,66 @@ mod tests {
         let work = w.current().screen.work;
         let place = at(&w, 1);
         assert!(!w.is_floating(1) && place.x >= work.x && place.right() <= work.right(), "{place:?}");
+    }
+
+    #[test]
+    fn workspaces_are_made_when_gone_to_and_gone_when_left_empty() {
+        let mut w = world();
+        let names = |w: &World| w.workspaces().map(|workspace| workspace.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&w), ["1", "2"]);
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::default(), false);
+        assert!(w.show("7") && !w.show("7"));
+        assert_eq!((names(&w), w.focused()), (vec!["7".into(), "1".into(), "2".into()], None));
+        assert!(w.show("2") && w.current().screen.name == "B", "it belongs to the other screen");
+        w.show("1");
+        assert_eq!((names(&w), w.focused()), (vec!["1".into(), "2".into()], Some(2)), "7 was empty");
+        assert!(w.show_last() && w.current().workspace.name == "2" && w.show_last());
+        assert!(w.send_to("mail") && !w.in_sight(2) && w.focused() == Some(1));
+        w.close(2);
+        assert_eq!(names(&w), ["1", "2"], "its last window closed");
+    }
+
+    #[test]
+    fn next_goes_round_the_workspaces_of_a_screen_in_order() {
+        let mut w = world();
+        for (id, name) in [(1, "1"), (2, "10"), (3, "mail"), (4, "9")] {
+            w.show(name);
+            w.open(id, "A", Rect::default(), false);
+        }
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            w.show_next(true);
+            seen.push(w.current().workspace.name.clone());
+        }
+        assert_eq!(seen, ["10", "mail", "1", "9"], "never 2, which the other screen shows");
+        assert!(w.show_next(false) && w.current().workspace.name == "1");
+    }
+
+    #[test]
+    fn a_hidden_window_that_is_wanted_shows_its_workspace() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::default(), false);
+        w.minimise(1);
+        w.show("3");
+        assert!(!w.show_window(1), "a minimised one is not hidden with it");
+        assert!(w.show_window(2) && w.focused() == Some(2));
+        w.show("3");
+        w.open(1, "A", Rect::default(), false);
+        assert_eq!((w.current().workspace.name.as_str(), w.focused()), ("1", Some(1)), "restored from the taskbar");
+    }
+
+    #[test]
+    fn a_workspace_can_move_to_another_screen() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "B", Rect::default(), false);
+        w.focus(1);
+        assert!(w.move_workspace(Dir::Left) && !w.move_workspace(Dir::Left));
+        assert!(at(&w, 1).right() <= 0 && !w.in_sight(2) && w.focused() == Some(1));
+        assert_eq!(w.desks[0].workspace.name, "3", "a screen always shows one");
+        w.close(1);
+        assert!(w.show("2") && w.in_sight(2));
     }
 }
