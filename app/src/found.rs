@@ -7,10 +7,11 @@ use mochi_windows::{placement, tasks};
 use tiles_core::config::{Config, Traits, Treat, program};
 use tiles_core::why::Reason;
 use tiles_core::world::{Screen, World};
+use tiles_windows::screens::key;
 use tiles_windows::{limits, state};
 
 pub fn screens(monitors: &[Monitor]) -> Vec<Screen> {
-    let screen = |m: &Monitor| Screen { name: m.name.clone(), work: m.work, scale: m.scale() };
+    let screen = |m: &Monitor| Screen { name: m.name.clone(), key: key(&m.name), work: m.work, scale: m.scale() };
     monitors.iter().map(screen).collect()
 }
 

@@ -22,6 +22,17 @@ pub struct Workspace {
     fullscreen: Option<Id>,
     /// Every window in sight by last use, the one in use first.
     recent: Vec<Id>,
+    /// Set while its own screen is not there.
+    away: Option<Away>,
+}
+
+/// What a workspace needs to go back to its own screen.
+#[derive(Clone, Debug, PartialEq)]
+struct Away {
+    /// That screen's key.
+    screen: String,
+    /// Its floating windows: where each was there, and where it was put on the other screen.
+    floats: Vec<(Id, Rect, Rect)>,
 }
 
 impl Workspace {
@@ -35,6 +46,7 @@ impl Workspace {
             minimised: Vec::new(),
             fullscreen: None,
             recent: Vec::new(),
+            away: None,
         }
     }
 
@@ -267,13 +279,55 @@ impl Workspace {
 
     /// Changes the place of every floating window, minimised ones too.
     pub fn carry(&mut self, carry: impl Fn(Rect) -> Rect) {
-        let minimised = self.minimised.iter_mut().filter_map(|(_, float)| float.as_mut());
-        self.floating.iter_mut().map(|(_, place)| place).chain(minimised).for_each(|place| *place = carry(*place));
+        for (id, place) in floating(&mut self.floating, &mut self.minimised) {
+            let old = std::mem::replace(place, carry(*place));
+            let new = *place;
+            let put = self.away.iter_mut().flat_map(|away| &mut away.floats);
+            put.filter(|(other, _, put)| *other == id && *put == old).for_each(|(.., put)| *put = new);
+        }
+    }
+
+    /// The screen it is to go back to, by its key.
+    pub fn home(&self) -> Option<&str> {
+        self.away.as_ref().map(|away| away.screen.as_str())
+    }
+
+    /// Its screen `key` is gone: goes to another one, and remembers what it was like.
+    pub fn leave(&mut self, key: &str, carry: impl Fn(Rect) -> Rect) {
+        if self.away.is_none() {
+            let floats =
+                floating(&mut self.floating, &mut self.minimised).map(|(id, place)| (id, *place, *place)).collect();
+            self.away = Some(Away { screen: key.into(), floats });
+        }
+        self.carry(carry);
+    }
+
+    /// Goes back to its screen. Floating windows that nobody moved meanwhile are where they were there.
+    pub fn go_home(&mut self, carry: impl Fn(Rect) -> Rect) {
+        let floats = self.away.take().map(|away| away.floats).unwrap_or_default();
+        for (id, place) in floating(&mut self.floating, &mut self.minimised) {
+            let was = floats.iter().find(|(other, _, put)| *other == id && put == place);
+            *place = was.map_or_else(|| carry(*place), |(_, was, _)| *was);
+        }
+    }
+
+    /// The user wants it where it is now.
+    pub fn stay(&mut self) {
+        self.away = None;
     }
 
     fn last_tiled(&self) -> Option<Id> {
         self.recent.iter().copied().find(|id| self.tiled.contains(*id))
     }
+}
+
+/// Every window that floats, or will when it is not minimised any more, and its place.
+fn floating<'a>(
+    floating: &'a mut [(Id, Rect)],
+    minimised: &'a mut [(Id, Option<Rect>)],
+) -> impl Iterator<Item = (Id, &'a mut Rect)> {
+    let minimised = minimised.iter_mut().filter_map(|(id, float)| Some((*id, float.as_mut()?)));
+    floating.iter_mut().map(|(id, place)| (*id, place)).chain(minimised)
 }
 
 #[cfg(test)]

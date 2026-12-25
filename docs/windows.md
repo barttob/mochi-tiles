@@ -85,7 +85,10 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
   (`window.rs`, `dispatch`). Only take notes in a callback, and look at the notes again before going back to sleep.
 - Events come late, in odd order, and for windows that are gone. Treat one as "look at this window again", never as the truth.
 - `DisplayChanged` comes several times while screens are being found, and Windows moves windows itself in between. Wait until 500 ms have been
-  quiet. Remember which workspace was on which screen by `Monitor::name`, so that docking brings everything back.
+  quiet. `Monitor::name` is an output's and can be
+  another monitor's after plugging in; `tiles_windows::screens::key` is the monitor's own (0015).
+- By default Windows 11 minimises the windows of a screen that goes, and restores and moves them when it comes back (**check** when exactly).
+  Do not take that for the user's doing.
 - After sleep, unlocking or a remote session: look at everything again.
 
 ## Shortcuts

@@ -37,6 +37,8 @@ pub struct Place {
     pub smallest: (i32, i32),
     /// Without the taskbar and Mochi's Bar.
     pub screen: Rect,
+    /// It was minimised by nobody who wanted that, and is to come back.
+    pub restore: bool,
 }
 
 /// Red, green, blue.
@@ -300,15 +302,17 @@ impl Run {
         let mut wrong: Vec<(WindowId, Place, Rect)> = Vec::new();
         for place in places {
             let id = place.id;
-            let Some(now) = placement::frame(WindowId::from_raw(id)) else { continue };
+            let window = WindowId::from_raw(id);
+            let minimised = place.restore && state::look(window).is_ok_and(|now| now.minimised);
+            let Some(now) = placement::frame(window) else { continue };
             let known = match self.asked.get(&id).filter(|asked| target(&asked.place, None) == target(&place, None)) {
-                Some(asked) => asked.due.is_some() || state::near(&asked.got, &now),
+                Some(asked) => asked.due.is_some() || !minimised && state::near(&asked.got, &now),
                 None => false,
             };
             if known {
                 continue;
             }
-            if state::near(&now, &target(&place, None)) {
+            if !minimised && state::near(&now, &target(&place, None)) {
                 self.settled(place, now);
             } else {
                 wrong.push((WindowId::from_raw(id), place, now));
@@ -334,7 +338,7 @@ impl Run {
 
     fn ask(&mut self, id: WindowId, place: Place, size: Option<(i32, i32)>, tries: u8) {
         let target = target(&place, size);
-        if state::look(id).is_ok_and(|now| now.maximised || now.snapped) {
+        if state::look(id).is_ok_and(|now| now.maximised || now.snapped || now.minimised && place.restore) {
             state::unmaximise(id, target);
         }
         if placement::place(id, target).is_err() {

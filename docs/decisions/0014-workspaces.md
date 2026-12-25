@@ -34,7 +34,6 @@
 - **A window that cannot be hidden stays in sight on every workspace**: those of programs that run as administrator.
 - Minimised windows are not hidden with their workspace. Their taskbar button brings it back.
 - A program that hides its own window while it is on a hidden workspace has it shown again with the workspace.
-- When a screen comes back, its workspaces do not go back to it yet (ROADMAP).
 - A program that asks for attention does not mark its workspace yet (ROADMAP).
 - Pop in another language would need its title looked at again. It has the same in all today.
 

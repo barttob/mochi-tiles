@@ -26,7 +26,7 @@ use tiles_core::command::Command;
 use tiles_core::config::{Config, Treat, is_news};
 use tiles_core::tree::Axis;
 use tiles_core::why::Reason;
-use tiles_core::world::World;
+use tiles_core::world::{Screen, World};
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
@@ -43,6 +43,8 @@ const STILL: Duration = Duration::from_millis(150);
 /// Looks at the screens, once Windows has been quiet about them: it tells several times and moves windows meanwhile.
 const SCREENS: usize = 2;
 const SCREENS_MS: u32 = 500;
+/// How long Windows goes on moving windows after that.
+const UNSETTLED: Duration = Duration::from_secs(3);
 /// How often a program may move its window out of its tile within `STRAY` before the window floats.
 const STRAYS: u8 = 2;
 const STRAY: Duration = Duration::from_secs(5);
@@ -142,6 +144,9 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         turned: false,
         turning: false,
         unsnapped: None,
+        changing: false,
+        changed: None,
+        swept: HashSet::new(),
         paused: false,
         heard: heard_too,
     });
@@ -314,6 +319,12 @@ struct Run {
     turning: bool,
     /// The tile that Windows snapped last, and when.
     unsnapped: Option<(Id, Instant)>,
+    /// The screens are changing: what the world knows of them is not true now.
+    changing: bool,
+    /// When they last had changed.
+    changed: Option<Instant>,
+    /// The windows that Windows minimised with their screen, until they are back.
+    swept: HashSet<Id>,
     /// Nothing is moved now. The world still hears what opens and closes.
     paused: bool,
     heard: Rc<Heard>,
@@ -331,23 +342,54 @@ impl Run {
                     self.catch_up(window);
                 }
             }
+            WindowEvent::DisplayChanged => self.screens_change(window),
             // After sleep everything is looked at again as well.
-            WindowEvent::DisplayChanged | WindowEvent::SettingChanged | WindowEvent::TimeChanged => {
+            WindowEvent::SettingChanged | WindowEvent::TimeChanged => {
                 window.set_timer(SCREENS, SCREENS_MS);
             }
             WindowEvent::Timer(SCREENS) => {
                 window.kill_timer(SCREENS);
                 // The colours, dark mode or the wallpaper may be what changed.
                 self.look.refresh();
-                self.monitors = monitors::all();
-                let floating = self.floating();
-                self.world.set_screens(screens(&self.monitors));
-                self.note_floats(&floating, None);
-                self.look_at_all();
+                let monitors = monitors::all();
+                // Without any, Windows tells again as soon as there is one.
+                if !monitors.is_empty() {
+                    self.changing = false;
+                    if !is_same(&monitors, &self.monitors) {
+                        self.changed = Some(Instant::now());
+                    }
+                    self.monitors = monitors;
+                    let floating = self.floating();
+                    self.world.set_screens(screens(&self.monitors));
+                    self.note_floats(&floating, None);
+                    self.look_at_all();
+                }
                 self.catch_up(window);
             }
             _ => {}
         }
+    }
+
+    /// Nothing is moved until Windows has been quiet about its screens.
+    fn screens_change(&mut self, window: Window) {
+        self.changing = true;
+        window.set_timer(SCREENS, SCREENS_MS);
+    }
+
+    /// Whether Windows may be moving and minimising windows for a screen that came or went. None of that counts.
+    fn is_unsettled(&self) -> bool {
+        self.changing
+            || self.changed.is_some_and(|since| since.elapsed() < UNSETTLED)
+            // Windows tells of it a while after it has begun.
+            || !is_same(&monitors::all(), &self.monitors)
+    }
+
+    /// Whether Windows minimised the window because its screen went away, as it does unless it is told not to.
+    fn is_swept(&self, id: Id) -> bool {
+        let is_gone = |screen: &Screen| !screens(&monitors::all()).iter().any(|other| other.key == screen.key);
+        self.swept.contains(&id)
+            || self.world.screen_of(id).is_some_and(is_gone)
+            || self.is_unsettled() && self.world.is_away(id)
     }
 
     /// Does what a shortcut asks for. What is done to a window is done to the one in front, and only if it is one of the
@@ -517,10 +559,15 @@ impl Run {
         // Its program, or something else that finds hidden windows, brought it to the front.
         if let Some(id) = self.heard.activated.take()
             && !self.turning
+            && !self.is_unsettled()
             && toplevel::foreground().map(toplevel::root_owner) == Some(WindowId::from_raw(id))
             && self.world.show_window(id)
         {
             self.turn();
+        }
+        // Heard of before Windows says so, or else windows would be put on a screen that is gone.
+        if !self.changing && !is_same(&monitors::all(), &self.monitors) {
+            self.screens_change(window);
         }
         self.arrange();
         // Noted while this thread was busy, when no message gets through.
@@ -547,6 +594,7 @@ impl Run {
         self.settled.remove(&id);
         self.strays.remove(&id);
         self.reasons.remove(&id);
+        self.swept.remove(&id);
     }
 
     /// Goes by other settings. Windows for which they say the same as before stay as they are, whatever became of them.
@@ -633,8 +681,15 @@ impl Run {
         let now = state::look(window);
         if self.world.holds(id) {
             match now {
-                Ok(now) if now.minimised => self.world.minimise(id),
+                Ok(now) if now.minimised => {
+                    if !self.world.is_minimised(id) && self.is_swept(id) {
+                        self.swept.insert(id);
+                    } else {
+                        self.world.minimise(id);
+                    }
+                }
                 Ok(_) if tasks::is_app(window) || tasks::workspace(window).is_some() => {
+                    self.swept.remove(&id);
                     // Programs say something else while they start than later on.
                     self.ask_smallest(id, false);
                     if self.world.is_minimised(id)
@@ -713,7 +768,7 @@ impl Run {
     fn look_at_place(&mut self, id: Id, by_user: bool) {
         let window = WindowId::from_raw(id);
         let (Ok(now), Some(place)) = (state::look(window), placement::frame(window)) else { return };
-        if now.minimised || !self.world.in_sight(id) {
+        if now.minimised || !self.world.in_sight(id) || self.is_unsettled() && !by_user {
             return;
         }
         let whole = self.world.is_fullscreen(id);
@@ -758,10 +813,7 @@ impl Run {
     fn other_screen(&self, window: WindowId) -> Option<String> {
         let on = monitors::of_window(window)?.name;
         let known = self.world.desks().iter().find(|desk| desk.workspace.holds(window.raw()))?;
-        let as_known = |now: &[Monitor]| {
-            now.len() == self.monitors.len() && now.iter().zip(&self.monitors).all(|(now, was)| now.rect == was.rect)
-        };
-        (known.screen.name != on && as_known(&monitors::all())).then_some(on)
+        (known.screen.name != on && is_same(&monitors::all(), &self.monitors)).then_some(on)
     }
 
     /// Whether a floating window is somewhere else than it was brought to. That is where it belongs then, which the world
@@ -773,6 +825,7 @@ impl Run {
             settled.zip(now).is_some_and(|((_, got), now)| !state::near(got, &now))
         };
         self.world.is_floating(id)
+            && !self.is_unsettled()
             && !self.world.is_fullscreen(id)
             && (self.heard.moved.borrow().contains_key(&id) || moved())
     }
@@ -800,6 +853,9 @@ impl Run {
 
     /// Hands the places that follow from the world to the Mover.
     fn arrange(&mut self) {
+        if self.changing {
+            return;
+        }
         let front = toplevel::foreground();
         self.shortcuts.set_pop(front.is_some_and(|front| AppWindow::of(front).title == "Mochi Pop"));
         let mut front = front.map(toplevel::root_owner);
@@ -838,7 +894,8 @@ impl Run {
         self.close_picker(&places);
         let places = places.into_iter().filter_map(|(id, tile)| {
             let desk = self.world.desks().iter().find(|desk| desk.workspace.holds(id))?;
-            Some(Place { id, tile, smallest: self.world.smallest(id), screen: desk.screen.work })
+            let (smallest, restore) = (self.world.smallest(id), self.swept.contains(&id));
+            Some(Place { id, tile, smallest, screen: desk.screen.work, restore })
         });
         let places = places.collect();
         let own = front.map(WindowId::raw);
@@ -847,6 +904,11 @@ impl Run {
         let borders = self.borders.map(borders).unwrap_or_default();
         self.mover.arrange(Wanted { places, borders, hidden, front: to_front });
     }
+}
+
+/// Whether they are the same screens in the same places. The room that the taskbar and Mochi's Bar leave may differ.
+fn is_same(a: &[Monitor], b: &[Monitor]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (&a.name, a.rect) == (&b.name, b.rect))
 }
 
 #[cfg(test)]

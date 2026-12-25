@@ -46,7 +46,7 @@ Without `--only`, `start` tiles the windows of every program.
 | `monocle` | every window as large as the screen |
 
 A workspace belongs to a screen. There is one as soon as you go to it, and it is gone once you leave it empty. Alt+Tab and Mochi's taskbar find
-the windows of all of them, and go there.
+the windows of all of them, and go there. When a screen is unplugged its workspaces wait on the main one, and they go back with it.
 
 Snapping, by Windows or by Mochi's Snap, is for floating windows: a tile goes back to its place. Taken to another screen, it stays there.
 

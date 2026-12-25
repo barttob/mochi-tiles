@@ -4,6 +4,7 @@ pub mod cloak;
 pub mod hiding;
 pub mod limits;
 pub mod moves;
+pub mod screens;
 pub mod state;
 
 pub use windows::core::{Error, Result};

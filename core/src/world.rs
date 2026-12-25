@@ -1,6 +1,8 @@
 //! The world: every screen, its workspaces, and every window once. Commands and news change it; where the windows go
 //! follows from it, and nothing else decides that.
 
+use std::collections::HashMap;
+
 use mochi_core::geometry::Rect;
 use mochi_core::snap::Dir;
 
@@ -16,8 +18,10 @@ const FLOOR: (f32, f32) = (320.0, 200.0);
 /// A screen as Windows describes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
-    /// Its device name, by which it is known again.
+    /// Its device name, which is another screen's when they are plugged in again.
     pub name: String,
+    /// What it is known by when it comes back.
+    pub key: String,
     /// Where windows may be: without the taskbar and Mochi's Bar, pixels.
     pub work: Rect,
     /// 1.0 is 100%.
@@ -86,6 +90,8 @@ pub struct World {
     current: usize,
     /// The workspace shown before the last change.
     last: Option<String>,
+    /// What each screen showed when one of them went away last, by its key.
+    shown: HashMap<String, String>,
     layout: LayoutConfig,
     gaps: Gaps,
     smallest: Smallest,
@@ -98,6 +104,7 @@ impl World {
             desks: Vec::new(),
             current: 0,
             last: None,
+            shown: HashMap::new(),
             layout: config.layout.clone(),
             gaps: config.gaps.clone(),
             smallest: Smallest::new(),
@@ -247,11 +254,15 @@ impl World {
         let first = |hidden: &[Workspace]| (0..hidden.len()).min_by_key(|at| order(&hidden[*at].name));
         let next = match first(&self.desks[self.current].hidden) {
             Some(at) => self.desks[self.current].hidden.remove(at),
-            None => self.new_workspace(free_name(&self.desks)),
+            None => {
+                let taken: Vec<String> = self.workspaces().map(|workspace| workspace.name.clone()).collect();
+                self.new_workspace(free_name(&taken))
+            }
         };
         let (from, area) = (self.desks[self.current].screen.work, self.desks[to].screen.work);
         let mut moved = std::mem::replace(&mut self.desks[self.current].workspace, next);
         moved.carry(|place| carried(place, from, area));
+        moved.stay();
         self.desks[to].turn_to(moved);
         self.current = to;
         true
@@ -284,45 +295,80 @@ impl World {
         self.desks.iter().flat_map(on).collect()
     }
 
-    /// The screens Windows has now, the main one first. The workspaces of one that is gone go to the main one, where
-    /// the one that was in use is shown. Without any screen, as for a moment while they are being found, everything stays as it
-    /// is.
+    /// The screens Windows has now, the main one first. The workspaces of one that is gone go to the main one and come back
+    /// with it, each screen showing what it showed. The one in use stays in sight wherever it goes. Without any screen, as
+    /// for a moment while they are being found, everything stays as it is.
     pub fn set_screens(&mut self, screens: Vec<Screen>) {
         if screens.is_empty() {
             return;
         }
-        let current = self.desks.get(self.current).map(|desk| desk.screen.name.clone());
-        let mut old = std::mem::take(&mut self.desks);
-        for screen in screens {
-            let desk = match old.iter().position(|desk| desk.screen.name == screen.name) {
-                Some(at) => {
-                    let mut desk = old.remove(at);
-                    let from = desk.screen.work;
-                    desk.all_mut().for_each(|workspace| workspace.carry(|place| carried(place, from, screen.work)));
-                    Desk { screen, ..desk }
-                }
-                None => {
-                    // The names of those that wait to be looked at are taken too.
-                    let workspace = self.new_workspace(free_name(self.desks.iter().chain(&old)));
-                    Desk { screen, workspace, hidden: Vec::new() }
-                }
-            };
-            self.desks.push(desk);
+        let is_there = |key: &str| screens.iter().any(|screen| screen.key == key);
+        let old = std::mem::take(&mut self.desks);
+        let in_use = old.get(self.current).map(|desk| (desk.workspace.name.clone(), desk.screen.key.clone()));
+        if old.iter().any(|desk| !is_there(&desk.screen.key)) {
+            // Not those that show another screen's workspace already: what they showed before that counts.
+            for desk in old.iter().filter(|desk| desk.workspace.home().is_none()) {
+                self.shown.insert(desk.screen.key.clone(), desk.workspace.name.clone());
+            }
         }
-        let to = self.desks[0].screen.work;
-        for gone in old {
-            let (from, in_use) = (gone.screen.work, current.as_ref() == Some(&gone.screen.name));
-            let main = &mut self.desks[0];
-            for (at, mut workspace) in std::iter::once(gone.workspace).chain(gone.hidden).enumerate() {
-                workspace.carry(|place| carried(place, from, to));
-                if at == 0 && in_use {
-                    main.turn_to(workspace);
-                } else if !workspace.is_empty() {
-                    main.hidden.push(workspace);
+        let mut taken: Vec<String> = old.iter().flat_map(Desk::all).map(|workspace| workspace.name.clone()).collect();
+        let used = |workspace: &Workspace| in_use.as_ref().is_some_and(|(name, _)| workspace.name == *name);
+        // Every workspace with the screen it goes to, and whether that showed it already.
+        let mut all: Vec<(usize, bool, Workspace)> = Vec::new();
+        for Desk { screen: from, workspace, hidden } in old {
+            let same = screens.iter().position(|screen| screen.key == from.key);
+            for (nth, mut workspace) in std::iter::once(workspace).chain(hidden).enumerate() {
+                let home = workspace.home().and_then(|key| screens.iter().position(|screen| screen.key == key));
+                let to = home.or(same).unwrap_or(0);
+                let carry = |place| carried(place, from.work, screens[to].work);
+                if home.is_some() {
+                    workspace.go_home(carry);
+                } else if same.is_some() {
+                    workspace.carry(carry);
+                } else {
+                    workspace.leave(&from.key, carry);
+                }
+                let shown = nth == 0 && same == Some(to);
+                if shown || used(&workspace) || !workspace.is_empty() {
+                    all.push((to, shown, workspace));
                 }
             }
         }
-        self.current = self.desks.iter().position(|desk| Some(&desk.screen.name) == current.as_ref()).unwrap_or(0);
+        for (at, screen) in screens.into_iter().enumerate() {
+            let (mut here, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|(to, ..)| *to == at);
+            all = others;
+            let before = self.shown.get(&screen.key);
+            // The one in use, else the one it shows, else the one it showed when it was there last.
+            here.sort_by_key(|(_, shown, workspace)| {
+                let ranks = [used(workspace), *shown, before == Some(&workspace.name)];
+                (ranks.iter().position(|is| *is).unwrap_or(ranks.len()), order(&workspace.name))
+            });
+            // An empty one it showed was gone, and is there again.
+            let showing = here.first().is_some_and(|(_, shown, workspace)| *shown || used(workspace));
+            let empty = before.filter(|name| !showing && !taken.contains(name)).cloned();
+            let mut here = here.into_iter().map(|(_, _, workspace)| workspace);
+            let shown = if empty.is_none() { here.next() } else { None };
+            let workspace = shown.unwrap_or_else(|| {
+                let name = empty.unwrap_or_else(|| free_name(&taken));
+                taken.push(name.clone());
+                self.new_workspace(name)
+            });
+            let hidden = here.filter(|workspace| !workspace.is_empty()).collect();
+            self.desks.push(Desk { screen, workspace, hidden });
+        }
+        let same = |desk: &Desk| in_use.as_ref().is_some_and(|(_, key)| desk.screen.key == *key);
+        self.current =
+            self.desks.iter().position(|desk| used(&desk.workspace)).or(self.desks.iter().position(same)).unwrap_or(0);
+    }
+
+    /// The screen that the window's workspace is on, shown or not.
+    pub fn screen_of(&self, id: Id) -> Option<&Screen> {
+        self.spot_of(id).map(|at| &self.desks[at.desk].screen)
+    }
+
+    /// Whether the window is on a workspace whose own screen is not there.
+    pub fn is_away(&self, id: Id) -> bool {
+        self.workspace_of(id).is_some_and(|workspace| workspace.home().is_some())
     }
 
     /// A window opened at `place`, or came back after being minimised: it is in use now. It goes to the screen `on`, where
@@ -560,10 +606,9 @@ impl World {
     }
 }
 
-/// The lowest number that is no workspace's name.
-fn free_name<'a>(desks: impl IntoIterator<Item = &'a Desk>) -> String {
-    let taken: Vec<&str> = desks.into_iter().flat_map(Desk::all).map(|workspace| workspace.name.as_str()).collect();
-    (1..).map(|number: u32| number.to_string()).find(|name| !taken.contains(&name.as_str())).unwrap_or_default()
+/// The lowest number that is not taken.
+fn free_name(taken: &[String]) -> String {
+    (1..).map(|number: u32| number.to_string()).find(|name| !taken.contains(name)).unwrap_or_default()
 }
 
 /// Numbers by their value, then names by the alphabet.
@@ -574,7 +619,7 @@ fn order(name: &str) -> (u32, String) {
 /// Where a floating window goes when its screen changes from `from` to `to`: nowhere while it can still be seen, else as
 /// far from the corner as it was, and inside.
 fn carried(place: Rect, from: Rect, to: Rect) -> Rect {
-    if place.overlaps(&to) {
+    if from == to || place.overlaps(&to) {
         return place;
     }
     let within = |at: i32, size: i32, start: i32, space: i32| at.min(start + space - size).max(start);
@@ -592,7 +637,7 @@ mod tests {
     use super::*;
 
     fn screen(name: &str, x: i32, y: i32, width: i32, height: i32, scale: f32) -> Screen {
-        Screen { name: name.into(), work: Rect::new(x, y, width, height), scale }
+        Screen { name: name.into(), key: name.into(), work: Rect::new(x, y, width, height), scale }
     }
 
     /// A wide main screen below Mochi's Bar and an upright one at its left, as on the desk this was first tried on.
@@ -759,7 +804,7 @@ mod tests {
                     // Few enough for each to keep some pixels, even when all are on one screen.
                     0..=2 if open.len() < 9 => {
                         let on = ["A", "B", "C"][random.below(3)];
-                        let place = Rect::new(-700 + 90 * next as i32, 50, 640, 400);
+                        let place = Rect::new(-700 + 90 * (next % 60) as i32, 250, 640, 400);
                         if random.below(2) == 0 {
                             w.set_smallest(next, (random.below(900) as i32, random.below(700) as i32));
                         }
@@ -795,6 +840,14 @@ mod tests {
                         let mut screens = two();
                         screens.push(third.clone());
                         screens.rotate_left(random.below(3));
+                        if w.workspaces().all(|workspace| workspace.home().is_none()) {
+                            let now: Vec<Screen> = w.desks.iter().map(|desk| desk.screen.clone()).collect();
+                            let mut back = w.clone();
+                            back.set_screens(vec![screens[0].clone()]);
+                            back.set_screens(now);
+                            let of = |w: &World| (picture(w), w.places(), w.current, w.focused());
+                            assert_eq!(of(&back), of(&w), "unplugged and plugged in: {told}");
+                        }
                         screens.truncate(random.below(4));
                         w.set_screens(screens);
                     }
@@ -926,5 +979,73 @@ mod tests {
         assert_eq!(w.desks[0].workspace.name, "3", "a screen always shows one");
         w.close(1);
         assert!(w.show("2") && w.in_sight(2));
+    }
+
+    /// What each screen shows, and what is hidden there.
+    fn picture(w: &World) -> Vec<(String, String, BTreeSet<String>)> {
+        let names = |all: &[Workspace]| all.iter().map(|workspace| workspace.name.clone()).collect();
+        let desks = w.desks.iter();
+        desks.map(|desk| (desk.screen.key.clone(), desk.workspace.name.clone(), names(&desk.hidden))).collect()
+    }
+
+    #[test]
+    fn a_screen_that_comes_back_has_everything_as_it_was() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "B", Rect::default(), false);
+        w.open(3, "B", Rect::default(), false);
+        w.open(4, "B", Rect::new(-1300, 1500, 400, 300), true);
+        w.show("5");
+        w.open(5, "B", Rect::default(), false);
+        w.open(6, "B", Rect::new(-1300, 1500, 400, 300), true);
+        w.show("2");
+        let (before, places) = (picture(&w), w.places());
+        let one = |at: usize| vec![two().remove(at)];
+
+        w.set_screens(one(0));
+        assert_eq!(w.current().workspace.name, "2", "the one in use stays in sight");
+        assert!(w.is_away(5) && !w.is_away(1) && w.in_sight(2));
+        w.set_screens(two());
+        assert_eq!((picture(&w), w.places()), (before.clone(), places.clone()));
+
+        w.focus(1);
+        w.set_screens(one(0));
+        w.show("5");
+        w.moved(6, Rect::new(700, 700, 400, 300));
+        w.set_screens(two());
+        assert_eq!(w.current().workspace.name, "5", "what one looks at goes along");
+        assert_eq!(at(&w, 6), Rect::new(-740, 30, 400, 300), "it was moved meanwhile");
+        w.show("2");
+        assert_eq!((picture(&w), at(&w, 4)), (before, Rect::new(-1300, 1500, 400, 300)));
+    }
+
+    #[test]
+    fn sleep_with_every_screen_gone_and_new_names_changes_nothing() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "B", Rect::default(), false);
+        w.show("mail");
+        w.open(3, "B", Rect::default(), false);
+        let (before, places) = (picture(&w), w.places());
+        // Windows makes one up when there is none.
+        w.set_screens(vec![screen("made up", 0, 0, 1024, 768, 1.0)]);
+        w.set_screens(vec![screen("made up", 0, 0, 1024, 728, 1.0)]);
+        // The names of the outputs can change places.
+        let mut screens = two();
+        (screens[0].name, screens[1].name) = ("B".into(), "A".into());
+        w.set_screens(vec![screens[0].clone()]);
+        w.set_screens(screens);
+        assert_eq!((picture(&w), w.places(), w.focused()), (before, places, Some(3)));
+    }
+
+    #[test]
+    fn a_workspace_that_was_moved_by_hand_does_not_go_back() {
+        let mut w = world();
+        w.open(1, "B", Rect::default(), false);
+        w.set_screens(vec![two().remove(0), screen("C", 3440, 0, 1920, 1080, 1.0)]);
+        assert!(w.current().workspace.name == "2" && w.is_away(1));
+        assert!(w.move_workspace(Dir::Right) && !w.is_away(1));
+        w.set_screens(vec![two().remove(0), two().remove(1), screen("C", 3440, 0, 1920, 1080, 1.0)]);
+        assert_eq!((w.current().screen.key.as_str(), w.focused()), ("C", Some(1)));
     }
 }

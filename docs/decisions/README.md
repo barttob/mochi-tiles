@@ -20,3 +20,4 @@ and hold here too unless one here says otherwise.
 | [0012](0012-settings.md) | tiles.toml is followed while running; only what changed for a window is done to it, and a mistake changes nothing | Accepted |
 | [0013](0013-snap.md) | A tile that is snapped goes back, a floating window may be; one that comes to another screen stays there | Accepted |
 | [0014](0014-workspaces.md) | Workspaces as in Hyprland; the Mover hides them, then brings the window in use to the front | Accepted |
+| [0015](0015-screens.md) | Workspaces go to the main screen when theirs is gone and come back with it; what Windows does meanwhile does not count | Accepted |
