@@ -22,6 +22,8 @@ pub struct Was {
     pub visible: bool,
     pub maximised: bool,
     pub topmost: bool,
+    /// Only its border was given a colour: the rest is the user's to change, and is left as it is.
+    pub border_only: bool,
 }
 
 /// Every window one run of Mochi Tiles has changed.
@@ -40,7 +42,13 @@ impl Saved {
             for number in [r.x, r.y, r.width, r.height, n.x, n.y, n.width, n.height] {
                 let _ = write!(text, " {number}");
             }
-            for (is, word) in [(was.visible, "visible"), (was.maximised, "maximised"), (was.topmost, "topmost")] {
+            let words = [
+                (was.visible, "visible"),
+                (was.maximised, "maximised"),
+                (was.topmost, "topmost"),
+                (was.border_only, "border-only"),
+            ];
+            for (is, word) in words {
                 if is {
                     let _ = write!(text, " {word}");
                 }
@@ -89,12 +97,14 @@ fn window(text: &str) -> Option<Was> {
         Some(Rect::new(number()?, number()?, number()?, number()?))
     };
     let (rect, normal) = (rect()?, rect()?);
-    let mut was = Was { id, pid, started, rect, normal, visible: false, maximised: false, topmost: false };
+    let mut was =
+        Was { id, pid, started, rect, normal, visible: false, maximised: false, topmost: false, border_only: false };
     for word in words {
         match word {
             "visible" => was.visible = true,
             "maximised" => was.maximised = true,
             "topmost" => was.topmost = true,
+            "border-only" => was.border_only = true,
             _ => return None,
         }
     }
@@ -115,8 +125,9 @@ mod tests {
             visible: true,
             maximised: false,
             topmost: false,
+            border_only: false,
         };
-        let other = Was { id: -7, visible: false, maximised: true, topmost: true, ..plain.clone() };
+        let other = Was { id: -7, visible: false, maximised: true, topmost: true, border_only: true, ..plain.clone() };
         Saved { owner: Owner { pid: 4242, started: 7 }, windows: vec![plain, other] }
     }
 
@@ -132,7 +143,7 @@ mod tests {
         assert_eq!(Saved::parse(&text), (Saved { windows: saved().windows[1..].to_vec(), ..saved() }, vec![3]));
 
         let text = saved().to_text();
-        let cut = &text[..text.len() - " 600 maximised topmost\n".len()];
+        let cut = &text[..text.len() - " 600 maximised topmost border-only\n".len()];
         assert_eq!(Saved::parse(cut), (Saved { windows: saved().windows[..1].to_vec(), ..saved() }, vec![4]));
         let newer = text.replacen(HEADER, "mochi-tiles-windows 2", 1);
         assert_eq!(Saved::parse(&newer), (saved(), vec![1]));

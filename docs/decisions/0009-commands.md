@@ -19,7 +19,7 @@
 - **`tiles.pause` lets go of everything but itself and `tiles.quit`**, and moves nothing. The world goes on hearing what opens, closes and
   floats elsewhere, so that going on is one arrangement. The windows stay where they are when it begins: putting them back is what
   `tiles.quit` is for, which works while paused too.
-- **The shell's Blob says that it is paused**, if the shell runs. Without it nothing shows.
+- **The shell's Blob says that it is paused**, if the shell runs. The borders show it too (0010).
 
 ## Checked
 

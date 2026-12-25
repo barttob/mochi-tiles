@@ -54,6 +54,7 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
 - **A cloaked window keeps the keyboard.** Give it to another window, or keys go where nobody sees them.
 - `SetForegroundWindow` refuses a cloaked window. Restoring a minimised one takes its cloak off, without anyone asking.
 - Programs do not notice being cloaked, so they go on drawing: Edge at 180 frames a second.
+- **Never believe that a cloak is off without looking** (`is_cloaked`), above all of a window that was hidden with `SW_HIDE` too (0004).
 - A window's dialogs are cloaked with it. `SW_HIDE` leaves them standing.
 - `DWMWA_CLOAKED` is 2 for our cloak and for the one of another virtual desktop alike. Only the mark tells them apart.
 

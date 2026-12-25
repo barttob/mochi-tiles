@@ -66,7 +66,7 @@ pub fn read(id: WindowId) -> crate::Result<Was> {
     let Now { visible, maximised, topmost, rect, normal, .. } = look(id)?;
     let pid = AppWindow::of(id).pid;
     let started = process::start_time(pid)?;
-    Ok(Was { id: id.raw(), pid, started, rect, normal, visible, maximised, topmost })
+    Ok(Was { id: id.raw(), pid, started, rect, normal, visible, maximised, topmost, border_only: false })
 }
 
 /// The desktop, which has the keyboard when no window should.
@@ -90,6 +90,9 @@ pub fn put_back(was: &Was, screens: &[Monitor]) {
     let hwnd = hwnd(id);
     let ours = hidden_by_tiles(id, was);
     set_border(id, None);
+    if was.border_only {
+        return;
+    }
     if now.topmost != was.topmost {
         set_topmost(id, was.topmost);
     }
@@ -99,7 +102,12 @@ pub fn put_back(was: &Was, screens: &[Monitor]) {
             place(hwnd, was.normal, was.maximised, SW_SHOWMINNOACTIVE);
         }
     } else if !now.visible && !ours {
-        place(hwnd, was.normal, was.maximised, SW_HIDE);
+        if now.maximised || was.maximised {
+            place(hwnd, was.normal, was.maximised, SW_HIDE);
+        } else {
+            // Without hiding it again: it may be about to be shown.
+            move_to(hwnd, &was.rect);
+        }
     } else if was.maximised {
         // Asked of a window that is maximised already, it would only bring it forward.
         if !now.maximised || is_on(&was.normal, screens) && !near(&now.normal, &was.normal) {
@@ -122,6 +130,10 @@ pub fn put_back(was: &Was, screens: &[Monitor]) {
 /// Whether the window is as `put_back` leaves it. One whose program does not answer is not: what it was asked for
 /// before may still be to come.
 pub fn is_back(was: &Was, screens: &[Monitor]) -> bool {
+    if was.border_only {
+        // Windows does not say which colour a border has, nor wait for the window's program to give it one.
+        return true;
+    }
     let id = window(was);
     let Ok(now) = look(id) else { return false };
     if now.topmost != was.topmost || hidden_by_tiles(id, was) || !answers(id) {
@@ -313,6 +325,29 @@ mod tests {
         }
     }
 
+    /// Asks again as the way back does: what was asked for before may land after the first time.
+    #[track_caller]
+    fn bring_back(was: &Was, screens: &[Monitor]) {
+        until(|| {
+            put_back(was, screens);
+            thread::sleep(Duration::from_millis(30));
+            is_back(was, screens)
+        });
+    }
+
+    #[test]
+    fn a_border_is_undone_without_touching_the_rest() {
+        let window = Other::open("Mochi Tiles: border");
+        let id = window.0;
+        let was = Was { border_only: true, ..read(id).unwrap() };
+        set_border(id, Some([200, 160, 240]));
+        placement::place(id, ELSEWHERE).unwrap();
+        until(|| placement::frame(id) == Some(ELSEWHERE));
+        put_back(&was, &monitors::all());
+        thread::sleep(Duration::from_millis(50));
+        assert!(is_back(&was, &monitors::all()) && placement::frame(id) == Some(ELSEWHERE), "its user moved it");
+    }
+
     #[test]
     fn undoes_what_tiles_did() {
         let screens = monitors::all();
@@ -333,15 +368,13 @@ mod tests {
             set_topmost(id, true);
             until(|| look(id).is_ok_and(|now| now.topmost && now.maximised != maximised));
             assert!(!is_back(&was, &screens));
-            put_back(&was, &screens);
-            until(|| is_back(&was, &screens));
+            bring_back(&was, &screens);
             assert_eq!(read(id).unwrap(), was);
 
             // A maximised one stays maximised for Windows, at this size.
             placement::place(id, ELSEWHERE).unwrap();
             until(|| look(id).unwrap().rect != was.rect);
-            put_back(&was, &screens);
-            until(|| is_back(&was, &screens));
+            bring_back(&was, &screens);
             assert_eq!(read(id).unwrap(), was);
 
             let mut hiding = Hiding::new();
@@ -380,8 +413,7 @@ mod tests {
         placement::place(id, ELSEWHERE).unwrap();
         hide(id);
         until(|| !look(id).unwrap().visible);
-        put_back(&was, &screens);
-        until(|| is_back(&was, &screens));
+        bring_back(&was, &screens);
         assert!(!look(id).unwrap().visible);
         show(id);
         until(|| look(id).unwrap().visible);
@@ -390,8 +422,7 @@ mod tests {
         placement::place(id, ELSEWHERE).unwrap();
         placement::show(id, Shown::Minimised);
         until(|| look(id).unwrap().minimised);
-        put_back(&was, &screens);
-        until(|| is_back(&was, &screens));
+        bring_back(&was, &screens);
         assert!(look(id).unwrap().minimised);
         placement::show(id, Shown::Normal);
         until(|| !look(id).unwrap().minimised);
@@ -408,8 +439,7 @@ mod tests {
         let mut was = read(window.0).unwrap();
         (was.rect.x, was.normal.x) = (was.rect.x - 50_000, was.normal.x - 50_000);
         placement::place(window.0, ELSEWHERE).unwrap();
-        put_back(&was, &screens);
-        until(|| is_back(&was, &screens));
+        bring_back(&was, &screens);
         assert!(is_on(&look(window.0).unwrap().rect, &screens));
     }
 }

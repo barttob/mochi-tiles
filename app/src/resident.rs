@@ -4,12 +4,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use mochi_core::geometry::Rect;
 use mochi_core::snap::Dir;
+use mochi_glaze::Palette;
+use mochi_look::LookWatch;
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::pipe::{self, PipeServer};
 use mochi_windows::placement::{self, MoveNews, MoveWatch};
@@ -26,7 +28,7 @@ use tiles_windows::moves::LocationWatch;
 use tiles_windows::state;
 
 use crate::found::{examine, screens};
-use crate::mover::{Mover, MoverNews};
+use crate::mover::{Colour, Mover, MoverNews, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
 use crate::way_back;
 
@@ -85,6 +87,12 @@ pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
     let strays = HashMap::new();
     let (settled, heard_too) = (HashMap::new(), heard.clone());
     let shortcuts = Shortcuts::register(window, config.shortcuts());
+    let (tell, looks) = mpsc::channel();
+    let waker = window.waker();
+    let look = LookWatch::start(move |theme| {
+        let _ = tell.send(Borders::of(&theme.palette));
+        waker.wake();
+    });
     *run.borrow_mut() = Some(Run {
         config,
         only,
@@ -95,6 +103,9 @@ pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
         settled,
         strays,
         shortcuts,
+        borders: None,
+        look,
+        looks,
         paused: false,
         heard: heard_too,
     });
@@ -131,6 +142,22 @@ pub fn quit() -> Result<bool, String> {
         );
     }
     Ok(true)
+}
+
+/// The colours of the windows' borders.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Borders {
+    in_use: Colour,
+    other: Colour,
+}
+
+impl Borders {
+    /// Windows draws borders opaque, so the theme's, which lets the surface show through, is mixed with it here.
+    fn of(palette: &Palette) -> Self {
+        let other = palette.surface.mix(palette.border, f32::from(palette.border.a) / 255.0);
+        let [in_use, other] = [palette.accent, other].map(|colour| [colour.r, colour.g, colour.b]);
+        Self { in_use, other }
+    }
 }
 
 /// Has Mochi Shell show a few words for a moment, if it runs. Never waits.
@@ -175,7 +202,9 @@ impl Heard {
                 WatchNews::Changed(id) | WatchNews::Activated(Some(id)) => note(id),
                 WatchNews::Redrawn(id) if !heard.named.borrow().contains(&id.raw()) => note(id),
                 WatchNews::Replaced { old, new } => [old, new].into_iter().for_each(note),
-                WatchNews::Redrawn(_) | WatchNews::Activated(None) | WatchNews::Flash(_) => {}
+                // No window is in use any more, which its border shows.
+                WatchNews::Activated(None) => window.waker().wake(),
+                WatchNews::Redrawn(_) | WatchNews::Flash(_) => {}
             }
         });
         let heard = self.clone();
@@ -219,6 +248,10 @@ struct Run {
     /// How often windows left their tile by themselves, and when last.
     strays: HashMap<Id, (u8, Instant)>,
     shortcuts: Shortcuts,
+    /// None until the look is read, a moment after the start.
+    borders: Option<Borders>,
+    look: LookWatch,
+    looks: Receiver<Borders>,
     /// Nothing is moved now. The world still hears what opens and closes.
     paused: bool,
     heard: Rc<Heard>,
@@ -242,6 +275,8 @@ impl Run {
             }
             WindowEvent::Timer(SCREENS) => {
                 window.kill_timer(SCREENS);
+                // The colours, dark mode or the wallpaper may be what changed.
+                self.look.refresh();
                 self.monitors = monitors::all();
                 self.world.set_screens(screens(&self.monitors));
                 self.look_at_all();
@@ -295,7 +330,7 @@ impl Run {
         self.paused = paused;
         self.shortcuts.set_paused(paused);
         // The Mover may be about to ask a window once more.
-        self.mover.place(Vec::new());
+        self.mover.arrange(Wanted::default());
         self.settled.clear();
         self.strays.clear();
         show(if paused { "Mochi Tiles is paused" } else { "Mochi Tiles goes on" });
@@ -321,6 +356,7 @@ impl Run {
         loop {
             let changed = std::mem::take(&mut *self.heard.changed.borrow_mut());
             let news: Vec<MoverNews> = self.news.try_iter().collect();
+            self.borders = self.looks.try_iter().last().or(self.borders);
             if changed.is_empty() && news.is_empty() {
                 break;
             }
@@ -482,6 +518,28 @@ impl Run {
                 && !alone.is_some_and(|desk| desk.workspace.holds(*id))
                 && !placement::frame(WindowId::from_raw(*id)).is_some_and(|place| self.covers_a_screen(*id, &place))
         });
-        self.mover.place(places);
+        let own = front.map(WindowId::raw);
+        let colour = |id: Id, borders: Borders| (id, if own == Some(id) { borders.in_use } else { borders.other });
+        let borders = |borders| self.heard.known.borrow().iter().map(|id| colour(*id, borders)).collect();
+        self.mover.arrange(Wanted { places, borders: self.borders.map(borders).unwrap_or_default() });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mochi_glaze::Scheme;
+
+    use super::*;
+
+    #[test]
+    fn borders_are_opaque_and_the_one_in_use_stands_out() {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let palette = mochi_look::sample(scheme).palette;
+            let Borders { in_use, other } = Borders::of(&palette);
+            assert_eq!(in_use, [palette.accent.r, palette.accent.g, palette.accent.b]);
+            let other = mochi_glaze::Rgba::rgb(other[0], other[1], other[2]);
+            let far = |colour: mochi_glaze::Rgba| colour.contrast(other);
+            assert!(far(palette.surface) > 1.1 && far(palette.accent) > far(palette.surface), "{scheme:?} {other:?}");
+        }
     }
 }

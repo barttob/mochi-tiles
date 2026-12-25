@@ -15,3 +15,4 @@ and hold here too unless one here says otherwise.
 | [0007](0007-world.md) | One world holds every screen and every window once, with the places of floating ones too | Accepted |
 | [0008](0008-resident.md) | One thread decides, another moves; what the user does to a window counts, and a program that insists on its place gets to float | Accepted |
 | [0009](0009-commands.md) | Commands with names and default shortcuts, which `[keys]` changes one by one; they act on the window in front, if it is ours | Accepted |
+| [0010](0010-borders.md) | The window in use has the theme's accent as its border; what is only coloured is only uncoloured | Accepted |

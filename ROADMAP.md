@@ -60,7 +60,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] A shortcut that is taken is named, and the others work; none opens a menu or changes the keyboard layout (0006)
 - [x] Pause, which lets go of every shortcut but its own and the one that puts every window back
 - [x] Focus and moves go on to the next screen at the edge
-- [ ] Border colours: `accent` for the window in use, `border` for the others, from the theme, live
+- [x] Border colours: `accent` for the window in use, `border` for the others, from the theme, live
+      ([0010](docs/decisions/0010-borders.md))
 - [ ] Programs that refuse a size sit in the middle of their tile
 - [ ] `why`: what decided about the window in front
 - [ ] Snap (the shell's) and Windows' own snapping do not fight with it (`docs/mochi.md`)

@@ -15,7 +15,7 @@ something is not listed here, Mochi Tiles does not do it.
 
 | What | Why |
 | --- | --- |
-| `%LOCALAPPDATA%\MochiTiles\windows.state`: for each window it has changed, a number, its process and when that started, its place, and whether it was visible, maximised or on top. No titles, no program names | to put the windows back if it crashes. Deleted when they are back |
+| `%LOCALAPPDATA%\MochiTiles\windows.state`: for each window it has changed, a number, its process and when that started, its place, whether it was visible, maximised or on top, and whether only its border was changed. No titles, no program names | to put the windows back if it crashes. Deleted when they are back |
 | `keeper.log` beside it: a line for each crash, with how many windows came back | to find out what went wrong |
 | `windows.broken` beside it, if `windows.state` was damaged | the same |
 

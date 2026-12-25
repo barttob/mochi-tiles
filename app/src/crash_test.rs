@@ -16,7 +16,7 @@ use tiles_core::way_back::Was;
 use tiles_windows::hiding::{self, Hiding};
 use tiles_windows::state;
 
-use crate::way_back::{self, WayBack};
+use crate::way_back::{self, Change, WayBack};
 
 const WINDOWS: usize = 6;
 /// The longest a run lives, milliseconds. Starting its keeper is in it, so some die before they touch a window.
@@ -92,6 +92,12 @@ fn crashes(runs: u32, state: &Path) -> Result<(), String> {
             bad += 1;
             for (was, now) in before.iter().zip(look(&windows)?).filter(|(was, now)| *was != now) {
                 println!("run {run}: was {was:?}\n       is {now:?}");
+            }
+            for (at, id) in windows.iter().enumerate() {
+                let (cloaked, mark) = (hiding::is_cloaked(*id), tasks::workspace(*id));
+                if cloaked || mark.is_some() {
+                    println!("run {run}: window {} is cloaked: {cloaked}, with the mark {mark:?}", at + 1);
+                }
             }
             println!("run {run}: written down still: {}", state.exists());
             // The next run starts from good windows again, or it would only repeat this one's news.
@@ -169,10 +175,12 @@ pub fn shuffle(state: PathBuf, windows: &[isize]) -> Result<(), String> {
     let work = monitors::all().first().ok_or("there is no screen")?.work;
     loop {
         let id = WindowId::from_raw(windows[random.below(windows.len() as u64) as usize]);
-        if way_back.take(&[id])?.is_empty() {
+        let what = random.below(8);
+        let change = if what == 7 { Change::Border } else { Change::Any };
+        if way_back.take(&[id], change)?.is_empty() {
             return Err("a test window is gone".into());
         }
-        match random.below(8) {
+        match what {
             0 | 1 => {
                 let mut side = |length: i32| 200 + random.below(length as u64 / 2) as i32;
                 let (width, height) = (side(work.width), side(work.height));

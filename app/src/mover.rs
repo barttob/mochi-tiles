@@ -1,5 +1,5 @@
-//! The Mover: brings windows to the places the world wants, on a thread of its own. It moves only what is not there yet,
-//! looks whether a move worked, asks a few times, and then accepts what the program made of it.
+//! The Mover: brings windows to the places the world wants and colours their borders, on a thread of its own. It moves only
+//! what is not there yet, looks whether a move worked, asks a few times, and then accepts what the program made of it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,15 +14,22 @@ use mochi_windows::window::Waker;
 use tiles_core::Id;
 use tiles_windows::state;
 
-use crate::way_back::WayBack;
+use crate::way_back::{Change, WayBack};
 
 /// How long a window gets to be in its place. One that comes to a screen with another scale resizes itself afterwards.
 const SETTLE: Duration = Duration::from_millis(120);
 /// How often a window is asked for one place.
 const TRIES: u8 = 3;
 
-/// Every window in sight with its place.
-pub type Places = Vec<(Id, Rect)>;
+/// Red, green, blue.
+pub type Colour = [u8; 3];
+
+/// How the windows are to be. Those that are not named are left alone, or get their own border back.
+#[derive(Default)]
+pub struct Wanted {
+    pub places: Vec<(Id, Rect)>,
+    pub borders: Vec<(Id, Colour)>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MoverNews {
@@ -33,14 +40,14 @@ pub enum MoverNews {
 }
 
 pub struct Mover {
-    places: Option<Sender<Places>>,
+    wanted: Option<Sender<Wanted>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Mover {
     /// Starts the thread once the keeper watches; fails when it does not. News wake `waker`.
     pub fn start(state: PathBuf, waker: Waker) -> Result<(Self, Receiver<MoverNews>), String> {
-        let (places, wanted) = mpsc::channel();
+        let (tell_wanted, wanted) = mpsc::channel();
         let (tell, news) = mpsc::channel();
         let (ready, started) = mpsc::channel();
         let run = move || {
@@ -50,17 +57,17 @@ impl Mover {
             };
             let _ = ready.send(Ok(()));
             // Dropping the way back at the end puts every window back.
-            Run { way_back, asked: HashMap::new(), news: tell, waker }.run(&wanted);
+            Run { way_back, asked: HashMap::new(), coloured: HashMap::new(), news: tell, waker }.run(&wanted);
         };
         let thread = thread::Builder::new().name("tiles-mover".into()).spawn(run).map_err(|error| error.to_string())?;
         started.recv().map_err(|_| "the mover did not start")??;
-        Ok((Self { places: Some(places), thread: Some(thread) }, news))
+        Ok((Self { wanted: Some(tell_wanted), thread: Some(thread) }, news))
     }
 
-    /// Has the windows go to these places; windows that are not among them are left alone. Never waits.
-    pub fn place(&self, places: Places) {
-        if let Some(to) = &self.places {
-            let _ = to.send(places);
+    /// Has the windows be like this. Never waits.
+    pub fn arrange(&self, wanted: Wanted) {
+        if let Some(to) = &self.wanted {
+            let _ = to.send(wanted);
         }
     }
 }
@@ -68,7 +75,7 @@ impl Mover {
 impl Drop for Mover {
     /// Waits until every window is back.
     fn drop(&mut self) {
-        self.places = None;
+        self.wanted = None;
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -87,12 +94,14 @@ struct Asked {
 struct Run {
     way_back: WayBack,
     asked: HashMap<Id, Asked>,
+    /// The windows whose border has a colour of ours.
+    coloured: HashMap<Id, Colour>,
     news: Sender<MoverNews>,
     waker: Waker,
 }
 
 impl Run {
-    fn run(mut self, wanted: &Receiver<Places>) {
+    fn run(mut self, wanted: &Receiver<Wanted>) {
         loop {
             let due = self.asked.values().filter_map(|asked| asked.due).min();
             let next = match due {
@@ -101,14 +110,42 @@ impl Run {
             };
             match next {
                 // Only the newest counts.
-                Ok(places) => self.bring(wanted.try_iter().last().unwrap_or(places)),
+                Ok(first) => {
+                    let Wanted { places, borders } = wanted.try_iter().last().unwrap_or(first);
+                    self.bring(places);
+                    self.colour(borders);
+                }
                 Err(RecvTimeoutError::Timeout) => self.look(),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
     }
 
-    fn bring(&mut self, places: Places) {
+    fn colour(&mut self, borders: Vec<(Id, Colour)>) {
+        self.coloured.retain(|id, _| {
+            let stays = borders.iter().any(|(other, _)| other == id);
+            if !stays {
+                state::set_border(WindowId::from_raw(*id), None);
+            }
+            stays
+        });
+        let mut wrong = borders;
+        wrong.retain(|(id, colour)| self.coloured.get(id) != Some(colour));
+        if wrong.is_empty() {
+            return;
+        }
+        let ids: Vec<WindowId> = wrong.iter().map(|(id, _)| WindowId::from_raw(*id)).collect();
+        // Without that it stays as it is, which `bring` has said already or will.
+        let Ok(taken) = self.way_back.take(&ids, Change::Border) else { return };
+        for (id, colour) in wrong {
+            if taken.contains(&WindowId::from_raw(id)) {
+                state::set_border(WindowId::from_raw(id), Some(colour));
+                self.coloured.insert(id, colour);
+            }
+        }
+    }
+
+    fn bring(&mut self, places: Vec<(Id, Rect)>) {
         self.asked.retain(|id, _| places.iter().any(|(other, _)| other == id));
         let mut wrong: Vec<(WindowId, Rect, Rect)> = Vec::new();
         for (id, place) in places {
@@ -131,7 +168,7 @@ impl Run {
         }
         let ids: Vec<WindowId> = wrong.iter().map(|(id, ..)| *id).collect();
         // Nothing is moved that is not written down first.
-        let taken = match self.way_back.take(&ids) {
+        let taken = match self.way_back.take(&ids, Change::Any) {
             Ok(taken) => taken,
             Err(error) => return eprintln!("mochi-tiles: no window is moved: {error}"),
         };

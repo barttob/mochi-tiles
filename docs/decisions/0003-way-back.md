@@ -17,6 +17,7 @@ Quitting puts the windows back and ends the keeper. When the program dies, the k
 - **Only what Mochi Tiles does is undone.** A window that is not visible is shown only if it has the mark that goes on before
   hiding (`mochi_windows::tiles::mark`); one that went to the tray by itself stays there. A window the user minimised stays minimised,
   and comes back in its old place when opened.
+- **What was only given a border colour gets only that back** (0010).
 - **A window counts as back when its program answers and its state is right**, looked at 120 ms or more after asking, and is asked at
   most four times in about a second. Requests of the run that died may still be waiting in a busy program.
 - **One that does not come back stays written down**, for `restore` or the next start. The next run keeps what it was like at first.

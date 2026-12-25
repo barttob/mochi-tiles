@@ -37,6 +37,15 @@ pub fn default_state() -> Result<PathBuf, String> {
     Ok(PathBuf::from(local).join("MochiTiles").join("windows.state"))
 }
 
+/// What is going to be changed about a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Its colour, and nothing else.
+    Border,
+    /// Its place, whether it can be seen, or anything else.
+    Any,
+}
+
 /// Leave to change windows, for as long as it lives. Dropped, it puts every one of them back.
 pub struct WayBack {
     state: PathBuf,
@@ -74,8 +83,8 @@ impl WayBack {
     }
 
     /// Writes down what these windows are like, unless they are written down already, and returns those that may be
-    /// changed now. Those that are gone, or whose process Windows does not tell about, may not.
-    pub fn take(&mut self, windows: &[WindowId]) -> Result<Vec<WindowId>, String> {
+    /// changed so now. Those that are gone, or whose process Windows does not tell about, may not.
+    pub fn take(&mut self, windows: &[WindowId], change: Change) -> Result<Vec<WindowId>, String> {
         if !matches!(self.keeper.try_wait(), Ok(None)) {
             self.keeper = start_keeper(&self.state)?;
         }
@@ -83,9 +92,15 @@ impl WayBack {
         saved.windows.retain(state::is_there);
         let mut taken = Vec::with_capacity(windows.len());
         for &id in windows {
-            if !saved.windows.iter().any(|was| was.id == id.raw()) {
+            let at = saved.windows.iter().position(|was| was.id == id.raw());
+            // With only its border changed so far, what it is like now is what it was like, wherever its user put it.
+            if at.is_none_or(|at| saved.windows[at].border_only && change == Change::Any) {
                 let Ok(was) = state::read(id) else { continue };
-                saved.windows.push(was);
+                let was = Was { border_only: change == Change::Border, ..was };
+                match at {
+                    Some(at) => saved.windows[at] = was,
+                    None => saved.windows.push(was),
+                }
             }
             taken.push(id);
         }

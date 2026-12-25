@@ -52,6 +52,12 @@ not know it until it is shown. And a window that was maximised again took the ke
 - **A minimised window that is restored loses its cloak** and stands there with its mark on: go to its workspace or cloak it again.
 - **A cloaked window can be moved**, so a workspace can be laid out before it is shown.
 - **Explorer does not know a window that is not visible**, and cannot take its cloak off. `Hiding` shows it first and tries again.
+- **Neither Explorer nor "visible" can be believed right after asking.** Explorer says that a cloak is off and does nothing, when the window
+  was hidden as well and is only just being shown. And a window that is about to be hidden is still visible. `Hiding::show` believed
+  both and took the mark off, and then nothing knew that the window was ours to show. The crash test lost one window in 2 of some 1000
+  ends for the first reason and in 1 of 300 for the second; hiding and showing without a pause made it 10 of 250.
+- **So it asks always, looks afterwards, and keeps the mark until the window is in sight.** `Hiding::show` can fail for that reason: whoever
+  calls it tries again a moment later. After that none was lost in 500 ends with the documented way, 400 with both mixed and 1000 ordinary ones.
 
 ## Limits
 

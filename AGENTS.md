@@ -15,7 +15,7 @@ next and `docs/decisions/` why things are as they are.
 rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windows that are open; `render`, which draws the
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
 `quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`. It has no
-borders or `why` yet.
+`why` yet, and small tiles can overlap.
 Everything else is in the ROADMAP.
 
 ## Always give the windows back
@@ -25,7 +25,7 @@ This rule goes before every other one. A window manager that dies badly leaves p
 - **Before a window is hidden, moved or changed for the first time, what it was like is on the disk**: place, maximised or not, visible or
   not, top-most or not. Its border's colour cannot be read; it gets Windows' own back.
 - **A second process, the keeper, watches the first** and puts everything back when it dies, however it dies.
-- Both are `app/src/way_back.rs` (`docs/decisions/0003-way-back.md`). **Change only windows that `WayBack::take` returned**, hide them
+- Both are `app/src/way_back.rs` (`docs/decisions/0003-way-back.md`). **Change only windows that `WayBack::take` returned**, and only what it was told, hide them
   only with `tiles_windows::hiding::Hiding`, and run `crash-test` after changing anything about it. A new kind of change to a window
   needs its undoing in `tiles_windows::state` and its place in the test.
 - **`mochi-tiles restore` does it by hand**, from any terminal, without the program running. So does a shortcut that works while everything is
