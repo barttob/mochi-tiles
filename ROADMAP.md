@@ -76,7 +76,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] Unplugging and plugging in screens, docking, sleep: everything is back where it was
 - [ ] A set of workspaces for each virtual desktop of Windows
 - [ ] `[workspace.<name>]`: screen, layout, gaps, kept when empty
-- [ ] The shell's Flip finds windows on hidden workspaces (a change in the shell, `docs/mochi.md`); until then the README says so
+- [ ] The shell's Flip and taskbar find windows on hidden workspaces: marks and `window.focus` on the pipe (`docs/mochi.md`; the
+      shell's part is done)
 - [ ] Layouts and workspaces come back after a restart. This is stored: `docs/privacy.md` in the same change
 
 **Done when** a week with six workspaces on two screens needs neither the taskbar nor `restore`.

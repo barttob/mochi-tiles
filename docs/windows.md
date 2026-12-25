@@ -43,8 +43,8 @@ Decide in phase 0, with a record. What is known:
 
 | Way | For | Against |
 | --- | --- | --- |
-| Cloaking (`IApplicationView::SetCloak`) | instant; programs do not notice; it is how Windows hides other desktops | undocumented; the interface has to be right for each Windows build. The documented `DWMWA_CLOAK` works for one's own windows only. Gone from Flip and Tasks |
-| `ShowWindow(SW_HIDE)` | documented | programs notice, and some break; **a window left hidden after a crash is lost to its user**. Gone from Flip and Tasks |
+| Cloaking (`IApplicationView::SetCloak`) | instant; programs do not notice; it is how Windows hides other desktops | undocumented; the interface has to be right for each Windows build. The documented `DWMWA_CLOAK` works for one's own windows only. Flip and Tasks list the window only while it is marked (`docs/mochi.md`), and after a crash the shell cannot undo it |
+| `ShowWindow(SW_HIDE)` | documented | programs notice, and some break; **a window left hidden after a crash is lost to its user**, unless it is marked and the shell runs. Flip and Tasks list it only while it is marked, perhaps without a preview |
 | Out of sight, a pixel in a corner of the screen | documented; Flip, Tasks and previews keep working | the taskbar shows everything; programs may move back; visible on some arrangements of screens |
 | Minimising | documented, understood by all | animated; programs stop playing or drawing; what the user minimised looks the same |
 

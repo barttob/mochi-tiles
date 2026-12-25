@@ -73,7 +73,7 @@ let reply = poke::read_reply(&pipe::send("run blob.peek Copied 3 files", Duratio
 | Workspaces on the Bar | the custom Bit below | no; a Bit of its own later |
 | Changes of layout or mode shown for a moment | `run blob.peek <text>` | no |
 | Pop runs this program's commands | `[pop.scripts]` in mochi.toml | no; a source of its own later |
-| Flip, Tasks and Spread know windows on hidden workspaces | see below | **yes** |
+| Flip, Tasks and Spread know windows on hidden workspaces | `mochi_windows::tiles`: mark what is hidden, answer `window.focus`; see below | no, done there; this program's part comes with workspaces |
 
 Workspaces on the Bar, from the status file this program writes (ROADMAP, phase 3):
 
@@ -96,12 +96,18 @@ These are certain to come up. Solve each in the phase the ROADMAP names, and wri
    window that Snap moves must go back to its tile, or start to float. Suggest `[snap] enabled = false` on the first start
    and explain why; never change mochi.toml. The shell's profiles can also put saved windows in place (`snap.open`): treat
    that like a user's drag.
-2. **Hidden workspaces disappear from Flip and Tasks.** Flip and the taskbar leave out windows that are cloaked or not
-   visible (`is_cloaked`, `takes_button` in `mochi/core/mochi-windows/src/tasks.rs`), which is how other workspaces are
-   hidden. For the taskbar that may be right. For Alt+Tab it is not: switching to such a window should show its workspace.
-   The way: this program answers `windows` on its pipe with the hidden windows and their workspaces; the shell's Flip service
-   adds them and asks this program to focus one instead of doing so itself. That is a change to the shell. Until then, say
-   so in the README.
+2. **Hidden workspaces would disappear from Flip and Tasks**, which leave out windows that are cloaked or not visible. The
+   shell lists them when this program marks them, and asks this program to show one that is chosen
+   (`reference/docs/decisions/0042-tiles-workspaces.md`, `mochi_windows::tiles`). This program's part:
+   - `tiles::mark(id, workspace)` before hiding a window, `tiles::unmark(id)` after showing it, in that order, or its
+     taskbar button goes and comes back.
+   - Mark only windows of the virtual desktop shown; take the marks off when another is shown.
+   - Unmark every window on quitting. The watching process and `restore` do it too.
+   - Serve `tiles::pipe_name()` and answer `run window.focus <id>` within half a second: show the workspace, unmark the
+     window, then `toplevel::force_to_front`. Never `tiles::switch_to` or `tiles::show` here: they ask this program.
+   - Without an answer the shell shows the window itself. It cannot do that for a cloaked one, so after a crash only the
+     watching process brings those back.
+   - `tasks::switch_windows` and `task_windows` list this program's hidden windows too, with their `workspace`.
 3. **Two keyboard hooks.** The shell has a low-level hook for Win, Alt+Tab and Win+Tab, and installs it afresh every
    30 seconds, so which of two programs' hooks sees a key first keeps changing. A hook here that swallows a Win key leaves
    the shell believing Win is still held. **So: no hook. Use `RegisterHotKey`** (`mochi_windows::hotkey`), and Alt as the
