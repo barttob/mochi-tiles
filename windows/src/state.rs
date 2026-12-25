@@ -9,7 +9,7 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetShellWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST,
-    IsWindowVisible, SHOW_WINDOW_CMD, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
+    IsWindowArranged, IsWindowVisible, SHOW_WINDOW_CMD, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
     SW_SHOWMINNOACTIVE, SW_SHOWNA, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SendMessageTimeoutW, SetWindowPlacement, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT,
     WINDOWPLACEMENT_FLAGS, WM_NULL, WPF_ASYNCWINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
@@ -35,6 +35,8 @@ pub struct Now {
     /// Also of a minimised window that comes back maximised.
     pub maximised: bool,
     pub topmost: bool,
+    /// Snapped by Windows to a part of the screen.
+    pub snapped: bool,
     /// With its invisible borders; as seen it is `mochi_windows::placement::frame`.
     rect: Rect,
     normal: Rect,
@@ -56,6 +58,7 @@ pub fn look(id: WindowId) -> crate::Result<Now> {
         minimised,
         maximised: is(SW_SHOWMAXIMIZED) || minimised && place.flags.contains(WPF_RESTORETOMAXIMIZED),
         topmost: unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0,
+        snapped: unsafe { IsWindowArranged(hwnd) }.as_bool(),
         rect: from_rect(rect),
         normal: from_rect(place.rcNormalPosition),
     })
@@ -217,7 +220,7 @@ fn maximise(id: WindowId, was: &Was) {
     let _ = unsafe { ShowWindowAsync(hwnd(id), SW_SHOWNOACTIVATE) };
 }
 
-/// Takes a maximised window back to about `frame` in one step, without the animation and the second move of restoring it
+/// Takes a maximised or snapped window back to about `frame` in one step, without the animation and the second move of restoring it
 /// first. A few pixels are missing, since its borders differ while it is maximised: `placement::place` it afterwards.
 pub fn unmaximise(id: WindowId, frame: Rect) {
     // Windows counts from the main screen's work area here.

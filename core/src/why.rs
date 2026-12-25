@@ -86,7 +86,7 @@ fn because(reason: Reason, comma: &str) -> String {
         Reason::Fixed => "its size cannot be changed".into(),
         Reason::ByHand => "you asked for it with window.float".into(),
         Reason::NoRoom => "there was no tile large enough for it; window.float tries again".into(),
-        Reason::Strayed => "its program kept moving it out of its tile".into(),
+        Reason::Strayed => "its program, or another one such as Snap, kept moving it out of its tile".into(),
         Reason::Refused => "Windows does not let us move it, which means that it runs as administrator".into(),
     };
     format!("{comma} because {why}")

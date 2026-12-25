@@ -289,6 +289,21 @@ impl World {
         }
     }
 
+    /// The user or its program took a window to another screen: it stays there, tiled or floating as it was. False when it
+    /// is there already, or nobody knows the screen.
+    pub fn take_to(&mut self, id: Id, on: &str) -> bool {
+        let to = self.desks.iter().position(|desk| desk.screen.name == on);
+        let (Some(from), Some(to)) = (self.desk_of(id), to) else { return false };
+        if from == to {
+            return false;
+        }
+        let whole = self.is_fullscreen(id);
+        self.send(id, from, to, None);
+        self.current = to;
+        self.set_fullscreen(id, whole);
+        true
+    }
+
     /// Has a floating window be tiled. False when there is no room, and it floats on.
     pub fn tile(&mut self, id: Id) -> bool {
         let Some(at) = self.desk_of(id) else { return true };
@@ -631,5 +646,20 @@ mod tests {
         assert_eq!(at(&w, 1).width, 400);
         w.follow(&Config::parse("[layout]\ndefault = 'monocle'\nmaster = 40").unwrap());
         assert_eq!(at(&w, 1), at(&w, 2));
+    }
+
+    #[test]
+    fn a_window_taken_to_another_screen_stays_there_as_it_was() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::default(), false);
+        w.focus(1);
+        w.set_fullscreen(1, true);
+        assert!(w.take_to(1, "B") && !w.take_to(1, "B") && !w.take_to(1, "gone"));
+        assert!(w.is_fullscreen(1) && w.current().workspace.holds(1));
+        w.set_fullscreen(1, false);
+        let work = w.current().screen.work;
+        let place = at(&w, 1);
+        assert!(!w.is_floating(1) && place.x >= work.x && place.right() <= work.right(), "{place:?}");
     }
 }

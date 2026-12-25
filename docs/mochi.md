@@ -91,11 +91,9 @@ on_wheel_down = "mochi-tiles run workspace.next"
 
 These are certain to come up. Solve each in the phase the ROADMAP names, and write down what was chosen.
 
-1. **Snap.** The shell's Snap moves windows on Shift-drag and Win+Ctrl+Alt+arrows. Its decision record turns tiling down on
-   purpose ("places a window when asked and then leaves it alone"), which is why this is a program of its own. A tiled
-   window that Snap moves must go back to its tile, or start to float. Suggest `[snap] enabled = false` on the first start
-   and explain why; never change mochi.toml. The shell's profiles can also put saved windows in place (`snap.open`): treat
-   that like a user's drag.
+1. **Snap.** Solved (`docs/decisions/0013-snap.md`): Snap moves floating windows, and a tile goes back to its place, or floats when it is
+   snapped again and again. Over the edge of a screen it is tiled on the next one. Windows' own snapping is treated the same. The
+   shell's profiles can put saved windows in place too (`snap.open`): tiles go back from that as well.
 2. **Hidden workspaces would disappear from Flip and Tasks**, which leave out windows that are cloaked or not visible. The
    shell lists them when this program marks them, and asks this program to show one that is chosen
    (`reference/docs/decisions/0042-tiles-workspaces.md`, `mochi_windows::tiles`). This program's part:

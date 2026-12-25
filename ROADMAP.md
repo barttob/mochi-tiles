@@ -65,7 +65,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] Programs that refuse a size sit in the middle of their tile, and layouts give each the room it needs
       ([0011](docs/decisions/0011-room.md))
 - [x] `why`: what decided about each open window, the one in front first
-- [ ] Snap (the shell's) and Windows' own snapping do not fight with it (`docs/mochi.md`)
+- [x] Snap (the shell's) and Windows' own snapping do not fight with it ([0013](docs/decisions/0013-snap.md))
 - [x] `tiles.toml` is followed while running, with a template written on the first start
       ([0012](docs/decisions/0012-settings.md))
 

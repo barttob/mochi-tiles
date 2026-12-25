@@ -231,9 +231,10 @@ impl Run {
 
     fn ask(&mut self, id: WindowId, place: Place, size: Option<(i32, i32)>, tries: u8) {
         let target = target(&place, size);
-        if state::look(id).is_ok_and(|now| now.maximised) {
+        if state::look(id).is_ok_and(|now| now.maximised || now.snapped) {
             state::unmaximise(id, target);
-        } else if placement::place(id, target).is_err() {
+        }
+        if placement::place(id, target).is_err() {
             self.asked.remove(&id.raw());
             // One that is gone is heard of anyway.
             if state::look(id).is_ok() {

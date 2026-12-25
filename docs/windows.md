@@ -37,6 +37,9 @@ decision in `reference/docs/decisions/`.
 - Move the windows that get smaller first, then the others, so they do not cover each other on the way. `DeferWindowPos` moves several at once, but
   its use across processes with asynchronous moves is doubtful (**check**).
 - Never `SWP_NOZORDER` alone for a window that is to come forward, nor a changed order for one that is not.
+- **A window that Windows snapped stays snapped for Windows when it is moved** (`IsWindowArranged`), until `SetWindowPlacement` puts it
+  somewhere. After snapping, Explorer brings a `ForegroundStaging` window to the front and some 30 ms later the windows to pick from,
+  so everything that is done when the front changes happens in the middle of a snap (0013).
 - **A maximised window that is moved stays maximised for Windows, at the size of a tile** (0003). Restore it first, and never take
   `showCmd` alone as proof that a window fills its screen.
 - `ShowWindowAsync` and `SWP_ASYNCWINDOWPOS` wait in the program's queue, in the order asked, also after the process that asked

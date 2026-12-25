@@ -46,6 +46,8 @@ const SCREENS_MS: u32 = 500;
 /// How often a program may move its window out of its tile within `STRAY` before the window floats.
 const STRAYS: u8 = 2;
 const STRAY: Duration = Duration::from_secs(5);
+/// How long after a window was snapped the windows to pick from may come.
+const PICKER: Duration = Duration::from_millis(700);
 /// How much one press makes a window larger, as a share of what it divides with the one beside it.
 const GROW: f32 = 0.05;
 /// How long another process waits for an answer, and for every window to be back.
@@ -132,6 +134,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         borders: None,
         look,
         looks,
+        unsnapped: None,
         paused: false,
         heard: heard_too,
     });
@@ -287,6 +290,8 @@ struct Run {
     borders: Option<Borders>,
     look: LookWatch,
     looks: Receiver<Borders>,
+    /// The tile that Windows snapped last, and when.
+    unsnapped: Option<(Id, Instant)>,
     /// Nothing is moved now. The world still hears what opens and closes.
     paused: bool,
     heard: Rc<Heard>,
@@ -630,7 +635,16 @@ impl Run {
         // While the Mover is at it, its news come first.
         let Some((asked, got)) = self.settled.get(&id).copied() else { return };
         let wanted = self.world.places().into_iter().find(|(other, _)| *other == id).map(|(_, place)| place);
-        if wanted != Some(asked) || state::near(&place, &got) || self.covers_a_screen(id, &place) {
+        // One that has the whole screen here covers all of a screen without a taskbar.
+        let covers = !whole && self.covers_a_screen(id, &place);
+        if wanted != Some(asked) || state::near(&place, &got) || covers {
+            return;
+        }
+        // Moved over by hand, with Win+Shift and an arrow, or by its program.
+        if let Some(screen) = self.other_screen(window) {
+            let floating = self.floating();
+            self.world.take_to(id, &screen);
+            self.note_floats(&floating, None);
             return;
         }
         if now.maximised || whole {
@@ -644,6 +658,43 @@ impl Run {
                 self.world.float(id, place);
                 self.reasons.insert(id, Reason::Strayed);
             }
+        }
+    }
+
+    /// The screen a window is on now, if that is another than the world has it on. None while the screens themselves change,
+    /// when Windows moves windows about.
+    fn other_screen(&self, window: WindowId) -> Option<String> {
+        let on = monitors::of_window(window)?.name;
+        let known = self.world.desks().iter().find(|desk| desk.workspace.holds(window.raw()))?;
+        let as_known = |now: &[Monitor]| {
+            now.len() == self.monitors.len() && now.iter().zip(&self.monitors).all(|(now, was)| now.rect == was.rect)
+        };
+        (known.screen.name != on && as_known(&monitors::all())).then_some(on)
+    }
+
+    /// Whether a floating window is somewhere else than it was brought to. That is where it belongs then, which the world
+    /// learns once it is still.
+    fn is_astray(&self, id: Id, wanted: &Rect) -> bool {
+        let moved = || {
+            let settled = self.settled.get(&id).filter(|(asked, _)| asked == wanted);
+            let now = placement::frame(WindowId::from_raw(id));
+            settled.zip(now).is_some_and(|((_, got), now)| !state::near(got, &now))
+        };
+        self.world.is_floating(id)
+            && !self.world.is_fullscreen(id)
+            && (self.heard.moved.borrow().contains_key(&id) || moved())
+    }
+
+    /// Windows shows windows to pick for the other half when one was snapped. For a tile, which goes back at once, there is
+    /// no other half. The picker comes a moment later, when the tile is back already.
+    fn close_picker(&mut self, places: &[(Id, Rect)]) {
+        let snapped = |id: Id| state::look(WindowId::from_raw(id)).is_ok_and(|now| now.snapped);
+        let own = places.iter().map(|(id, _)| *id).find(|id| !self.world.is_floating(*id) && snapped(*id));
+        self.unsnapped = own.map(|id| (id, Instant::now())).or(self.unsnapped);
+        let Some((id, _)) = self.unsnapped.filter(|(_, since)| since.elapsed() < PICKER) else { return };
+        if toplevel::foreground().is_some_and(|front| AppWindow::of(front).class == "XamlExplorerHostIslandWindow") {
+            self.unsnapped = None;
+            toplevel::force_to_front(WindowId::from_raw(id));
         }
     }
 
@@ -675,11 +726,13 @@ impl Run {
             .filter(|monitor| appbar::fullscreen_on(monitor.rect));
         let alone = alone.and_then(|monitor| self.world.desks().iter().find(|desk| desk.screen.name == monitor.name));
         let held = self.heard.held.get();
-        places.retain(|(id, _)| {
+        places.retain(|(id, place)| {
             held != Some(*id)
+                && !self.is_astray(*id, place)
                 && !alone.is_some_and(|desk| desk.workspace.holds(*id))
                 && !placement::frame(WindowId::from_raw(*id)).is_some_and(|place| self.covers_a_screen(*id, &place))
         });
+        self.close_picker(&places);
         let places = places.into_iter().filter_map(|(id, tile)| {
             let desk = self.world.desks().iter().find(|desk| desk.workspace.holds(id))?;
             Some(Place { id, tile, smallest: self.world.smallest(id), screen: desk.screen.work })

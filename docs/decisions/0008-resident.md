@@ -46,7 +46,7 @@ other programs' windows were compared before and after each run; none was moved.
 - A window whose title comes late is tiled when it has one.
 - Not tried: programs run as administrator, real games and videos, screens coming and going, sleep, screens with different scales, and a
   day of use on all programs.
-- Mochi's Snap still moves windows on its own (`docs/mochi.md`); such a move counts as the program's.
+- A move by Mochi's Snap counts as the program's. See 0013.
 
 ## Turned down
 

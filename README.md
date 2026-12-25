@@ -43,6 +43,8 @@ Without `--only`, `start` tiles the windows of every program.
 | `master` | the first window large at the left, the others stacked at the right |
 | `monocle` | every window as large as the screen |
 
+Snapping, by Windows or by Mochi's Snap, is for floating windows: a tile goes back to its place. Taken to another screen, it stays there.
+
 Should a window ever get lost, `mochi-tiles restore` puts back every one that Mochi Tiles has changed.
 
 Its settings are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)), and what you save there applies at once. Colours, corners and motion are Mochi
