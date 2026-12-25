@@ -4,7 +4,8 @@ use mochi_core::geometry::Rect;
 use mochi_windows::monitors;
 use mochi_windows::paint::render_png;
 use mochi_windows::tasks;
-use mochi_windows::toplevel::{self, WindowId};
+use mochi_windows::toplevel;
+use tiles_core::Id;
 use tiles_core::config::{Config, Treat};
 use tiles_core::world::World;
 use tiles_windows::limits;
@@ -30,7 +31,8 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
         let Some(at) = screens.iter().position(|screen| screen.name == on.name) else { continue };
         let Some(window) = examine(window.id, &config, None) else { continue };
         if window.treat != Treat::Ignore {
-            world.open(window.id.raw(), &on.name, (window.treat == Treat::Float).then_some(window.place));
+            world.set_smallest(window.id.raw(), limits::smallest(window.id).unwrap_or_default());
+            world.open(window.id.raw(), &on.name, window.place, window.treat == Treat::Float);
         }
         found[at].push(window);
     }
@@ -42,16 +44,18 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
         let focused = world.desks()[number].workspace.focused();
         let tile = |window: &Found| {
             let id = window.id.raw();
-            let rect = places.iter().find(|(other, _)| *other == id && window.treat == Treat::Tile)?.1;
+            let tiled = |other: Id| other == id && !world.is_floating(id);
+            let rect = places.iter().find(|(other, _)| tiled(*other))?.1;
             Some(Tile { rect, name: name(&window.exe), focused: focused == Some(id) })
         };
         let tiles: Vec<Option<Tile>> = windows.iter().map(tile).collect();
         println!("screen {} ({} at {}%)", number + 1, place(screen.work), screen.dpi * 100 / 96);
         for (window, tile) in windows.iter().zip(&tiles) {
             let to = match (tile, window.treat) {
-                (Some(tile), _) => place(tile.rect) + &too_small(window.id, tile.rect),
+                (Some(tile), _) => place(tile.rect) + &too_small(world.smallest(window.id.raw()), tile.rect),
                 (None, Treat::Float) => "floats where it is".into(),
-                (None, _) => "left alone".into(),
+                (None, Treat::Tile) => "floats, for want of room".into(),
+                (None, Treat::Ignore) => "left alone".into(),
             };
             println!("  {to:<28} {}  {}", name(&window.exe), window.title);
         }
@@ -69,13 +73,11 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
 }
 
 /// What to add for a window that will not become as small as its tile.
-fn too_small(id: WindowId, tile: Rect) -> String {
-    match limits::smallest(id) {
-        Some((width, height)) if width > tile.width || height > tile.height => {
-            format!(" (stays {}×{})", width.max(tile.width), height.max(tile.height))
-        }
-        _ => String::new(),
+fn too_small((width, height): (i32, i32), tile: Rect) -> String {
+    if width <= tile.width && height <= tile.height {
+        return String::new();
     }
+    format!(" (stays {}×{})", width.max(tile.width), height.max(tile.height))
 }
 
 fn place(r: Rect) -> String {

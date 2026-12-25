@@ -29,8 +29,9 @@ decision in `reference/docs/decisions/`.
 - **Two scales, two tries.** A window that gets to a screen with another scale resizes itself afterwards. Ask again after 120 ms
   (shell, 0026).
 - **Programs refuse sizes**, 13 of 22, most of them a width below about 500 pixels and one below 802 (0005). `tiles_windows::limits::smallest` asks them beforehand, and all kept to
-  their answer; it changes while they start. After moving, read back all the same. If it differs, accept it, centre the window in its
-  tile, and remember; **never ask in a loop**. No program had steps, terminals included.
+  their answer; it changes while they start. The layouts
+  know the answer (0011). After moving, read back all the same. If it differs, accept it and centre the window in its tile; **never ask
+  in a loop**. No program had steps, terminals included.
 - Programs may move themselves, on starting above all, to where they last were. None of 22 did (0005). Put them back once or twice, then
   let them float and say so in `why`.
 - Move the windows that get smaller first, then the others, so they do not cover each other on the way. `DeferWindowPos` moves several at once, but

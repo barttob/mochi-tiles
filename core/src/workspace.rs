@@ -4,7 +4,7 @@ use mochi_core::geometry::Rect;
 use mochi_core::snap::Dir;
 
 use crate::Id;
-use crate::layout::{Layout, beside};
+use crate::layout::{Layout, Room, beside};
 use crate::tree::{Axis, RATIO, Tree};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,9 +114,35 @@ impl Workspace {
         self.fullscreen = self.fullscreen.filter(|other| !hidden(other));
     }
 
+    /// Whether every tiled window gets the size it needs.
+    pub fn fits(&self, room: &Room) -> bool {
+        self.places(room).iter().all(|(id, place)| {
+            let (width, height) = room.least(*id);
+            place.width >= width && place.height >= height
+        })
+    }
+
+    /// Puts a tiled window beside another one, the one with the largest tile first, so that all fit. False, and as it was,
+    /// when there is no such place.
+    pub fn find_room(&mut self, id: Id, room: &Room) -> bool {
+        let before = self.tiled.clone();
+        self.tiled.remove(id);
+        let mut others = self.places(room);
+        others.sort_by_key(|(_, place)| -i64::from(place.width) * i64::from(place.height));
+        for (other, _) in others {
+            self.tiled.insert(id, Some(other));
+            if self.fits(room) {
+                return true;
+            }
+            self.tiled.remove(id);
+        }
+        self.tiled = before;
+        false
+    }
+
     /// Lets a tiled window float where it is, or tiles a floating one.
-    pub fn toggle_floating(&mut self, id: Id, area: Rect, gap: i32) {
-        if let Some((_, place)) = self.places(area, gap).into_iter().find(|(other, _)| *other == id) {
+    pub fn toggle_floating(&mut self, id: Id, room: &Room) {
+        if let Some((_, place)) = self.places(room).into_iter().find(|(other, _)| *other == id) {
             self.tiled.remove(id);
             self.floating.push((id, place));
         } else if self.floats(id).is_some() {
@@ -151,15 +177,15 @@ impl Workspace {
         true
     }
 
-    /// Where the tiled windows go in `area`, pixels.
-    pub fn places(&self, area: Rect, gap: i32) -> Vec<(Id, Rect)> {
-        self.layout.places(&self.tiled, area, gap, self.master)
+    /// Where the tiled windows go, pixels.
+    pub fn places(&self, room: &Room) -> Vec<(Id, Rect)> {
+        self.layout.places(&self.tiled, room, self.master)
     }
 
-    /// Where every window in sight goes: the tiled ones in `area`, the one with the whole screen in `whole`, and the
+    /// Where every window in sight goes: the tiled ones in `room`, the one with the whole screen in `whole`, and the
     /// floating ones last, since they are above the others.
-    pub fn all_places(&self, whole: Rect, area: Rect, gap: i32) -> Vec<(Id, Rect)> {
-        let mut places = self.places(area, gap);
+    pub fn all_places(&self, whole: Rect, room: &Room) -> Vec<(Id, Rect)> {
+        let mut places = self.places(room);
         places.extend(&self.floating);
         if let Some((_, place)) = places.iter_mut().find(|(id, _)| Some(*id) == self.fullscreen) {
             *place = whole;
@@ -170,13 +196,13 @@ impl Workspace {
     /// The window to go to from the one in use; None at the edge, where the next screen's turn comes. In the monocle
     /// layout left and up go to the one before, right and down to the one after. From a floating window any direction
     /// leads back to the tiled one used last.
-    pub fn toward(&self, dir: Dir, area: Rect, gap: i32) -> Option<Id> {
+    pub fn toward(&self, dir: Dir, room: &Room) -> Option<Id> {
         let own = self.focused()?;
         if !self.tiled.contains(own) {
             return self.last_tiled();
         }
         if self.layout != Layout::Monocle {
-            return beside(&self.places(area, gap), own, dir, &self.recent);
+            return beside(&self.places(room), own, dir, &self.recent);
         }
         let order = self.tiled.windows();
         let at = order.iter().position(|id| *id == own)?;
@@ -185,26 +211,33 @@ impl Workspace {
     }
 
     /// Has the window in use change places with the one in direction `dir`. False at the edge, and when it floats.
-    pub fn shift(&mut self, dir: Dir, area: Rect, gap: i32) -> bool {
+    pub fn shift(&mut self, dir: Dir, room: &Room) -> bool {
         let own = self.focused().filter(|own| self.tiled.contains(*own));
-        let (Some(own), Some(other)) = (own, self.toward(dir, area, gap)) else { return false };
+        let (Some(own), Some(other)) = (own, self.toward(dir, room)) else { return false };
         self.tiled.swap(own, other);
         true
     }
 
     /// Gives the window in use a larger share along `axis` (with a negative `by` a smaller one). False when the layout
     /// has nothing to share that way.
-    pub fn grow(&mut self, axis: Axis, by: f32, area: Rect, gap: i32) -> bool {
+    pub fn grow(&mut self, axis: Axis, by: f32, room: &Room) -> bool {
         let Some(own) = self.focused().filter(|own| self.tiled.contains(*own)) else { return false };
         match self.layout {
-            Layout::Dwindle => self.tiled.resize(own, axis, by, area, gap),
+            Layout::Dwindle => self.tiled.resize(own, axis, by, room),
             Layout::Master => {
                 let order = self.tiled.windows();
                 if axis == Axis::Down || order.len() < 2 {
                     return false;
                 }
                 let by = if order[0] == own { by } else { -by };
-                self.master = (self.master + by).clamp(*RATIO.start(), *RATIO.end());
+                let free = (room.area.width - room.gap).max(1) as f32;
+                let is = |this: &Self| this.places(room)[0].1.width as f32 / free;
+                // From what it is, not from what was asked for, as in the tree.
+                let from = if (is(self) - self.master).abs() * free > 1.0 { is(self) } else { self.master };
+                self.master = (from + by).clamp(*RATIO.start(), *RATIO.end());
+                if (is(self) - self.master).abs() * free > 1.0 {
+                    self.master = is(self);
+                }
                 true
             }
             Layout::Monocle => false,
@@ -212,9 +245,9 @@ impl Workspace {
     }
 
     /// Turns the split the window in use is in. Only the dwindle layout has any.
-    pub fn turn(&mut self, area: Rect, gap: i32) {
+    pub fn turn(&mut self, room: &Room) {
         if let Some(own) = self.focused().filter(|_| self.layout == Layout::Dwindle) {
-            self.tiled.turn(own, area, gap);
+            self.tiled.turn(own, room);
         }
     }
 
@@ -245,8 +278,13 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Smallest;
 
     const AREA: Rect = Rect::new(0, 0, 1600, 900);
+
+    fn room(smallest: &Smallest) -> Room<'_> {
+        Room { area: AREA, gap: 8, floor: (0, 0), smallest }
+    }
 
     fn with(count: Id) -> Workspace {
         let mut workspace = Workspace::new("1", Layout::Dwindle, 0.55);
@@ -264,31 +302,31 @@ mod tests {
         assert_eq!(w.focused(), Some(3), "a window from elsewhere");
         w.close(3);
         w.close(2);
-        assert_eq!((w.focused(), w.places(AREA, 8)), (None, vec![]));
+        assert_eq!((w.focused(), w.places(&room(&Smallest::new()))), (None, vec![]));
     }
 
     #[test]
     fn a_floating_window_takes_no_room_and_comes_back() {
         let mut w = with(2);
         w.open(5, Some(Rect::new(9, 9, 300, 200)));
-        assert_eq!(w.places(AREA, 8).len(), 2);
-        assert_eq!(w.all_places(AREA, AREA, 8).last(), Some(&(5, Rect::new(9, 9, 300, 200))));
-        assert_eq!(w.toward(Dir::Left, AREA, 8), Some(2), "back to the tiled ones");
-        assert!(!w.shift(Dir::Left, AREA, 8));
-        w.toggle_floating(5, AREA, 8);
-        assert_eq!((w.places(AREA, 8).len(), w.floats(5)), (3, None));
-        let tile = w.places(AREA, 8)[2].1;
-        w.toggle_floating(5, AREA, 8);
-        assert_eq!((w.places(AREA, 8).len(), w.focused(), w.floats(5)), (2, Some(5), Some(tile)));
+        assert_eq!(w.places(&room(&Smallest::new())).len(), 2);
+        assert_eq!(w.all_places(AREA, &room(&Smallest::new())).last(), Some(&(5, Rect::new(9, 9, 300, 200))));
+        assert_eq!(w.toward(Dir::Left, &room(&Smallest::new())), Some(2), "back to the tiled ones");
+        assert!(!w.shift(Dir::Left, &room(&Smallest::new())));
+        w.toggle_floating(5, &room(&Smallest::new()));
+        assert_eq!((w.places(&room(&Smallest::new())).len(), w.floats(5)), (3, None));
+        let tile = w.places(&room(&Smallest::new()))[2].1;
+        w.toggle_floating(5, &room(&Smallest::new()));
+        assert_eq!((w.places(&room(&Smallest::new())).len(), w.focused(), w.floats(5)), (2, Some(5), Some(tile)));
     }
 
     #[test]
     fn a_shifted_window_stays_in_use_at_its_new_place() {
         let mut w = with(2);
-        let right = w.places(AREA, 8)[1].1;
-        assert!(w.shift(Dir::Left, AREA, 8) && !w.shift(Dir::Left, AREA, 8));
+        let right = w.places(&room(&Smallest::new()))[1].1;
+        assert!(w.shift(Dir::Left, &room(&Smallest::new())) && !w.shift(Dir::Left, &room(&Smallest::new())));
         assert_eq!(w.focused(), Some(2));
-        assert_eq!(w.places(AREA, 8)[1], (1, right));
+        assert_eq!(w.places(&room(&Smallest::new()))[1], (1, right));
     }
 
     #[test]
@@ -298,7 +336,7 @@ mod tests {
         w.open(3, Some(place));
         w.minimise(3);
         w.minimise(2);
-        assert_eq!((w.places(AREA, 8), w.focused(), w.holds(3)), (vec![(1, AREA)], Some(1), true));
+        assert_eq!((w.places(&room(&Smallest::new())), w.focused(), w.holds(3)), (vec![(1, AREA)], Some(1), true));
         w.open(3, None);
         w.open(2, None);
         assert_eq!((w.floats(3), w.floats(2), w.focused()), (Some(place), None, Some(2)));
@@ -309,7 +347,9 @@ mod tests {
     #[test]
     fn the_window_in_use_is_never_behind_the_one_with_the_whole_screen() {
         let (whole, mut w) = (Rect::new(-8, -8, 1616, 916), with(3));
-        let place = |w: &Workspace, id| w.all_places(whole, AREA, 8).into_iter().find(|(other, _)| *other == id);
+        let place = |w: &Workspace, id| {
+            w.all_places(whole, &room(&Smallest::new())).into_iter().find(|(other, _)| *other == id)
+        };
         let tile = place(&w, 3);
         w.toggle_fullscreen(3);
         assert_eq!(place(&w, 3), Some((3, whole)));
@@ -334,10 +374,33 @@ mod tests {
     fn monocle_goes_through_its_windows_and_master_shares_the_width() {
         let mut w = with(3);
         w.layout = Layout::Monocle;
-        assert_eq!((w.toward(Dir::Right, AREA, 8), w.toward(Dir::Left, AREA, 8)), (None, Some(2)));
-        assert!(!w.grow(Axis::Across, 0.1, AREA, 8));
+        assert_eq!(
+            (w.toward(Dir::Right, &room(&Smallest::new())), w.toward(Dir::Left, &room(&Smallest::new()))),
+            (None, Some(2))
+        );
+        assert!(!w.grow(Axis::Across, 0.1, &room(&Smallest::new())));
         w.layout = Layout::Master;
-        assert!(w.grow(Axis::Across, 0.1, AREA, 8) && !w.grow(Axis::Down, 0.1, AREA, 8));
+        assert!(
+            w.grow(Axis::Across, 0.1, &room(&Smallest::new())) && !w.grow(Axis::Down, 0.1, &room(&Smallest::new()))
+        );
         assert!((w.master - 0.45).abs() < 0.001, "the stack got wider: {}", w.master);
+    }
+
+    #[test]
+    fn a_window_without_room_goes_where_there_is_some() {
+        let mut w = with(4);
+        let smallest: Smallest = (1..=9).map(|id| (id, (390, 440))).collect();
+        assert!(w.fits(&room(&smallest)), "{:?}", w.places(&room(&smallest)));
+        w.open(5, None);
+        assert!(!w.fits(&room(&smallest)) && w.find_room(5, &room(&smallest)));
+        assert_eq!(w.places(&room(&smallest)).iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1, 5, 2, 3, 4]);
+        for id in 6..=8 {
+            w.open(id, None);
+            assert!(w.fits(&room(&smallest)) || w.find_room(id, &room(&smallest)), "four beside four fit, not {id}");
+        }
+        w.open(9, None);
+        let before = w.clone();
+        assert!(!w.find_room(9, &room(&smallest)));
+        assert_eq!(w, before, "with no room anywhere it stays as it was");
     }
 }

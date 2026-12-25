@@ -4,7 +4,7 @@ use mochi_core::geometry::Rect;
 use mochi_glaze::Scheme;
 use mochi_windows::paint::render_png;
 use tiles_core::Id;
-use tiles_core::layout::Layout;
+use tiles_core::layout::{Layout, Room, Smallest};
 use tiles_core::workspace::Workspace;
 
 use crate::args::Render;
@@ -19,12 +19,14 @@ pub fn run(options: &Render) -> Result<(), String> {
     std::fs::create_dir_all(&options.out).map_err(|error| error.to_string())?;
     let theme = mochi_look::sample(if options.light { Scheme::Light } else { Scheme::Dark });
     let area = Rect::new(GAP, GAP, SCREEN.width - 2 * GAP, SCREEN.height - 2 * GAP);
+    let smallest = Smallest::new();
+    let room = Room { area, gap: GAP, floor: (0, 0), smallest: &smallest };
     for layout in Layout::ALL {
         for count in [1, 2, 3, 6] {
             let mut workspace = Workspace::new("1", layout, 0.55);
             (0..count).for_each(|id| workspace.open(id as Id, None));
             let mut tiles: Vec<Tile> = Vec::new();
-            for (id, rect) in workspace.places(area, GAP) {
+            for (id, rect) in workspace.places(&room) {
                 let focused = workspace.focused() == Some(id);
                 tiles.push(Tile { rect, name: NAMES[id as usize].into(), focused });
             }

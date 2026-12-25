@@ -25,10 +25,10 @@ use tiles_core::config::{Config, Treat};
 use tiles_core::tree::Axis;
 use tiles_core::world::World;
 use tiles_windows::moves::LocationWatch;
-use tiles_windows::state;
+use tiles_windows::{limits, state};
 
 use crate::found::{examine, screens};
-use crate::mover::{Colour, Mover, MoverNews, Wanted};
+use crate::mover::{Colour, Mover, MoverNews, Place, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
 use crate::way_back;
 
@@ -138,7 +138,7 @@ pub fn quit() -> Result<bool, String> {
     }
     if way_back::default_state()?.exists() {
         return Err(
-            "some windows did not come back, because their program hangs; `mochi-tiles restore` tries again".into()
+            "some windows did not come back, because their program hangs or wants another size; `mochi-tiles restore` tries again".into()
         );
     }
     Ok(true)
@@ -363,7 +363,14 @@ impl Run {
             changed.into_iter().for_each(|id| self.look_at(id));
             for news in news {
                 match news {
-                    MoverNews::Settled { id, asked, got } => drop(self.settled.insert(id, (asked, got))),
+                    MoverNews::Settled { id, asked, got } => {
+                        self.settled.insert(id, (asked, got));
+                        // It takes more than it said when it was asked last. Only more: a program that changes its mind
+                        // with every place would keep its neighbours moving.
+                        if got.width > asked.width || got.height > asked.height {
+                            self.ask_smallest(id, true);
+                        }
+                    }
                     MoverNews::Refused(id) => {
                         if let Some(place) = placement::frame(WindowId::from_raw(id)) {
                             self.world.float(id, place);
@@ -390,8 +397,12 @@ impl Run {
             match now {
                 Ok(now) if now.minimised => self.world.minimise(id),
                 Ok(_) if tasks::is_app(window) => {
-                    if !self.world.in_sight(id) {
-                        self.world.open(id, "", None);
+                    // Programs say something else while they start than later on.
+                    self.ask_smallest(id, false);
+                    if !self.world.in_sight(id)
+                        && let Some(place) = placement::frame(window)
+                    {
+                        self.world.open(id, "", place, false);
                     }
                 }
                 _ => {
@@ -412,7 +423,17 @@ impl Run {
             return;
         }
         let on = monitors::of_window(window).map(|monitor| monitor.name).unwrap_or_default();
-        self.world.open(id, &on, (found.treat == Treat::Float).then_some(found.place));
+        self.ask_smallest(id, false);
+        self.world.open(id, &on, found.place, found.treat == Treat::Float);
+    }
+
+    /// Tells the world the smallest size a window takes, with `more` only when that is more than it knew.
+    fn ask_smallest(&mut self, id: Id, more: bool) {
+        // One that hangs does not say, and keeps what it said before.
+        let Some(size) = limits::smallest(WindowId::from_raw(id)) else { return };
+        let known = self.world.smallest(id);
+        let size = if more { (size.0.max(known.0), size.1.max(known.1)) } else { size };
+        self.world.set_smallest(id, size);
     }
 
     /// Looks at the windows that moved and are still again: the user or their program did it, or the Mover.
@@ -518,6 +539,11 @@ impl Run {
                 && !alone.is_some_and(|desk| desk.workspace.holds(*id))
                 && !placement::frame(WindowId::from_raw(*id)).is_some_and(|place| self.covers_a_screen(*id, &place))
         });
+        let places = places.into_iter().filter_map(|(id, tile)| {
+            let desk = self.world.desks().iter().find(|desk| desk.workspace.holds(id))?;
+            Some(Place { id, tile, smallest: self.world.smallest(id), screen: desk.screen.work })
+        });
+        let places = places.collect();
         let own = front.map(WindowId::raw);
         let colour = |id: Id, borders: Borders| (id, if own == Some(id) { borders.in_use } else { borders.other });
         let borders = |borders| self.heard.known.borrow().iter().map(|id| colour(*id, borders)).collect();

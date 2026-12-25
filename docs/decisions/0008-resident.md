@@ -41,8 +41,7 @@ other programs' windows were compared before and after each run; none was moved.
 
 ## Limits
 
-- **Tiles can be smaller than their windows.** With nine and more on one screen the test windows overlapped. Sitting in the middle of a
-  tile is the next thing for that (ROADMAP).
+- Tiles could be smaller than their windows, and nine test windows on one screen overlapped. Solved in 0011.
 - A window that goes to another virtual desktop is forgotten and gets a new tile when it is back.
 - A window whose title comes late is tiled when it has one.
 - Not tried: programs run as administrator, real games and videos, screens coming and going, sleep, screens with different scales, and a

@@ -12,6 +12,7 @@ use mochi_windows::placement;
 use mochi_windows::toplevel::WindowId;
 use mochi_windows::window::Waker;
 use tiles_core::Id;
+use tiles_core::layout::centred;
 use tiles_windows::state;
 
 use crate::way_back::{Change, WayBack};
@@ -21,13 +22,24 @@ const SETTLE: Duration = Duration::from_millis(120);
 /// How often a window is asked for one place.
 const TRIES: u8 = 3;
 
+/// Where a window goes. One that does not take that size gets the middle of it, but stays on the screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub id: Id,
+    pub tile: Rect,
+    /// The smallest size it is known to take.
+    pub smallest: (i32, i32),
+    /// Without the taskbar and Mochi's Bar.
+    pub screen: Rect,
+}
+
 /// Red, green, blue.
 pub type Colour = [u8; 3];
 
 /// How the windows are to be. Those that are not named are left alone, or get their own border back.
 #[derive(Default)]
 pub struct Wanted {
-    pub places: Vec<(Id, Rect)>,
+    pub places: Vec<Place>,
     pub borders: Vec<(Id, Colour)>,
 }
 
@@ -84,7 +96,9 @@ impl Drop for Mover {
 
 /// What a window was asked for last.
 struct Asked {
-    place: Rect,
+    place: Place,
+    /// The size its program made of it, once that turned out to be another one.
+    size: Option<(i32, i32)>,
     tries: u8,
     /// When to look whether it is there; None once it has settled at `got`.
     due: Option<Instant>,
@@ -145,20 +159,21 @@ impl Run {
         }
     }
 
-    fn bring(&mut self, places: Vec<(Id, Rect)>) {
-        self.asked.retain(|id, _| places.iter().any(|(other, _)| other == id));
-        let mut wrong: Vec<(WindowId, Rect, Rect)> = Vec::new();
-        for (id, place) in places {
+    fn bring(&mut self, places: Vec<Place>) {
+        self.asked.retain(|id, _| places.iter().any(|place| place.id == *id));
+        let mut wrong: Vec<(WindowId, Place, Rect)> = Vec::new();
+        for place in places {
+            let id = place.id;
             let Some(now) = placement::frame(WindowId::from_raw(id)) else { continue };
-            let known = match self.asked.get(&id).filter(|asked| asked.place == place) {
+            let known = match self.asked.get(&id).filter(|asked| target(&asked.place, None) == target(&place, None)) {
                 Some(asked) => asked.due.is_some() || state::near(&asked.got, &now),
                 None => false,
             };
             if known {
                 continue;
             }
-            if state::near(&now, &place) {
-                self.settled(id, place, now);
+            if state::near(&now, &target(&place, None)) {
+                self.settled(place, now);
             } else {
                 wrong.push((WindowId::from_raw(id), place, now));
             }
@@ -175,16 +190,17 @@ impl Run {
         wrong.retain(|(id, ..)| taken.contains(id));
         // Those that get smaller first, so that they do not cover each other on the way.
         let size = |rect: &Rect| i64::from(rect.width) * i64::from(rect.height);
-        wrong.sort_by_key(|(_, place, now)| size(place) - size(now));
+        wrong.sort_by_key(|(_, place, now)| size(&place.tile) - size(now));
         for (id, place, _) in wrong {
-            self.ask(id, place, 1);
+            self.ask(id, place, None, 1);
         }
     }
 
-    fn ask(&mut self, id: WindowId, place: Rect, tries: u8) {
+    fn ask(&mut self, id: WindowId, place: Place, size: Option<(i32, i32)>, tries: u8) {
+        let target = target(&place, size);
         if state::look(id).is_ok_and(|now| now.maximised) {
-            state::unmaximise(id, place);
-        } else if placement::place(id, place).is_err() {
+            state::unmaximise(id, target);
+        } else if placement::place(id, target).is_err() {
             self.asked.remove(&id.raw());
             // One that is gone is heard of anyway.
             if state::look(id).is_ok() {
@@ -192,31 +208,43 @@ impl Run {
             }
             return;
         }
-        self.asked.insert(id.raw(), Asked { place, tries, due: Some(Instant::now() + SETTLE), got: place });
+        self.asked.insert(id.raw(), Asked { place, size, tries, due: Some(Instant::now() + SETTLE), got: place.tile });
     }
 
     /// Looks at the windows whose time is up, and asks again or accepts what is.
     fn look(&mut self) {
         let now = Instant::now();
         let due = self.asked.iter().filter(|(_, asked)| asked.due.is_some_and(|due| due <= now));
-        let due: Vec<(Id, Rect, u8)> = due.map(|(id, asked)| (*id, asked.place, asked.tries)).collect();
-        for (id, place, tries) in due {
+        let due: Vec<_> = due.map(|(id, asked)| (*id, asked.place, asked.size, asked.tries)).collect();
+        for (id, place, size, tries) in due {
             let window = WindowId::from_raw(id);
             match placement::frame(window) {
                 None => drop(self.asked.remove(&id)),
-                Some(got) if state::near(&got, &place) || tries == TRIES => self.settled(id, place, got),
-                Some(_) => self.ask(window, place, tries + 1),
+                Some(got) if state::near(&got, &target(&place, size)) => self.settled(place, got),
+                // Its program insists on a size that it did not tell of: that one goes into the middle.
+                Some(got) if tries == TRIES && size.is_none() => {
+                    self.ask(window, place, Some((got.width, got.height)), TRIES);
+                }
+                Some(got) if tries == TRIES => self.settled(place, got),
+                Some(_) => self.ask(window, place, size, tries + 1),
             }
         }
     }
 
-    fn settled(&mut self, id: Id, place: Rect, got: Rect) {
-        self.asked.insert(id, Asked { place, tries: 0, due: None, got });
-        self.tell(MoverNews::Settled { id, asked: place, got });
+    fn settled(&mut self, place: Place, got: Rect) {
+        self.asked.insert(place.id, Asked { place, size: None, tries: 0, due: None, got });
+        self.tell(MoverNews::Settled { id: place.id, asked: place.tile, got });
     }
 
     fn tell(&self, news: MoverNews) {
         let _ = self.news.send(news);
         self.waker.wake();
     }
+}
+
+/// The place to ask for: the tile, or its middle when the window takes no size as small as that, or insists on `size`.
+fn target(place: &Place, size: Option<(i32, i32)>) -> Rect {
+    let Place { tile, smallest, screen, .. } = *place;
+    let size = size.unwrap_or((smallest.0.max(tile.width), smallest.1.max(tile.height)));
+    if size == (tile.width, tile.height) { tile } else { centred(size, tile, screen) }
 }

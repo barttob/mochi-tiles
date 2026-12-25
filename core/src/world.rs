@@ -6,9 +6,12 @@ use mochi_core::snap::Dir;
 
 use crate::Id;
 use crate::config::{Config, Gaps, LayoutConfig};
-use crate::layout::{Layout, beside};
+use crate::layout::{Layout, Room, Smallest, beside};
 use crate::tree::Axis;
 use crate::workspace::Workspace;
+
+/// No tile gets smaller than this while there is room, DIPs: what is in it could hardly be used.
+const FLOOR: (f32, f32) = (320.0, 200.0);
 
 /// A screen as Windows describes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,12 +29,16 @@ impl Screen {
         (dips * self.scale).round() as i32
     }
 
-    /// Where tiled windows go, and the gap between them.
-    fn area(&self, gaps: &Gaps) -> (Rect, i32) {
+    /// What there is for tiled windows.
+    fn room<'a>(&self, gaps: &Gaps, smallest: &'a Smallest) -> Room<'a> {
         let Rect { x, y, width, height } = self.work;
         let outer = self.pixels(*gaps.outer.get_ref());
-        let area = Rect::new(x + outer, y + outer, width - 2 * outer, height - 2 * outer);
-        (area, self.pixels(*gaps.inner.get_ref()))
+        Room {
+            area: Rect::new(x + outer, y + outer, width - 2 * outer, height - 2 * outer),
+            gap: self.pixels(*gaps.inner.get_ref()),
+            floor: (self.pixels(FLOOR.0), self.pixels(FLOOR.1)),
+            smallest,
+        }
     }
 }
 
@@ -50,13 +57,19 @@ pub struct World {
     current: usize,
     layout: LayoutConfig,
     gaps: Gaps,
+    smallest: Smallest,
 }
 
 impl World {
     /// The world on these screens, the main one first; None without any.
     pub fn new(screens: Vec<Screen>, config: &Config) -> Option<Self> {
-        let mut world =
-            Self { desks: Vec::new(), current: 0, layout: config.layout.clone(), gaps: config.gaps.clone() };
+        let mut world = Self {
+            desks: Vec::new(),
+            current: 0,
+            layout: config.layout.clone(),
+            gaps: config.gaps.clone(),
+            smallest: Smallest::new(),
+        };
         world.set_screens(screens);
         (!world.desks.is_empty()).then_some(world)
     }
@@ -95,10 +108,8 @@ impl World {
 
     /// Where every window in sight goes, pixels, on each screen the floating ones last.
     pub fn places(&self) -> Vec<(Id, Rect)> {
-        let on = |desk: &Desk| {
-            let (area, gap) = desk.screen.area(&self.gaps);
-            desk.workspace.all_places(desk.screen.work, area, gap)
-        };
+        let on =
+            |desk: &Desk| desk.workspace.all_places(desk.screen.work, &desk.screen.room(&self.gaps, &self.smallest));
         self.desks.iter().flat_map(on).collect()
     }
 
@@ -129,7 +140,9 @@ impl World {
         for gone in old {
             let (from, in_use) = (gone.screen.work, current.as_ref() == Some(&gone.screen.name));
             let focused = gone.workspace.focused();
+            let tiles = gone.workspace.places(&gone.screen.room(&self.gaps, &self.smallest));
             self.desks[0].workspace.absorb(gone.workspace, |place| carried(place, from, to));
+            tiles.into_iter().for_each(|(id, place)| self.find_room(0, id, carried(place, from, to)));
             if let Some(focused) = focused.filter(|_| in_use) {
                 self.desks[0].workspace.focus(focused);
             }
@@ -137,17 +150,42 @@ impl World {
         self.current = self.desks.iter().position(|desk| Some(&desk.screen.name) == current.as_ref()).unwrap_or(0);
     }
 
-    /// A window opened, or came back after being minimised: it is in use now. It goes to the screen `on`, floating at
-    /// `float` or tiled; one that is known stays on its screen, as it was.
-    pub fn open(&mut self, id: Id, on: &str, float: Option<Rect>) {
+    /// A window opened at `place`, or came back after being minimised: it is in use now. It goes to the screen `on`, where
+    /// it is tiled, or floats where it is when it is to or there is no room. One that is known stays on its screen, as it
+    /// was.
+    pub fn open(&mut self, id: Id, on: &str, place: Rect, floats: bool) {
         let at = self.desk_of(id).or_else(|| self.desks.iter().position(|desk| desk.screen.name == on));
         self.current = at.unwrap_or(self.current);
-        self.here().open(id, float);
+        let known = self.in_sight(id);
+        self.here().0.open(id, floats.then_some(place));
+        if !known {
+            self.find_room(self.current, id, place);
+        }
+    }
+
+    /// Notes the smallest size a window takes, pixels.
+    pub fn set_smallest(&mut self, id: Id, size: (i32, i32)) {
+        self.smallest.insert(id, size);
+    }
+
+    /// The smallest size a window is known to take; zeros when nobody said.
+    pub fn smallest(&self, id: Id) -> (i32, i32) {
+        self.smallest.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Has a tiled window that does not fit go where there is room for it, or float at `place`.
+    fn find_room(&mut self, at: usize, id: Id, place: Rect) {
+        let (workspace, room) = self.desk(at);
+        // Only the dwindle layout has more than one place for it.
+        if workspace.floats(id).is_none() && !workspace.fits(&room) && !workspace.find_room(id, &room) {
+            workspace.float(id, place);
+        }
     }
 
     pub fn close(&mut self, id: Id) {
         if let Some(at) = self.desk_of(id) {
             self.desks[at].workspace.close(id);
+            self.smallest.remove(&id);
         }
     }
 
@@ -162,7 +200,7 @@ impl World {
     pub fn focus(&mut self, id: Id) {
         if let Some(at) = self.desk_of(id).filter(|at| self.desks[*at].workspace.recent().contains(&id)) {
             self.current = at;
-            self.here().focus(id);
+            self.here().0.focus(id);
         }
     }
 
@@ -177,7 +215,7 @@ impl World {
         let to = self.desks.iter().position(|desk| desk.screen.work.overlaps(&middle));
         if let Some(to) = to.filter(|to| *to != from) {
             let in_use = self.focused() == Some(id);
-            self.send(id, from, to, place);
+            self.send(id, from, to, Some(place));
             if in_use {
                 self.current = to;
             }
@@ -187,24 +225,24 @@ impl World {
 
     /// Goes to the window in direction `dir`, or at the edge to the next screen that way. False when there is neither.
     pub fn focus_toward(&mut self, dir: Dir) -> bool {
-        let (area, gap) = self.area(self.current);
-        if let Some(id) = self.here().toward(dir, area, gap) {
-            self.here().focus(id);
+        let (here, room) = self.here();
+        let area = room.area;
+        if let Some(id) = here.toward(dir, &room) {
+            here.focus(id);
             return true;
         }
         let Some(to) = self.next_screen(dir) else { return false };
         // The nearest window there on the same height, as if the screens were one.
         let own = self.focused().and_then(|own| self.places().into_iter().find(|(id, _)| *id == own));
         let own = own.map_or(area, |(_, place)| place);
-        let (area, gap) = self.area(to);
         self.current = to;
-        let there = &self.desks[to].workspace;
-        let mut places = there.places(area, gap);
+        let (there, room) = self.here();
+        let mut places = there.places(&room);
         if there.layout != Layout::Monocle && there.fullscreen().is_none() {
             const HERE: Id = Id::MIN;
             places.push((HERE, own));
             if let Some(id) = beside(&places, HERE, dir, there.recent()) {
-                self.here().focus(id);
+                there.focus(id);
             }
         }
         true
@@ -213,26 +251,29 @@ impl World {
     /// Has the window in use change places with the one in direction `dir`; at the edge, and when it floats, it goes to
     /// the next screen that way. False when there is neither.
     pub fn shift(&mut self, dir: Dir) -> bool {
-        let (area, gap) = self.area(self.current);
-        if self.here().shift(dir, area, gap) {
+        let (here, room) = self.here();
+        if here.shift(dir, &room) {
             return true;
         }
         let (Some(id), Some(to)) = (self.focused(), self.next_screen(dir)) else { return false };
-        self.send(id, self.current, to, self.desks[to].screen.work);
+        self.send(id, self.current, to, None);
         self.current = to;
         true
     }
 
     pub fn toggle_floating(&mut self) {
-        let (area, gap) = self.area(self.current);
-        if let Some(id) = self.focused() {
-            self.here().toggle_floating(id, area, gap);
+        let Some(id) = self.focused() else { return };
+        let (here, room) = self.here();
+        let floated = here.floats(id);
+        here.toggle_floating(id, &room);
+        if let Some(place) = floated {
+            self.find_room(self.current, id, place);
         }
     }
 
     pub fn toggle_fullscreen(&mut self) {
         if let Some(id) = self.focused() {
-            self.here().toggle_fullscreen(id);
+            self.here().0.toggle_fullscreen(id);
         }
     }
 
@@ -254,14 +295,14 @@ impl World {
 
     /// Gives the window in use a larger share along `axis`, or with a negative `by` a smaller one.
     pub fn grow(&mut self, axis: Axis, by: f32) -> bool {
-        let (area, gap) = self.area(self.current);
-        self.here().grow(axis, by, area, gap)
+        let (here, room) = self.here();
+        here.grow(axis, by, &room)
     }
 
     /// Turns the split the window in use is in.
     pub fn turn(&mut self) {
-        let (area, gap) = self.area(self.current);
-        self.here().turn(area, gap);
+        let (here, room) = self.here();
+        here.turn(&room);
     }
 
     pub fn next_layout(&mut self) {
@@ -271,19 +312,20 @@ impl World {
     }
 
     pub fn set_layout(&mut self, layout: Layout) {
-        self.here().layout = layout;
+        self.here().0.layout = layout;
     }
 
-    fn here(&mut self) -> &mut Workspace {
-        &mut self.desks[self.current].workspace
+    fn here(&mut self) -> (&mut Workspace, Room<'_>) {
+        self.desk(self.current)
+    }
+
+    fn desk(&mut self, at: usize) -> (&mut Workspace, Room<'_>) {
+        let Desk { screen, workspace } = &mut self.desks[at];
+        (workspace, screen.room(&self.gaps, &self.smallest))
     }
 
     fn desk_of(&self, id: Id) -> Option<usize> {
         self.desks.iter().position(|desk| desk.workspace.holds(id))
-    }
-
-    fn area(&self, at: usize) -> (Rect, i32) {
-        self.desks[at].screen.area(&self.gaps)
     }
 
     fn next_screen(&self, dir: Dir) -> Option<usize> {
@@ -292,13 +334,15 @@ impl World {
         beside(&screens, self.current as Id, dir, &[]).map(|at| at as usize)
     }
 
-    /// Moves a window to another screen: tiled as it was, or floating near `place`.
-    fn send(&mut self, id: Id, from: usize, to: usize, place: Rect) {
+    /// Moves a window to another screen: tiled as it was, or floating at `place`, which is as far from the corner as it was
+    /// when nobody says.
+    fn send(&mut self, id: Id, from: usize, to: usize, place: Option<Rect>) {
         let (old, new) = (self.desks[from].screen.work, self.desks[to].screen.work);
-        let float = self.desks[from].workspace.close(id);
-        // `place` is the whole screen when only the screen is known.
-        let float = float.map(|own| if place == new { carried(own, old, new) } else { place });
-        self.desks[to].workspace.open(id, float);
+        let was = self.places().into_iter().find(|(other, _)| *other == id).map_or(new, |(_, place)| place);
+        let place = place.unwrap_or_else(|| carried(was, old, new));
+        let floats = self.desks[from].workspace.close(id).is_some();
+        self.desks[to].workspace.open(id, floats.then_some(place));
+        self.find_room(to, id, place);
     }
 }
 
@@ -342,8 +386,8 @@ mod tests {
     #[test]
     fn gaps_have_the_size_of_their_screen() {
         let mut w = world();
-        w.open(1, "A", None);
-        w.open(2, "B", None);
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "B", Rect::default(), false);
         assert_eq!(at(&w, 1), Rect::new(8, 44, 3424, 1388));
         assert_eq!(at(&w, 2), Rect::new(-1428, -622, 1416, 2536));
         w.toggle_fullscreen();
@@ -354,9 +398,9 @@ mod tests {
     #[test]
     fn focus_goes_on_to_the_next_screen_and_back() {
         let mut w = world();
-        w.open(1, "B", None);
-        w.open(2, "B", None);
-        w.open(3, "A", None);
+        w.open(1, "B", Rect::default(), false);
+        w.open(2, "B", Rect::default(), false);
+        w.open(3, "A", Rect::default(), false);
         assert!(at(&w, 1).bottom() < at(&w, 2).y, "the upright screen splits downwards");
         w.focus(2);
         w.focus(3);
@@ -373,8 +417,8 @@ mod tests {
     #[test]
     fn a_window_shifted_over_the_edge_goes_to_the_next_screen() {
         let mut w = world();
-        w.open(1, "A", None);
-        w.open(2, "A", None);
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::default(), false);
         assert!(w.shift(Dir::Left) && at(&w, 2).x < at(&w, 1).x);
         assert!(w.shift(Dir::Left) && w.focused() == Some(2));
         assert!(at(&w, 2).right() < 0 && !w.shift(Dir::Left));
@@ -388,8 +432,8 @@ mod tests {
     #[test]
     fn dragging_moves_only_windows_that_float() {
         let mut w = world();
-        w.open(1, "A", None);
-        w.open(2, "A", Some(Rect::new(100, 100, 400, 300)));
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::new(100, 100, 400, 300), true);
         let tile = at(&w, 1);
         assert!(!w.moved(1, Rect::new(5, 5, 50, 50)) && !w.moved(9, tile));
         assert_eq!(at(&w, 1), tile);
@@ -400,10 +444,10 @@ mod tests {
     #[test]
     fn windows_of_a_screen_that_goes_away_go_to_the_main_one() {
         let mut w = world();
-        w.open(1, "A", None);
-        w.open(2, "B", None);
-        w.open(3, "B", Some(Rect::new(-1000, 1800, 400, 300)));
-        w.open(4, "B", None);
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "B", Rect::default(), false);
+        w.open(3, "B", Rect::new(-1000, 1800, 400, 300), true);
+        w.open(4, "B", Rect::default(), false);
         w.minimise(4);
         w.focus(2);
         w.set_screens(vec![]);
@@ -411,7 +455,7 @@ mod tests {
         w.set_screens(vec![two().remove(0)]);
         assert_eq!((w.focused(), w.places().len()), (Some(2), 3));
         assert_eq!(at(&w, 3), Rect::new(440, 1140, 400, 300), "inside, as far from the corner as there is room");
-        w.open(4, "gone", None);
+        w.open(4, "gone", Rect::default(), false);
         assert_eq!((w.focused(), w.places().len()), (Some(4), 4));
 
         let lower = vec![screen("A", 0, 80, 3440, 1360, 1.0)];
@@ -446,8 +490,8 @@ mod tests {
         let here = &w.current().workspace;
         assert!(w.focused().map_or(here.recent().is_empty(), |id| seen.contains(&id)), "{told}");
         for desk in &w.desks {
-            let (area, gap) = desk.screen.area(&w.gaps);
-            let tiles = desk.workspace.places(area, gap);
+            let room = desk.screen.room(&w.gaps, &w.smallest);
+            let (area, tiles) = (room.area, desk.workspace.places(&room));
             for (i, (id, a)) in tiles.iter().enumerate() {
                 assert!(desk.workspace.floats(*id).is_none());
                 let inside = a.x >= area.x && a.y >= area.y && a.right() <= area.right() && a.bottom() <= area.bottom();
@@ -478,8 +522,11 @@ mod tests {
                     // Few enough for each to keep some pixels, even when all are on one screen.
                     0..=2 if open.len() < 9 => {
                         let on = ["A", "B", "C"][random.below(3)];
-                        let float = (random.below(4) == 0).then_some(Rect::new(-700 + 90 * next as i32, 50, 640, 400));
-                        w.open(next, on, float);
+                        let place = Rect::new(-700 + 90 * next as i32, 50, 640, 400);
+                        if random.below(2) == 0 {
+                            w.set_smallest(next, (random.below(900) as i32, random.below(700) as i32));
+                        }
+                        w.open(next, on, place, random.below(4) == 0);
                         open.insert(next);
                     }
                     0..=3 => {
@@ -492,7 +539,7 @@ mod tests {
                         minimised.insert(some);
                     }
                     5 if minimised.contains(&some) => {
-                        w.open(some, "A", None);
+                        w.open(some, "A", Rect::default(), false);
                         minimised.remove(&some);
                         assert_eq!(w.focused(), Some(some));
                     }
@@ -520,5 +567,27 @@ mod tests {
                 check(&w, &open, &minimised, &told);
             }
         }
+    }
+
+    #[test]
+    fn a_window_without_room_floats_where_it_opened() {
+        let mut w = World::new(vec![screen("A", 0, 0, 1000, 700, 1.0)], &Config::default()).unwrap();
+        let place = Rect::new(200, 100, 640, 480);
+        for id in 1..=6 {
+            w.open(id, "A", place, false);
+        }
+        let tiled = w.places().iter().filter(|(id, _)| !w.is_floating(*id)).count();
+        assert_eq!((tiled, at(&w, 6), w.focused()), (6, at(&w, 6), Some(6)), "{:?}", w.places());
+        for id in 7..=12 {
+            w.open(id, "A", place, false);
+        }
+        assert!(w.is_floating(12) && at(&w, 12) == place);
+        for (id, tile) in w.places().into_iter().filter(|(id, _)| !w.is_floating(*id)) {
+            assert!(tile.width >= 320 && tile.height >= 200, "{id} {tile:?}");
+        }
+        w.set_smallest(1, (600, 0));
+        assert_eq!((w.smallest(1), w.smallest(2)), ((600, 0), (0, 0)));
+        w.toggle_floating();
+        assert!(w.is_floating(12), "there is still no room for it");
     }
 }

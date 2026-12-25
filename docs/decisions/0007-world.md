@@ -31,5 +31,4 @@
 
 - When a screen comes back, its windows stay where they went. Going back is for phase 2.
 - No direction leads to a floating window; only opening one or a click does.
-- The smallest sizes of programs (0005) are not known here yet.
-- The random runs have nine windows at most. With many more on one screen, tiles get as small as their gaps and then no longer fit.
+- The random runs have nine windows at most. With many more, new ones float (0011).

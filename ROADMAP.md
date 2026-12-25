@@ -62,7 +62,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] Focus and moves go on to the next screen at the edge
 - [x] Border colours: `accent` for the window in use, `border` for the others, from the theme, live
       ([0010](docs/decisions/0010-borders.md))
-- [ ] Programs that refuse a size sit in the middle of their tile
+- [x] Programs that refuse a size sit in the middle of their tile, and layouts give each the room it needs
+      ([0011](docs/decisions/0011-room.md))
 - [ ] `why`: what decided about the window in front
 - [ ] Snap (the shell's) and Windows' own snapping do not fight with it (`docs/mochi.md`)
 - [ ] `tiles.toml` is followed while running, with a template written on the first start
