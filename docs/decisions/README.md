@@ -8,3 +8,5 @@ and hold here too unless one here says otherwise.
 | --- | --- | --- |
 | [0001](0001-foundation.md) | A program of its own on a copy of Mochi's shared crates, looking like the shell's settings say | Accepted |
 | [0002](0002-layouts.md) | Layouts are pure; dwindle by default, whose splits keep their way once resized by hand; nothing moves before it can be undone | Accepted |
+| [0003](0003-way-back.md) | What a window was like is on the disk before it is changed; a second process, the keeper, puts all back when the first dies | Accepted |
+| [0004](0004-hiding.md) | Windows of hidden workspaces are cloaked by Explorer, or hidden with `SW_HIDE` where it refuses | Accepted |

@@ -13,17 +13,19 @@ next and `docs/decisions/` why things are as they are.
 
 **What works now:** the rules (dwindle, master and monocle layouts, workspaces, floating windows, focus by direction, gaps, window
 rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windows that are open; `render`, which draws the
-layouts. **Nothing moves a window yet.** Everything else is in the ROADMAP.
+layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`. **Nothing moves the user's windows yet.**
+Everything else is in the ROADMAP.
 
 ## Always give the windows back
 
 This rule goes before every other one. A window manager that dies badly leaves people with windows they cannot find.
 
 - **Before a window is hidden, moved or changed for the first time, what it was like is on the disk**: place, maximised or not, visible or
-  not, border, top-most or not.
-- **A second process watches the first** and puts everything back when it dies, however it dies. It exists before the first line that
-  hides a window does (ROADMAP, phase 0). The shell does the same for the taskbar: `reference/app/src/roles/bounce.rs`,
-  `reference/docs/decisions/0005-taskbar-and-bounce.md`.
+  not, top-most or not. Its border's colour cannot be read; it gets Windows' own back.
+- **A second process, the keeper, watches the first** and puts everything back when it dies, however it dies.
+- Both are `app/src/way_back.rs` (`docs/decisions/0003-way-back.md`). **Change only windows that `WayBack::take` returned**, hide them
+  only with `tiles_windows::hiding::Hiding`, and run `crash-test` after changing anything about it. A new kind of change to a window
+  needs its undoing in `tiles_windows::state` and its place in the test.
 - **`mochi-tiles restore` does it by hand**, from any terminal, without the program running. So does a shortcut that works while everything is
   paused.
 - Quitting puts everything back too.
@@ -60,8 +62,9 @@ window events, hotkeys, pipe ──News──▶ Controller ──▶ World (pur
 
 | Path | What |
 | --- | --- |
-| `app/` | `mochi-tiles.exe`: arguments, `plan`, `render`, `check`, icon and manifest |
-| `core/` | `tiles-core`: `tree.rs` (dwindle), `layout.rs` (layouts, neighbours), `workspace.rs`, `config.rs` |
+|`app/`|`mochi-tiles.exe`: arguments, `plan`, `render`, `check`, `restore`, the keeper, `crash-test`, icon and manifest|
+|`core/`|`tiles-core`: `tree.rs` (dwindle), `layout.rs` (layouts, neighbours), `workspace.rs`, `config.rs`, `way_back.rs` (what is written down)|
+|`windows/`|`tiles-windows`: this project's own Windows calls: `state.rs` (what a window is like, making it so again), `hiding.rs`, `cloak.rs`|
 | `look/` | `mochi-look`: Mochi's theme, live |
 | `mochi/`, `reference/` | From Mochi Shell. **Never edit**; see `docs/mochi.md` |
 | `assets/` | `make.py` makes the icon. Never edit its output |
@@ -91,7 +94,8 @@ cargo run -- check my.toml                                 # what is wrong with 
 cargo run -- render --scale 150 [--light]                  # the layouts as PNGs in target\render
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p tiles-core -p mochi-tiles -p mochi-look
+cargo test -p tiles-core -p tiles-windows -p mochi-tiles -p mochi-look
+cargo run --release -- crash-test                          # 100 ends by force, on windows it opens itself; one minute
 scripts/sync-mochi.ps1 -From <checkout of Mochi>           # the shared code
 ```
 

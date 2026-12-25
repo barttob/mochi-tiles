@@ -26,6 +26,8 @@ cargo run --release -- plan --layout master --picture plan.png   # and as a pict
 | `master` | the first window large at the left, the others stacked at the right |
 | `monocle` | every window as large as the screen |
 
+Should a window ever get lost, `mochi-tiles restore` puts back every one that Mochi Tiles has changed.
+
 Its settings are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)). Colours, corners and motion are Mochi
 Shell's: change them there.
 

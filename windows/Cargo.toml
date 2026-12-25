@@ -1,0 +1,25 @@
+[package]
+name = "tiles-windows"
+description = "The Windows calls Mochi Tiles needs and Mochi's shared crates lack, behind safe functions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mochi-core.workspace = true
+mochi-windows.workspace = true
+tiles-core.workspace = true
+windows-core.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_WindowsAndMessaging"]
+
+# Beside mochi-windows the one crate where unsafe code is allowed; every unsafe call still needs its own `unsafe` block.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

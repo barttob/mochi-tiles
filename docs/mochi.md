@@ -24,8 +24,8 @@ workspace; the script says when the shell's differ.
 
 ### Something is missing in the shared crates
 
-1. Is it only for Mochi Tiles? Put it in a crate of this project. A Windows call goes into `tiles-windows`, a crate you create the
-   first time one is needed, modelled on `mochi-windows`: the only one with `unsafe`, a safe function around each call,
+1. Is it only for Mochi Tiles? Put it in a crate of this project. A Windows call goes into `tiles-windows` (`windows/`),
+   modelled on `mochi-windows`: the only one with `unsafe`, a safe function around each call,
    a `// SAFETY:` note wherever a pointer is followed, `unsafe_op_in_unsafe_fn` denied.
 2. Would the shell use it too, or is it a mistake in a shared crate? Change it **in the shell's repository** first, test it
    there, then sync. A change made in `mochi/` is lost at the next sync.

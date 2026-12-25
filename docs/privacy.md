@@ -11,4 +11,13 @@ something is not listed here, Mochi Tiles does not do it.
 | `%APPDATA%\MochiTiles\tiles.toml` | your settings |
 | Mochi Shell's `mochi.toml`, your wallpaper, Windows' dark mode and accent colour | to look the same |
 
-It writes nothing but the pictures you ask for.
+## What it keeps
+
+| What | Why |
+| --- | --- |
+| `%LOCALAPPDATA%\MochiTiles\windows.state`: for each window it has changed, a number, its process and when that started, its place, and whether it was visible, maximised or on top. No titles, no program names | to put the windows back if it crashes. Deleted when they are back |
+| `keeper.log` beside it: a line for each crash, with how many windows came back | to find out what went wrong |
+| `windows.broken` beside it, if `windows.state` was damaged | the same |
+
+No command changes your windows yet, so none of these is written so far. `crash-test` keeps its own in the temporary folder and
+deletes them. Beyond that it writes only the pictures you ask for.

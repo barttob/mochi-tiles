@@ -11,15 +11,37 @@ Usage:
       --picture <file.png>                 draw the main screen's plan too
       --config <file>                      settings other than %APPDATA%\\MochiTiles\\tiles.toml
   mochi-tiles check [file]                 say what is wrong with the settings
+  mochi-tiles restore                      put every window back that Mochi Tiles has changed
   mochi-tiles render                       draw every layout as PNG files, with sample windows
       --light  --scale <percent>  --out <folder>
+  mochi-tiles crash-test                   prove that windows come back, on windows it opens itself
+      --runs <number>                      100 unless given
   mochi-tiles help";
 
 #[derive(Debug, PartialEq)]
 pub enum Role {
     Plan(Plan),
     Render(Render),
-    Check { config: Option<PathBuf> },
+    Check {
+        config: Option<PathBuf>,
+    },
+    /// `state` is for the crash test, whose windows are written down in a file of its own.
+    Restore {
+        state: Option<PathBuf>,
+    },
+    CrashTest {
+        runs: u32,
+    },
+    /// Started by this program itself, as are the two after it: watches a process and puts its windows back.
+    Keeper {
+        watch: u32,
+        state: PathBuf,
+    },
+    Dummies,
+    Shuffle {
+        state: PathBuf,
+        windows: Vec<isize>,
+    },
     Help,
 }
 
@@ -44,6 +66,11 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
         "plan" => Role::Plan(Plan::default()),
         "render" => Role::Render(Render { light: false, scale: 1.0, out: r"target\render".into() }),
         "check" => Role::Check { config: None },
+        "restore" => Role::Restore { state: None },
+        "crash-test" => Role::CrashTest { runs: 100 },
+        "keeper" => Role::Keeper { watch: 0, state: PathBuf::new() },
+        "dummies" => Role::Dummies,
+        "shuffle" => Role::Shuffle { state: PathBuf::new(), windows: Vec::new() },
         "help" | "--help" | "-h" => return Ok(Role::Help),
         other => return Err(format!("there is no role {other}")),
     };
@@ -63,10 +90,26 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
                 render.scale = f32::from(percent.ok_or("--scale must be from 50 to 400")?) / 100.0;
             }
             (Role::Check { config: config @ None }, path) if !path.starts_with("--") => *config = Some(path.into()),
+            (Role::Restore { state }, "--state") => *state = Some(value()?.into()),
+            (Role::CrashTest { runs }, "--runs") => {
+                *runs = value()?.parse().ok().filter(|runs| *runs > 0).ok_or("--runs must be a number from 1")?;
+            }
+            (Role::Keeper { watch, .. }, "--watch") => {
+                *watch = value()?.parse().map_err(|_| "--watch must be a process id")?;
+            }
+            (Role::Keeper { state, .. } | Role::Shuffle { state, .. }, "--state") => *state = value()?.into(),
+            (Role::Shuffle { windows, .. }, id) if !id.starts_with("--") => {
+                windows.push(id.parse().map_err(|_| "a window is a number")?);
+            }
             (_, other) => return Err(format!("{role} does not know {other}")),
         }
     }
-    Ok(out)
+    let whole = match &out {
+        Role::Keeper { watch, state } => *watch != 0 && !state.as_os_str().is_empty(),
+        Role::Shuffle { state, windows } => !windows.is_empty() && !state.as_os_str().is_empty(),
+        _ => true,
+    };
+    if whole { Ok(out) } else { Err(format!("{role} is for Mochi Tiles itself to start")) }
 }
 
 #[cfg(test)]
@@ -83,8 +126,15 @@ mod tests {
         assert_eq!(read("plan --layout master --picture a.png"), Ok(Role::Plan(plan)));
         assert_eq!(read("check x.toml"), Ok(Role::Check { config: Some("x.toml".into()) }));
         assert_eq!(read(""), Ok(Role::Help));
+        assert_eq!(read("restore"), Ok(Role::Restore { state: None }));
+        assert_eq!(read("crash-test --runs 8"), Ok(Role::CrashTest { runs: 8 }));
+        let keeper = Role::Keeper { watch: 42, state: "a.state".into() };
+        assert_eq!(read("keeper --watch 42 --state a.state"), Ok(keeper));
         for wrong in ["tile", "plan --light", "plan --layout spiral", "check a b", "render --scale 5", "plan --config"]
         {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
+        for wrong in ["restore --watch 4", "crash-test --runs 0", "keeper", "keeper --watch 42", "shuffle --state a"] {
             assert!(read(wrong).is_err(), "{wrong}");
         }
     }

@@ -36,21 +36,26 @@ decision in `reference/docs/decisions/`.
 - Move the windows that get smaller first, then the others, so they do not cover each other on the way. `DeferWindowPos` moves several at once, but
   its use across processes with asynchronous moves is doubtful (**check**).
 - Never `SWP_NOZORDER` alone for a window that is to come forward, nor a changed order for one that is not.
+- **A maximised window that is moved stays maximised for Windows, at the size of a tile** (0003). Restore it first, and never take
+  `showCmd` alone as proof that a window fills its screen.
+- `ShowWindowAsync` and `SWP_ASYNCWINDOWPOS` wait in the program's queue, in the order asked, also after the process that asked
+  has died (0003).
+- **Windows ignores `HWND_TOPMOST` for some windows of programs in the background, though it reports success**, however often it is
+  asked: always for the first of four windows a new process opened, never for one that was alone. Why is not known. On, off
+  and on again held every time (15 of 15), which is what `tiles_windows::state::set_topmost` does.
+- `SW_MAXIMIZE` brings the window to the front if this process may choose the one in front, or if its program is in front with
+  another window. `SW_SHOWMINNOACTIVE` with `WPF_RESTORETOMAXIMIZED`, then `SW_SHOWNOACTIVATE`, maximises without that.
 
 ## Hiding a workspace
 
-Decide in phase 0, with a record. What is known:
+Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was measured and turned down is in decision 0004. Use
+`tiles_windows::hiding::Hiding`, which marks them as well, on a thread that may wait for Explorer.
 
-| Way | For | Against |
-| --- | --- | --- |
-| Cloaking (`IApplicationView::SetCloak`) | instant; programs do not notice; it is how Windows hides other desktops | undocumented; the interface has to be right for each Windows build. The documented `DWMWA_CLOAK` works for one's own windows only. Flip and Tasks list the window only while it is marked (`docs/mochi.md`), and after a crash the shell cannot undo it |
-| `ShowWindow(SW_HIDE)` | documented | programs notice, and some break; **a window left hidden after a crash is lost to its user**, unless it is marked and the shell runs. Flip and Tasks list it only while it is marked, perhaps without a preview |
-| Out of sight, a pixel in a corner of the screen | documented; Flip, Tasks and previews keep working | the taskbar shows everything; programs may move back; visible on some arrangements of screens |
-| Minimising | documented, understood by all | animated; programs stop playing or drawing; what the user minimised looks the same |
-
-Whatever is chosen: the shell's undocumented calls run in a helper process, so that a changed interface crashes the helper and not the program (shell,
-0025). That is too slow for this one. Read the build number, know which builds the interface is right for, and fall back to a
-documented way on others.
+- **A cloaked window keeps the keyboard.** Give it to another window, or keys go where nobody sees them.
+- `SetForegroundWindow` refuses a cloaked window. Restoring a minimised one takes its cloak off, without anyone asking.
+- Programs do not notice being cloaked, so they go on drawing: Edge at 180 frames a second.
+- A window's dialogs are cloaked with it. `SW_HIDE` leaves them standing.
+- `DWMWA_CLOAKED` is 2 for our cloak and for the one of another virtual desktop alike. Only the mark tells them apart.
 
 ## Focus
 
@@ -96,7 +101,8 @@ documented way on others.
 ## Looks
 
 - `DWMWA_BORDER_COLOR` colours the border of any window from Windows 11 on, and `DWMWA_COLOR_DEFAULT` gives it back. It is 1 pixel or so,
-  follows the corners, and costs nothing. Some programs that draw their own frame show none.
+  follows the corners, and costs nothing. Some programs that draw their own frame show none. It cannot be read: `DwmGetWindowAttribute`
+  answers `E_INVALIDARG` (0003).
 - `DWMWA_WINDOW_CORNER_PREFERENCE` chooses between Windows' corners and none; no radius of one's own.
 - Overlays (tabs of a group, a mode's name, where a dragged window will land) are windows of this program:
   `WindowKind::Overlay` with `set_click_through`, made when shown and dropped after, like the shell's Snap.

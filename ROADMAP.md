@@ -26,16 +26,16 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] CI has run on GitHub
 
 ### Experiments, in this order
-1. [ ] `tiles-windows`, the crate for this project's own Windows calls
-2. [ ] **The way back:** what each window was like, on the disk; `restore`; the watching process. On windows the program opens
-   itself
-3. [ ] **Hiding:** cloaking, `SW_HIDE`, a corner. Measure how quick each is, what programs notice, what Flip and Tasks show, what is left
-   after a crash. Choose, with a decision record
+1. [x] `tiles-windows`, the crate for this project's own Windows calls
+2. [x] **The way back:** what each window was like, on the disk; `restore`; the watching process. On windows the program opens
+   itself (`crash-test`, [0003](docs/decisions/0003-way-back.md))
+3. [x] **Hiding:** cloaking, `SW_HIDE`, a corner. Measure how quick each is, what programs notice, what Flip and Tasks show, what is left
+   after a crash. Choose, with a decision record: cloaking ([0004](docs/decisions/0004-hiding.md))
 4. [ ] **Refusals:** a list of 20 common programs, with smallest sizes, steps, and those that move themselves back
 5. [ ] **Shortcuts:** `RegisterHotKey` with Alt beside a running Mochi Shell; which are taken
 
 ### Done when
-- [ ] 100 ends by force (`Stop-Process -Force`) at random moments leave every window visible and where it was
+- [x] 100 ends by force (`Stop-Process -Force`) at random moments leave every window visible and where it was
 - [ ] The same after Explorer restarts, after signing out and in, and with the watching process ended as well (then with `restore`)
 - [ ] Every limit found is in `docs/windows.md` or a decision record
 

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # The shared crates in mochi/ are path dependencies inside this folder, which makes them members too.
-members = ["app", "core", "look"]
+members = ["app", "core", "look", "windows"]
 default-members = ["app"]
 
 [workspace.package]
@@ -19,6 +19,7 @@ mochi-ui = { path = "mochi/core/mochi-ui" }
 mochi-windows = { path = "mochi/core/mochi-windows" }
 mochi-look = { path = "look" }
 tiles-core = { path = "core" }
+tiles-windows = { path = "windows" }
 # The same versions as Mochi Shell's, whose crates take them from here.
 windows = "0.62"
 windows-core = "0.62"
@@ -26,7 +27,7 @@ windows-numerics = "0.3"
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 
-# Every crate except mochi-windows (and this project's own Windows crate, once it needs one) forbids unsafe code.
+# Every crate except mochi-windows and tiles-windows forbids unsafe code.
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

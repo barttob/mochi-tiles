@@ -4,6 +4,7 @@
 pub mod config;
 pub mod layout;
 pub mod tree;
+pub mod way_back;
 pub mod workspace;
 
 /// A window, by its handle's number.

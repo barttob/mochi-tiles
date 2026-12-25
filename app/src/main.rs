@@ -1,14 +1,15 @@
 //! mochi-tiles.exe: reads the command line and runs what it asks for.
 //!
-//! Nothing here moves a window yet. The first thing that does comes with the watchdog that can undo it (ROADMAP,
-//! phase 0).
+//! No role moves the user's windows yet, other than `restore`, which only puts them back (ROADMAP, phase 0).
 
 #![windows_subsystem = "windows"]
 
 mod args;
+mod crash_test;
 mod plan;
 mod render;
 mod view;
+mod way_back;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -29,6 +30,11 @@ fn main() -> ExitCode {
         Role::Plan(options) => settings(options.config.clone()).and_then(|config| plan::run(&options, &config)),
         Role::Render(options) => render::run(&options),
         Role::Check { config } => settings(config).map(|_| println!("ok")),
+        Role::Restore { state } => restore(state),
+        Role::CrashTest { runs } => crash_test::run(runs),
+        Role::Keeper { watch, state } => way_back::keep(watch, &state),
+        Role::Dummies => crash_test::dummies(),
+        Role::Shuffle { state, windows } => crash_test::shuffle(state, &windows),
         Role::Help => {
             println!("{}", args::USAGE);
             Ok(())
@@ -41,6 +47,16 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn restore(state: Option<PathBuf>) -> Result<(), String> {
+    let state = state.map_or_else(way_back::default_state, Ok)?;
+    let done = way_back::restore(&state)?;
+    println!("{} windows put back", done.back);
+    if done.left == 0 {
+        return Ok(());
+    }
+    Err(format!("{} did not come back, because their program hangs or runs as administrator; try again", done.left))
 }
 
 /// The settings in `path`, or in %APPDATA%\MochiTiles\tiles.toml, which need not exist.

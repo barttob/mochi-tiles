@@ -38,7 +38,7 @@ but by its program. Do not try to force these.
 
 | Idea | Phase |
 | --- | --- |
-| Hidden workspaces by cloaking, with other ways to choose from | 0, decide |
+| Hidden workspaces by cloaking, with `SW_HIDE` where that fails | 0, done |
 | A process that watches and puts windows back when the manager dies | 0 |
 | Rules by program, class and title, with a list of known troublemakers in the default settings | 1 |
 | Focus, move and resize by direction with Alt and arrows or hjkl; Alt+Shift moves | 1 |

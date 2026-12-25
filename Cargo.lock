@@ -58,6 +58,7 @@ dependencies = [
  "mochi-ui",
  "mochi-windows",
  "tiles-core",
+ "tiles-windows",
 ]
 
 [[package]]
@@ -166,6 +167,17 @@ dependencies = [
  "mochi-core",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "tiles-windows"
+version = "0.1.0"
+dependencies = [
+ "mochi-core",
+ "mochi-windows",
+ "tiles-core",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
