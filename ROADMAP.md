@@ -53,9 +53,9 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 
 - [x] `World` in `tiles-core`: screens, their workspaces, every window once; with tests of random runs
       ([0007](docs/decisions/0007-world.md))
-- [ ] The resident program: controller, Mover, `TaskWatcher`, one at a time for each session, quitting puts everything back
-- [ ] `--only <exe>` for trying it out without touching other windows
-- [ ] New windows get their tile; closed, minimised and restored ones as well
+- [x] The resident program: controller, Mover, `TaskWatcher`, one at a time for each session, quitting puts everything back
+- [x] `--only <exe>` for trying it out without touching other windows
+- [x] New windows get their tile; closed, minimised and restored ones as well ([0008](docs/decisions/0008-resident.md))
 - [ ] `[keys]` and `mod`: focus, move, float, fullscreen, close, layout, turn, grow
 - [ ] A shortcut that is taken is named, and the others work; none opens a menu or changes the keyboard layout (0006)
 - [ ] Pause, which lets go of every shortcut but its own

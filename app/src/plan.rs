@@ -3,33 +3,24 @@
 use mochi_core::geometry::Rect;
 use mochi_windows::monitors;
 use mochi_windows::paint::render_png;
-use mochi_windows::placement;
 use mochi_windows::tasks;
-use mochi_windows::toplevel::{self, AppWindow, WindowId};
-use tiles_core::config::{Config, Traits, Treat};
-use tiles_core::world::{Screen, World};
+use mochi_windows::toplevel::{self, WindowId};
+use tiles_core::config::{Config, Treat};
+use tiles_core::world::World;
 use tiles_windows::limits;
 
 use crate::args::Plan;
+use crate::found::{self, Found, examine};
 use crate::view::{self, Tile};
 
 /// How wide the picture is, DIPs.
 const PICTURE: f32 = 960.0;
 
-struct Found {
-    id: WindowId,
-    exe: String,
-    title: String,
-    treat: Treat,
-}
-
 pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
     let screens = monitors::all();
     let mut config = config.clone();
     config.layout.default = options.layout.unwrap_or(config.layout.default);
-    let known =
-        screens.iter().map(|screen| Screen { name: screen.name.clone(), work: screen.work, scale: screen.scale() });
-    let mut world = World::new(known.collect(), &config).ok_or("there is no screen")?;
+    let mut world = World::new(found::screens(&screens), &config).ok_or("there is no screen")?;
     // From the back, so that the windows open as if one after another.
     let mut windows = tasks::switch_windows(None);
     windows.reverse();
@@ -37,22 +28,11 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
     for window in windows.into_iter().filter(|window| !window.minimised) {
         let Some(on) = monitors::of_window(window.id) else { continue };
         let Some(at) = screens.iter().position(|screen| screen.name == on.name) else { continue };
-        // The shell's own windows have no identity.
-        let Some(app) = tasks::identity(window.id) else { continue };
-        let class = AppWindow::of(window.id).class;
-        let treat = config.treat(Traits {
-            exe: &app.exe,
-            title: &window.title,
-            class: &class,
-            topmost: window.topmost,
-            fixed: !limits::is_resizable(window.id),
-        });
-        // Without a place it is gone by now.
-        let Some(own) = placement::frame(window.id) else { continue };
-        if treat != Treat::Ignore {
-            world.open(window.id.raw(), &on.name, (treat == Treat::Float).then_some(own));
+        let Some(window) = examine(window.id, &config, None) else { continue };
+        if window.treat != Treat::Ignore {
+            world.open(window.id.raw(), &on.name, (window.treat == Treat::Float).then_some(window.place));
         }
-        found[at].push(Found { id: window.id, exe: app.exe, title: window.title, treat });
+        found[at].push(window);
     }
     if let Some(front) = toplevel::foreground() {
         world.focus(front.raw());

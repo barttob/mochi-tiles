@@ -1,7 +1,7 @@
 //! What another program's window is like, and making it like that again without waiting for its program.
 
 use mochi_core::geometry::Rect;
-use mochi_windows::monitors::Monitor;
+use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::toplevel::{self, AppWindow, WindowId};
 use mochi_windows::{process, tasks, tiles};
 use tiles_core::way_back::Was;
@@ -28,17 +28,20 @@ fn window(was: &Was) -> WindowId {
     WindowId::from_raw(was.id)
 }
 
-struct Now {
-    visible: bool,
-    minimised: bool,
+/// A window as it is now.
+pub struct Now {
+    pub visible: bool,
+    pub minimised: bool,
     /// Also of a minimised window that comes back maximised.
-    maximised: bool,
-    topmost: bool,
+    pub maximised: bool,
+    pub topmost: bool,
+    /// With its invisible borders; as seen it is `mochi_windows::placement::frame`.
     rect: Rect,
     normal: Rect,
 }
 
-fn look(id: WindowId) -> crate::Result<Now> {
+/// Fails when the window is gone. Asks its program nothing.
+pub fn look(id: WindowId) -> crate::Result<Now> {
     let hwnd = hwnd(id);
     let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
     let mut rect = RECT::default();
@@ -87,10 +90,10 @@ pub fn put_back(was: &Was, screens: &[Monitor]) {
     if now.minimised {
         // Already right, it may be on its way through `maximise`, and must not be minimised after that.
         if now.maximised != was.maximised || !near(&now.normal, &was.normal) {
-            place(hwnd, was, SW_SHOWMINNOACTIVE);
+            place(hwnd, was.normal, was.maximised, SW_SHOWMINNOACTIVE);
         }
     } else if !now.visible && !ours {
-        place(hwnd, was, SW_HIDE);
+        place(hwnd, was.normal, was.maximised, SW_HIDE);
     } else if was.maximised {
         // Asked of a window that is maximised already, it would only bring it forward.
         if !now.maximised || is_on(&was.normal, screens) && !near(&now.normal, &was.normal) {
@@ -102,7 +105,7 @@ pub fn put_back(was: &Was, screens: &[Monitor]) {
         let reachable = is_on(&was.rect, screens);
         if now.maximised || !reachable {
             // Moves a window whose screen is gone onto one that is there.
-            place(hwnd, was, SW_SHOWNOACTIVATE);
+            place(hwnd, was.normal, was.maximised, SW_SHOWNOACTIVATE);
         }
         if reachable {
             move_to(hwnd, &was.rect);
@@ -190,10 +193,19 @@ fn fills(now: &Now, was: &Was, screens: &[Monitor]) -> bool {
 /// same program; one that is minimised and comes back maximised does not.
 fn maximise(id: WindowId, was: &Was) {
     if toplevel::foreground() == Some(id) {
-        return place(hwnd(id), was, SW_SHOWMAXIMIZED);
+        return place(hwnd(id), was.normal, was.maximised, SW_SHOWMAXIMIZED);
     }
-    place(hwnd(id), was, SW_SHOWMINNOACTIVE);
+    place(hwnd(id), was.normal, was.maximised, SW_SHOWMINNOACTIVE);
     let _ = unsafe { ShowWindowAsync(hwnd(id), SW_SHOWNOACTIVATE) };
+}
+
+/// Takes a maximised window back to about `frame` in one step, without the animation and the second move of restoring it
+/// first. A few pixels are missing, since its borders differ while it is maximised: `placement::place` it afterwards.
+pub fn unmaximise(id: WindowId, frame: Rect) {
+    // Windows counts from the main screen's work area here.
+    let (dx, dy) =
+        monitors::all().first().map_or((0, 0), |main| (main.work.x - main.rect.x, main.work.y - main.rect.y));
+    place(hwnd(id), Rect::new(frame.x - dx, frame.y - dy, frame.width, frame.height), false, SW_SHOWNOACTIVATE);
 }
 
 fn move_to(hwnd: HWND, rect: &Rect) {
@@ -201,8 +213,8 @@ fn move_to(hwnd: HWND, rect: &Rect) {
     let _ = unsafe { SetWindowPos(hwnd, None, rect.x, rect.y, rect.width, rect.height, flags) };
 }
 
-fn place(hwnd: HWND, was: &Was, command: SHOW_WINDOW_CMD) {
-    let restore = if was.maximised { WPF_RESTORETOMAXIMIZED } else { WINDOWPLACEMENT_FLAGS(0) };
+fn place(hwnd: HWND, normal: Rect, maximised: bool, command: SHOW_WINDOW_CMD) {
+    let restore = if maximised { WPF_RESTORETOMAXIMIZED } else { WINDOWPLACEMENT_FLAGS(0) };
     let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
     // The corners a program chose for its minimised and maximised window stay as they are.
     if unsafe { GetWindowPlacement(hwnd, &mut place) }.is_err() {
@@ -210,7 +222,7 @@ fn place(hwnd: HWND, was: &Was, command: SHOW_WINDOW_CMD) {
     }
     place.flags = WPF_ASYNCWINDOWPLACEMENT | restore;
     place.showCmd = command.0 as u32;
-    let r = was.normal;
+    let r = normal;
     place.rcNormalPosition = RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() };
     let _ = unsafe { SetWindowPlacement(hwnd, &place) };
 }
@@ -227,7 +239,8 @@ fn is_on(rect: &Rect, screens: &[Monitor]) -> bool {
     screens.iter().any(|screen| screen.rect.overlaps(&middle))
 }
 
-fn near(a: &Rect, b: &Rect) -> bool {
+/// Whether two places are the same but for rounding.
+pub fn near(a: &Rect, b: &Rect) -> bool {
     let close = |a: i32, b: i32| (a - b).abs() <= ROUNDING;
     close(a.x, b.x) && close(a.y, b.y) && close(a.width, b.width) && close(a.height, b.height)
 }
@@ -243,8 +256,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use mochi_core::snap::Shown;
+    use mochi_windows::placement;
     use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
-    use mochi_windows::{monitors, placement};
 
     use super::*;
     use crate::hiding::{Hiding, is_cloaked};

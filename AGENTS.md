@@ -13,7 +13,8 @@ next and `docs/decisions/` why things are as they are.
 
 **What works now:** the rules (dwindle, master and monocle layouts, workspaces, floating windows, focus by direction, gaps, window
 rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windows that are open; `render`, which draws the
-layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`. **Nothing moves the user's windows yet.**
+layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
+`quit`, the program that stays and tiles what opens. It has no shortcuts, borders or `why` yet.
 Everything else is in the ROADMAP.
 
 ## Always give the windows back
@@ -39,10 +40,11 @@ This rule goes before every other one. A window manager that dies badly leaves p
 What is there:
 
 ```
-monitors, tasks (Windows) ──▶ plan ──Traits──▶ Config::treat ──▶ World ──▶ places ──▶ words or a picture
+window events, `quit` on the pipe ──▶ resident.rs (Controller) ──▶ World ──▶ places ──▶ mover.rs (thread) ──▶ WayBack ──▶ windows
+monitors, tasks ────────────────────▶ plan.rs ───────────────────▶ World ──▶ places ──▶ words or a picture
 ```
 
-What it is to become (ROADMAP, phases 0 and 1):
+`found.rs` says for both what a window is. What it is to become (ROADMAP, phase 1):
 
 ```
 window events, hotkeys, pipe ──News──▶ Controller ──▶ World (pure: screens ▸ workspaces ▸ windows)
@@ -62,9 +64,9 @@ window events, hotkeys, pipe ──News──▶ Controller ──▶ World (pur
 
 | Path | What |
 | --- | --- |
-|`app/`|`mochi-tiles.exe`: arguments, `plan`, `render`, `check`, `restore`, the keeper, `crash-test`, icon and manifest|
+|`app/`|`mochi-tiles.exe`: arguments, `resident.rs` (`start`, `quit`), `mover.rs`, `found.rs`, `plan`, `render`, `check`, `restore`, the keeper, `crash-test`, icon and manifest|
 |`core/`|`tiles-core`: `tree.rs` (dwindle), `layout.rs` (layouts, neighbours), `workspace.rs`, `world.rs` (every screen and window), `config.rs`, `way_back.rs` (what is written down)|
-|`windows/`|`tiles-windows`: this project's own Windows calls: `state.rs` (what a window is like, making it so again), `hiding.rs`, `cloak.rs`, `limits.rs` (the sizes a window takes)|
+|`windows/`|`tiles-windows`: this project's own Windows calls: `state.rs` (what a window is like, making it so again), `hiding.rs`, `cloak.rs`, `limits.rs` (the sizes a window takes), `moves.rs`|
 | `look/` | `mochi-look`: Mochi's theme, live |
 | `mochi/`, `reference/` | From Mochi Shell. **Never edit**; see `docs/mochi.md` |
 | `assets/` | `make.py` makes the icon. Never edit its output |
@@ -90,6 +92,8 @@ What the shell's crates and code have already:
 
 ```powershell
 cargo run -- plan [--layout master] [--picture plan.png]   # where the open windows would go; moves nothing
+cargo run -- start --only mochi-tiles                      # tiles only the windows of that program; `dummies` opens six
+cargo run -- quit                                          # puts every window back
 cargo run -- check my.toml                                 # what is wrong with the settings
 cargo run -- render --scale 150 [--light]                  # the layouts as PNGs in target\render
 cargo fmt --all -- --check

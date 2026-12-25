@@ -1,0 +1,388 @@
+//! The start role: the program that stays. Its main thread hears that something about a window changed, looks what is true
+//! now, tells the world, and hands the places that follow to the Mover. It moves nothing itself.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::mpsc::Receiver;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use mochi_core::geometry::Rect;
+use mochi_windows::monitors::{self, Monitor};
+use mochi_windows::pipe::{self, PipeServer};
+use mochi_windows::placement::{self, MoveNews, MoveWatch};
+use mochi_windows::tasks::{self, TaskWatcher, WatchNews};
+use mochi_windows::toplevel::{self, AppWindow, WindowId};
+use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
+use mochi_windows::{appbar, system, tiles};
+use tiles_core::Id;
+use tiles_core::config::{Config, Treat};
+use tiles_core::world::World;
+use tiles_windows::moves::LocationWatch;
+use tiles_windows::state;
+
+use crate::found::{examine, screens};
+use crate::mover::{Mover, MoverNews};
+use crate::way_back;
+
+/// Looks at windows that moved, once they have been still for `STILL`.
+const LOOK: usize = 1;
+const LOOK_MS: u32 = 50;
+const STILL: Duration = Duration::from_millis(150);
+/// Looks at the screens, once Windows has been quiet about them: it tells several times and moves windows meanwhile.
+const SCREENS: usize = 2;
+const SCREENS_MS: u32 = 500;
+/// How often a program may move its window out of its tile within `STRAY` before the window floats.
+const STRAYS: u8 = 2;
+const STRAY: Duration = Duration::from_secs(5);
+/// How long another process waits for an answer, and for every window to be back.
+const ANSWER: Duration = Duration::from_millis(500);
+const BACK: Duration = Duration::from_secs(10);
+
+/// Runs until `quit` is asked for, with `only` for the windows of that program.
+pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
+    let heard = Rc::new(Heard::default());
+    let run: Rc<RefCell<Option<Run>>> = Rc::default();
+    let on_event = run.clone();
+    let spec = WindowSpec { title: "Mochi Tiles", kind: WindowKind::Hidden, rect: Rect::default() };
+    let window = Window::create(&spec, move |window, event| {
+        // Busy only while it starts, which ends by catching up with what came meanwhile.
+        if let Ok(mut run) = on_event.try_borrow_mut()
+            && let Some(run) = run.as_mut()
+        {
+            run.event(window, event);
+        }
+    })
+    .map_err(|error| error.to_string())?;
+
+    let main = window::current_thread_id();
+    // The pipe has one owner in each session, and so has Mochi Tiles.
+    let server = PipeServer::start_at(&tiles::pipe_name(), move |line| {
+        if line.trim() == "quit" {
+            window::quit_thread(main);
+            return "ok".into();
+        }
+        "error: this Mochi Tiles knows only `quit`".into()
+    });
+    let _server = server.map_err(|error| {
+        if error.message().contains("already running") {
+            return "Mochi Tiles runs already; `mochi-tiles quit` ends it".to_string();
+        }
+        error.to_string()
+    })?;
+    system::quit_on_console_close(main);
+
+    let monitors = monitors::all();
+    let world = World::new(screens(&monitors), &config).ok_or("there is no screen")?;
+    let (mover, news) = Mover::start(way_back::default_state()?, window.waker())?;
+    let strays = HashMap::new();
+    let (settled, heard_too) = (HashMap::new(), heard.clone());
+    *run.borrow_mut() = Some(Run { config, only, world, monitors, mover, news, settled, strays, heard: heard_too });
+
+    let _watches = heard.listen(window)?;
+    if let Some(run) = run.borrow_mut().as_mut() {
+        run.look_at_all();
+        run.catch_up(window);
+    }
+    window.waker().wake();
+    window::run_message_loop();
+    // First the windows go back, then the pipe closes: whoever asked to quit waits for that.
+    drop(run.borrow_mut().take());
+    Ok(())
+}
+
+/// Asks the Mochi Tiles that runs to quit, and waits until every window is back. False when none runs.
+pub fn quit() -> Result<bool, String> {
+    let ask = || pipe::send_to(&tiles::pipe_name(), "quit", ANSWER);
+    if let Err(error) = ask() {
+        // The shared crate's words for a pipe that is not there.
+        return if error == "Mochi is not running" { Ok(false) } else { Err(error) };
+    }
+    let since = Instant::now();
+    while ask().is_ok() {
+        if since.elapsed() > BACK {
+            return Err("Mochi Tiles does not end".into());
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    if way_back::default_state()?.exists() {
+        return Err(
+            "some windows did not come back, because their program hangs; `mochi-tiles restore` tries again".into()
+        );
+    }
+    Ok(true)
+}
+
+/// What Windows told since the main thread last had time. Its callbacks may come while the thread is busy (COM lets them
+/// in), so they only take notes.
+#[derive(Default)]
+struct Heard {
+    /// Windows to look at again.
+    changed: RefCell<Vec<WindowId>>,
+    /// Windows of the world that moved, and when last.
+    moved: RefCell<HashMap<Id, Instant>>,
+    /// The window the user holds, or let go a moment ago.
+    held: Cell<Option<Id>>,
+    let_go: Cell<bool>,
+    /// The world's windows in sight.
+    known: RefCell<HashSet<Id>>,
+    /// Windows looked at with a title, whose later titles change nothing.
+    named: RefCell<HashSet<Id>>,
+}
+
+impl Heard {
+    fn listen(self: &Rc<Self>, window: Window) -> Result<(TaskWatcher, MoveWatch, LocationWatch), String> {
+        let heard = self.clone();
+        let tasks = TaskWatcher::start(false, move |news| {
+            let note = |id: WindowId| {
+                let mut changed = heard.changed.borrow_mut();
+                // One message for all that come together.
+                if changed.is_empty() {
+                    window.waker().wake();
+                }
+                if !changed.contains(&id) {
+                    changed.push(id);
+                }
+            };
+            match news {
+                WatchNews::Changed(id) | WatchNews::Activated(Some(id)) => note(id),
+                WatchNews::Redrawn(id) if !heard.named.borrow().contains(&id.raw()) => note(id),
+                WatchNews::Replaced { old, new } => [old, new].into_iter().for_each(note),
+                WatchNews::Redrawn(_) | WatchNews::Activated(None) | WatchNews::Flash(_) => {}
+            }
+        });
+        let heard = self.clone();
+        let drags = MoveWatch::start(move |news| match news {
+            MoveNews::Start(id) => {
+                heard.held.set(Some(id.raw()));
+                heard.let_go.set(false);
+            }
+            MoveNews::End(id) => {
+                heard.let_go.set(true);
+                heard.note_moved(window, id.raw());
+            }
+        });
+        let heard = self.clone();
+        let moves = LocationWatch::start(move |id| {
+            if heard.known.borrow().contains(&id.raw()) {
+                heard.note_moved(window, id.raw());
+            }
+        });
+        Ok((tasks.map_err(|error| error.to_string())?, drags, moves))
+    }
+
+    fn note_moved(&self, window: Window, id: Id) {
+        let mut moved = self.moved.borrow_mut();
+        if moved.is_empty() {
+            window.set_timer(LOOK, LOOK_MS);
+        }
+        moved.insert(id, Instant::now());
+    }
+}
+
+struct Run {
+    config: Config,
+    only: Option<String>,
+    world: World,
+    monitors: Vec<Monitor>,
+    mover: Mover,
+    news: Receiver<MoverNews>,
+    /// What each window was asked for last, and what came of it.
+    settled: HashMap<Id, (Rect, Rect)>,
+    /// How often windows left their tile by themselves, and when last.
+    strays: HashMap<Id, (u8, Instant)>,
+    heard: Rc<Heard>,
+}
+
+impl Run {
+    fn event(&mut self, window: Window, event: WindowEvent) {
+        match event {
+            WindowEvent::Wake => self.catch_up(window),
+            WindowEvent::Timer(LOOK) => self.look_at_moved(window),
+            // After sleep everything is looked at again as well.
+            WindowEvent::DisplayChanged | WindowEvent::SettingChanged | WindowEvent::TimeChanged => {
+                window.set_timer(SCREENS, SCREENS_MS);
+            }
+            WindowEvent::Timer(SCREENS) => {
+                window.kill_timer(SCREENS);
+                self.monitors = monitors::all();
+                self.world.set_screens(screens(&self.monitors));
+                self.look_at_all();
+                self.catch_up(window);
+            }
+            _ => {}
+        }
+    }
+
+    /// Has every window looked at: those there are, from the back as if they opened one after another, and those there
+    /// were.
+    fn look_at_all(&self) {
+        let mut all: Vec<WindowId> = tasks::switch_windows(None).into_iter().rev().map(|window| window.id).collect();
+        all.extend(self.heard.known.borrow().iter().map(|id| WindowId::from_raw(*id)));
+        self.heard.changed.borrow_mut().extend(all);
+    }
+
+    /// Takes in all that was heard, and arranges the windows once for it.
+    fn catch_up(&mut self, window: Window) {
+        loop {
+            let changed = std::mem::take(&mut *self.heard.changed.borrow_mut());
+            let news: Vec<MoverNews> = self.news.try_iter().collect();
+            if changed.is_empty() && news.is_empty() {
+                break;
+            }
+            changed.into_iter().for_each(|id| self.look_at(id));
+            for news in news {
+                match news {
+                    MoverNews::Settled { id, asked, got } => drop(self.settled.insert(id, (asked, got))),
+                    MoverNews::Refused(id) => {
+                        if let Some(place) = placement::frame(WindowId::from_raw(id)) {
+                            self.world.float(id, place);
+                        }
+                    }
+                }
+            }
+        }
+        self.arrange();
+        // Noted while this thread was busy, when no message gets through.
+        if !self.heard.changed.borrow().is_empty() {
+            window.waker().wake();
+        }
+    }
+
+    /// Tells the world what is true of a window now.
+    fn look_at(&mut self, window: WindowId) {
+        let id = window.raw();
+        if !AppWindow::of(window).title.is_empty() {
+            self.heard.named.borrow_mut().insert(id);
+        }
+        let now = state::look(window);
+        if self.world.holds(id) {
+            match now {
+                Ok(now) if now.minimised => self.world.minimise(id),
+                Ok(_) if tasks::is_app(window) => {
+                    if !self.world.in_sight(id) {
+                        self.world.open(id, "", None);
+                    }
+                }
+                _ => {
+                    self.world.close(id);
+                    self.settled.remove(&id);
+                    self.strays.remove(&id);
+                    self.heard.named.borrow_mut().remove(&id);
+                }
+            }
+            return;
+        }
+        if now.is_err() {
+            self.heard.named.borrow_mut().remove(&id);
+            return;
+        }
+        let Some(found) = examine(window, &self.config, self.only.as_deref()) else { return };
+        if found.treat == Treat::Ignore {
+            return;
+        }
+        let on = monitors::of_window(window).map(|monitor| monitor.name).unwrap_or_default();
+        self.world.open(id, &on, (found.treat == Treat::Float).then_some(found.place));
+    }
+
+    /// Looks at the windows that moved and are still again: the user or their program did it, or the Mover.
+    fn look_at_moved(&mut self, window: Window) {
+        let held = self.heard.held.get().filter(|_| !self.heard.let_go.get());
+        let mut still = Vec::new();
+        self.heard.moved.borrow_mut().retain(|id, at| {
+            // The end of the drag starts this again.
+            if held == Some(*id) {
+                return false;
+            }
+            let moving = at.elapsed() < STILL;
+            if !moving {
+                still.push(*id);
+            }
+            moving
+        });
+        if self.heard.moved.borrow().is_empty() {
+            window.kill_timer(LOOK);
+        }
+        if still.is_empty() {
+            return;
+        }
+        for id in still {
+            let by_user = self.heard.held.get() == Some(id);
+            if by_user {
+                self.heard.held.set(None);
+            }
+            self.look_at_place(id, by_user);
+        }
+        self.catch_up(window);
+    }
+
+    fn look_at_place(&mut self, id: Id, by_user: bool) {
+        let window = WindowId::from_raw(id);
+        let (Ok(now), Some(place)) = (state::look(window), placement::frame(window)) else { return };
+        if now.minimised || !self.world.in_sight(id) {
+            return;
+        }
+        let whole = self.world.is_fullscreen(id);
+        if self.world.is_floating(id) && !whole && !now.maximised {
+            self.world.moved(id, place);
+            return;
+        }
+        // While the Mover is at it, its news come first.
+        let Some((asked, got)) = self.settled.get(&id).copied() else { return };
+        let wanted = self.world.places().into_iter().find(|(other, _)| *other == id).map(|(_, place)| place);
+        if wanted != Some(asked) || state::near(&place, &got) || self.covers_a_screen(id, &place) {
+            return;
+        }
+        if now.maximised || whole {
+            // The button that maximises gives the whole screen, and takes it back.
+            self.world.set_fullscreen(id, now.maximised);
+        } else if !by_user {
+            let (count, last) = self.strays.get(&id).copied().unwrap_or((0, Instant::now()));
+            let count = if last.elapsed() < STRAY { count + 1 } else { 1 };
+            self.strays.insert(id, (count, Instant::now()));
+            if count > STRAYS {
+                self.world.float(id, place);
+            }
+        }
+    }
+
+    /// Whether a window covers a whole screen, taskbar and all, and was not put there: a video or a game. Such a one is
+    /// left alone.
+    fn covers_a_screen(&self, id: Id, place: &Rect) -> bool {
+        let covers = |screen: &Rect| {
+            place.x <= screen.x
+                && place.y <= screen.y
+                && place.right() >= screen.right()
+                && place.bottom() >= screen.bottom()
+        };
+        self.monitors.iter().any(|monitor| covers(&monitor.rect))
+            && !self.settled.get(&id).is_some_and(|(_, got)| state::near(got, place))
+            && !state::look(WindowId::from_raw(id)).is_ok_and(|now| now.maximised)
+    }
+
+    /// Hands the places that follow from the world to the Mover.
+    fn arrange(&mut self) {
+        let front = toplevel::foreground().map(toplevel::root_owner);
+        if let Some(front) = front {
+            self.world.focus(front.raw());
+        }
+        let mut places = self.world.places();
+        *self.heard.known.borrow_mut() = places.iter().map(|(id, _)| *id).collect();
+
+        // A game or video in front has its screen for itself.
+        let alone = front
+            .and_then(|front| Some((front, placement::frame(front)?)))
+            .filter(|(front, place)| self.covers_a_screen(front.raw(), place))
+            .and_then(|(front, _)| monitors::of_window(front))
+            .filter(|monitor| appbar::fullscreen_on(monitor.rect));
+        let alone = alone.and_then(|monitor| self.world.desks().iter().find(|desk| desk.screen.name == monitor.name));
+        let held = self.heard.held.get();
+        places.retain(|(id, _)| {
+            held != Some(*id)
+                && !alone.is_some_and(|desk| desk.workspace.holds(*id))
+                && !placement::frame(WindowId::from_raw(*id)).is_some_and(|place| self.covers_a_screen(*id, &place))
+        });
+        self.mover.place(places);
+    }
+}

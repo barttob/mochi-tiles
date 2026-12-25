@@ -6,12 +6,16 @@ use tiles_core::layout::Layout;
 
 pub const USAGE: &str = "\
 Usage:
+  mochi-tiles start                        tile the open windows, and those that open, until quit
+      --only <program>                     leave the windows of all other programs alone
+      --config <file>                      settings other than %APPDATA%\\MochiTiles\\tiles.toml
+  mochi-tiles quit                         put every window back and end
   mochi-tiles plan                         say where the open windows would go; moves nothing
       --layout <dwindle|master|monocle>    another layout than the settings'
       --picture <file.png>                 draw the main screen's plan too
       --config <file>                      settings other than %APPDATA%\\MochiTiles\\tiles.toml
   mochi-tiles check [file]                 say what is wrong with the settings
-  mochi-tiles restore                      put every window back that Mochi Tiles has changed
+  mochi-tiles restore                      the same, also when it crashed or hangs
   mochi-tiles render                       draw every layout as PNG files, with sample windows
       --light  --scale <percent>  --out <folder>
   mochi-tiles crash-test                   prove that windows come back, on windows it opens itself
@@ -20,6 +24,11 @@ Usage:
 
 #[derive(Debug, PartialEq)]
 pub enum Role {
+    Start {
+        config: Option<PathBuf>,
+        only: Option<String>,
+    },
+    Quit,
     Plan(Plan),
     Render(Render),
     Check {
@@ -63,6 +72,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
     let mut arguments = arguments.into_iter();
     let role = arguments.next().unwrap_or_else(|| "help".into());
     let mut out = match role.as_str() {
+        "start" => Role::Start { config: None, only: None },
+        "quit" => Role::Quit,
         "plan" => Role::Plan(Plan::default()),
         "render" => Role::Render(Render { light: false, scale: 1.0, out: r"target\render".into() }),
         "check" => Role::Check { config: None },
@@ -82,6 +93,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
                 plan.layout = Some(Layout::parse(&name).ok_or(format!("there is no layout {name}"))?);
             }
             (Role::Plan(plan), "--picture") => plan.picture = Some(value()?.into()),
+            (Role::Start { config, .. }, "--config") => *config = Some(value()?.into()),
+            (Role::Start { only, .. }, "--only") => *only = Some(value()?),
             (Role::Plan(plan), "--config") => plan.config = Some(value()?.into()),
             (Role::Render(render), "--light") => render.light = true,
             (Role::Render(render), "--out") => render.out = value()?.into(),
@@ -126,6 +139,8 @@ mod tests {
         assert_eq!(read("plan --layout master --picture a.png"), Ok(Role::Plan(plan)));
         assert_eq!(read("check x.toml"), Ok(Role::Check { config: Some("x.toml".into()) }));
         assert_eq!(read(""), Ok(Role::Help));
+        let start = Role::Start { config: None, only: Some("notepad".into()) };
+        assert_eq!((read("start --only notepad"), read("quit")), (Ok(start), Ok(Role::Quit)));
         assert_eq!(read("restore"), Ok(Role::Restore { state: None }));
         assert_eq!(read("crash-test --runs 8"), Ok(Role::CrashTest { runs: 8 }));
         let keeper = Role::Keeper { watch: 42, state: "a.state".into() };
@@ -134,7 +149,15 @@ mod tests {
         {
             assert!(read(wrong).is_err(), "{wrong}");
         }
-        for wrong in ["restore --watch 4", "crash-test --runs 0", "keeper", "keeper --watch 42", "shuffle --state a"] {
+        for wrong in [
+            "start notepad",
+            "start --only",
+            "restore --watch 4",
+            "crash-test --runs 0",
+            "keeper",
+            "keeper --watch 42",
+            "shuffle --state a",
+        ] {
             assert!(read(wrong).is_err(), "{wrong}");
         }
     }

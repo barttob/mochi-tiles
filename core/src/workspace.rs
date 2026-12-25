@@ -126,11 +126,22 @@ impl Workspace {
         }
     }
 
-    /// Gives a window in sight the whole screen, or takes it back.
+    /// Gives a window in sight the whole screen, or takes it back. One that would hide the tiled window in use does not get
+    /// it.
     pub fn toggle_fullscreen(&mut self, id: Id) {
         if self.recent.contains(&id) {
             self.fullscreen = (self.fullscreen != Some(id)).then_some(id);
+            self.keep_in_sight();
         }
+    }
+
+    /// Has a window in sight float at `place`, whatever it did before.
+    pub fn float(&mut self, id: Id, place: Rect) {
+        if self.tiled.contains(id) {
+            self.tiled.remove(id);
+            self.floating.push((id, place));
+        }
+        self.moved(id, place);
     }
 
     /// Notes where a floating window is now. False for others, whose place is not theirs to choose.

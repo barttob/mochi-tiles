@@ -8,7 +8,7 @@ A companion to [Mochi Shell](https://github.com/barttob/mochi). It works without
 </div>
 
 > [!NOTE]
-> This is the beginning: Mochi Tiles can show where your windows would go. It does not move them yet.
+> This is the beginning: Mochi Tiles can tile your windows and put them back, but it has no shortcuts yet.
 > [ROADMAP.md](ROADMAP.md) says what comes next.
 
 ## Try it
@@ -18,7 +18,11 @@ You need Windows 11, [Rust](https://rustup.rs) 1.88 or newer and the MSVC build 
 ```powershell
 cargo run --release -- plan                                   # where your open windows would go
 cargo run --release -- plan --layout master --picture plan.png   # and as a picture
+cargo run --release -- start --only notepad                   # tile the windows of one program
+cargo run --release -- quit                                   # put every window back
 ```
+
+Without `--only`, `start` tiles the windows of every program.
 
 | Layout | What it does |
 | --- | --- |

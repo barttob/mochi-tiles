@@ -75,6 +75,24 @@ impl World {
         self.current().workspace.focused()
     }
 
+    /// Whether the window is known, in sight or minimised.
+    pub fn holds(&self, id: Id) -> bool {
+        self.desk_of(id).is_some()
+    }
+
+    /// Whether the window is known and not minimised.
+    pub fn in_sight(&self, id: Id) -> bool {
+        self.desks.iter().any(|desk| desk.workspace.recent().contains(&id))
+    }
+
+    pub fn is_floating(&self, id: Id) -> bool {
+        self.desks.iter().any(|desk| desk.workspace.floats(id).is_some())
+    }
+
+    pub fn is_fullscreen(&self, id: Id) -> bool {
+        self.desks.iter().any(|desk| desk.workspace.fullscreen() == Some(id))
+    }
+
     /// Where every window in sight goes, pixels, on each screen the floating ones last.
     pub fn places(&self) -> Vec<(Id, Rect)> {
         let on = |desk: &Desk| {
@@ -215,6 +233,22 @@ impl World {
     pub fn toggle_fullscreen(&mut self) {
         if let Some(id) = self.focused() {
             self.here().toggle_fullscreen(id);
+        }
+    }
+
+    /// The user gave a window the whole screen with its own button, or took it back.
+    pub fn set_fullscreen(&mut self, id: Id, on: bool) {
+        if let Some(at) = self.desk_of(id)
+            && self.is_fullscreen(id) != on
+        {
+            self.desks[at].workspace.toggle_fullscreen(id);
+        }
+    }
+
+    /// Has a window float where it is, for one that does not stay in its tile.
+    pub fn float(&mut self, id: Id, place: Rect) {
+        if let Some(at) = self.desk_of(id) {
+            self.desks[at].workspace.float(id, place);
         }
     }
 
@@ -396,6 +430,7 @@ mod tests {
     fn check(w: &World, open: &BTreeSet<Id>, minimised: &BTreeSet<Id>, told: &str) {
         for id in open {
             assert_eq!(w.desks.iter().filter(|desk| desk.workspace.holds(*id)).count(), 1, "{id} is once: {told}");
+            assert_eq!(w.in_sight(*id), !minimised.contains(id), "{told}");
         }
         let places = w.places();
         let seen: BTreeSet<Id> = places.iter().map(|(id, _)| *id).collect();
@@ -432,7 +467,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(18);
+                let what = random.below(20);
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
                     0..=2 if open.len() < 9 => {
@@ -464,6 +499,8 @@ mod tests {
                     14 => w.turn(),
                     15 => w.set_layout(Layout::ALL[random.below(3)]),
                     16 => drop(w.moved(some, Rect::new(random.below(5000) as i32 - 1400, 300, 500, 400))),
+                    18 => w.set_fullscreen(some, random.below(2) == 0),
+                    19 => w.float(some, Rect::new(300, 300, 500, 400)),
                     17 => {
                         let mut screens = two();
                         screens.push(third.clone());

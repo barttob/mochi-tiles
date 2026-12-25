@@ -1,13 +1,16 @@
 //! mochi-tiles.exe: reads the command line and runs what it asks for.
 //!
-//! No role moves the user's windows yet, other than `restore`, which only puts them back (ROADMAP, phase 0).
+//! Only `start` moves the user's windows, and only `restore` and quitting put them back.
 
 #![windows_subsystem = "windows"]
 
 mod args;
 mod crash_test;
+mod found;
+mod mover;
 mod plan;
 mod render;
+mod resident;
 mod view;
 mod way_back;
 
@@ -30,6 +33,10 @@ fn main() -> ExitCode {
         Role::Plan(options) => settings(options.config.clone()).and_then(|config| plan::run(&options, &config)),
         Role::Render(options) => render::run(&options),
         Role::Check { config } => settings(config).map(|_| println!("ok")),
+        Role::Start { config, only } => settings(config).and_then(|config| resident::start(config, only)),
+        Role::Quit => {
+            resident::quit().map(|ran| println!("{}", if ran { "every window is back" } else { "it does not run" }))
+        }
         Role::Restore { state } => restore(state),
         Role::CrashTest { runs } => crash_test::run(runs),
         Role::Keeper { watch, state } => way_back::keep(watch, &state),
@@ -50,6 +57,17 @@ fn main() -> ExitCode {
 }
 
 fn restore(state: Option<PathBuf>) -> Result<(), String> {
+    // One that runs would only move them again. Should it hang, its windows are put back without it.
+    if state.is_none() {
+        match resident::quit() {
+            Ok(true) => {
+                println!("every window is back");
+                return Ok(());
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("mochi-tiles: {error}"),
+        }
+    }
     let state = state.map_or_else(way_back::default_state, Ok)?;
     let done = way_back::restore(&state)?;
     println!("{} windows put back", done.back);

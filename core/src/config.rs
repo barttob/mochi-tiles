@@ -89,13 +89,18 @@ pub struct Traits<'a> {
     pub fixed: bool,
 }
 
+/// A program's name without its folder and `.exe`.
+pub fn program(exe: &str) -> &str {
+    let file = exe.rsplit(['\\', '/']).next().unwrap_or_default();
+    match file.rsplit_once('.') {
+        Some((stem, end)) if end.eq_ignore_ascii_case("exe") => stem,
+        _ => file,
+    }
+}
+
 impl Rule {
     fn fits(&self, window: Traits) -> bool {
-        let file = window.exe.rsplit(['\\', '/']).next().unwrap_or_default();
-        let exe = match file.rsplit_once('.') {
-            Some((stem, end)) if end.eq_ignore_ascii_case("exe") => stem,
-            _ => file,
-        };
+        let exe = program(window.exe);
         let fits = |wanted: &Option<String>, has: &str| wanted.as_deref().is_none_or(|wanted| like(wanted, has));
         fits(&self.exe, exe) && fits(&self.title, window.title) && fits(&self.class, window.class)
     }

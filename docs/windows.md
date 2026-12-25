@@ -73,8 +73,10 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
 
 - `TaskWatcher` hears windows open, close, hide, uncloak, minimise and come to the front. `MoveWatch` hears drags begin and end. Both use
   `WINEVENT_OUTOFCONTEXT`, which loads nothing into other programs, and need a message loop on their thread.
-- Still needed, in `tiles-windows`: `EVENT_OBJECT_LOCATIONCHANGE`, to see that a program moved itself. It is called for every
-  movement of every window, the pointer included: filter by window at once, and do nothing else there.
+- `tiles_windows::moves::LocationWatch` hears that a window moved, whoever moved it. It is called for every step of every
+  window: filter by window at once, and do nothing else there. Look at the window once it has been still for a while (0008).
+- **A callback of one of these can come while the thread is busy**, since COM lets them in, and a window's own message is dropped then
+  (`window.rs`, `dispatch`). Only take notes in a callback, and look at the notes again before going back to sleep.
 - Events come late, in odd order, and for windows that are gone. Treat one as "look at this window again", never as the truth.
 - `DisplayChanged` comes several times while screens are being found, and Windows moves windows itself in between. Wait until 500 ms have been
   quiet. Remember which workspace was on which screen by `Monitor::name`, so that docking brings everything back.
