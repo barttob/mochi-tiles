@@ -80,7 +80,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
       ([0014](docs/decisions/0014-workspaces.md))
 - [x] Each belongs to a screen; moving one to another screen
 - [x] A window that is brought to the front shows its workspace
-- [ ] A program that asks for attention marks its workspace
+- [x] A program that asks for attention marks its workspace, and a shortcut goes there ([0018](docs/decisions/0018-attention.md))
 - [ ] Unplugging and plugging in screens, docking, sleep: everything is back where it was. Built and tried with a screen that
       was only said to be gone ([0015](docs/decisions/0015-screens.md)); a real cable, dock and sleep are still to be tried
 - [ ] A set of workspaces for each virtual desktop of Windows

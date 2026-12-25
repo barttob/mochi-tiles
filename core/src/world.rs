@@ -97,6 +97,8 @@ pub struct World {
     /// What is different about some workspaces.
     pub(crate) own: Workspaces,
     smallest: Smallest,
+    /// The windows whose programs ask for attention, the last one to ask last.
+    urgent: Vec<Id>,
 }
 
 impl World {
@@ -118,6 +120,7 @@ impl World {
             gaps: config.gaps.clone(),
             own: config.workspaces.clone(),
             smallest: Smallest::new(),
+            urgent: Vec::new(),
         }
     }
 
@@ -485,6 +488,7 @@ impl World {
         if let Some(at) = self.spot_of(id) {
             self.space(at).0.close(id);
             self.smallest.remove(&id);
+            self.urgent.retain(|other| *other != id);
             self.tidy();
         }
     }
@@ -501,7 +505,27 @@ impl World {
         if let Some(at) = self.desks.iter().position(|desk| desk.workspace.recent().contains(&id)) {
             self.current = at;
             self.here().0.focus(id);
+            self.urgent.retain(|other| *other != id);
         }
+    }
+
+    /// The program of a window asks for attention, which marks the window until it has the keyboard. False when it is
+    /// marked already, or not known.
+    pub fn call(&mut self, id: Id) -> bool {
+        let is_new = self.holds(id) && !self.is_urgent(id);
+        if is_new {
+            self.urgent.push(id);
+        }
+        is_new
+    }
+
+    pub fn is_urgent(&self, id: Id) -> bool {
+        self.urgent.contains(&id)
+    }
+
+    /// The windows that ask for attention, the last one to ask last. A workspace with one of them is marked by that.
+    pub fn urgent(&self) -> &[Id] {
+        &self.urgent
     }
 
     /// The user or its program moved a window. A floating one stays there, and belongs to the screen its middle is on.
@@ -857,6 +881,7 @@ mod tests {
 
     /// What must hold whatever happened before.
     fn check(w: &World, open: &BTreeSet<Id>, minimised: &BTreeSet<Id>, told: &str) {
+        assert!(w.urgent().iter().all(|id| open.contains(id)), "{told}");
         for id in open {
             assert_eq!(w.workspaces().filter(|workspace| workspace.holds(*id)).count(), 1, "{id} is once: {told}");
             assert_eq!(w.is_minimised(*id), minimised.contains(id), "{told}");
@@ -911,7 +936,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(27);
+                let what = random.below(28);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -977,6 +1002,10 @@ mod tests {
                         let used = w.focused();
                         w.follow(&settings[random.below(3)]);
                         assert_eq!(w.focused(), used, "{told}");
+                    }
+                    27 => {
+                        w.call(some);
+                        assert_eq!(w.is_urgent(some), open.contains(&some), "{told}");
                     }
                     _ => {}
                 }
@@ -1090,6 +1119,27 @@ mod tests {
         w.show("3");
         w.open(1, "A", Rect::default(), false);
         assert_eq!((w.current().workspace.name.as_str(), w.focused()), ("1", Some(1)), "restored from the taskbar");
+    }
+
+    #[test]
+    fn a_window_that_calls_is_marked_until_it_has_the_keyboard() {
+        let mut w = world();
+        for id in 1..=3 {
+            w.open(id, "A", Rect::default(), false);
+        }
+        w.send_to("mail");
+        w.focus(2);
+        w.send_to("mail");
+        assert!(w.call(3) && w.call(2) && !w.call(3) && !w.call(9), "again is no news, and 9 is unknown");
+        assert_eq!(w.urgent(), [3, 2]);
+        w.show("mail");
+        w.focus(2);
+        assert_eq!(w.urgent(), [3], "seeing its workspace is not answering it");
+        w.show("1");
+        w.focus(3);
+        assert!(w.is_urgent(3), "a hidden one cannot have the keyboard");
+        w.close(3);
+        assert!(w.urgent().is_empty());
     }
 
     #[test]

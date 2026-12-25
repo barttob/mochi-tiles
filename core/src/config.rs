@@ -299,6 +299,7 @@ pub const TEMPLATE: &str = "\
 # \"window.focus down\" = \"Mod+J\"
 # \"window.focus up\" = \"Mod+K\"
 # \"window.focus right\" = \"Mod+L\"
+# \"window.urgent\" = \"Mod+U\"              # goes to the window that asked for attention last
 # \"window.move left\" = \"Mod+Shift+H\"     # changes places with the window that way, or goes to the next screen
 # \"window.move down\" = \"Mod+Shift+J\"
 # \"window.move up\" = \"Mod+Shift+K\"

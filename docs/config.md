@@ -28,6 +28,7 @@ command is taken from the default that had it. Keys are letters, digits, F1 to F
 | Command | Default | What it does |
 | --- | --- | --- |
 | `window.focus left` (`down`, `up`, `right`) | Mod+H (J, K, L) | goes to the window that way, or on to the next screen |
+| `window.urgent` | Mod+U | goes to the window whose program asked for attention last, on whatever workspace; again, to the one before |
 | `window.move left` (`down`, `up`, `right`) | Mod+Shift+H (J, K, L) | changes places with the window that way, or goes to the next screen |
 | `window.grow right`, `window.grow left` | Mod+Plus, Mod+Minus | wider, narrower; hold it to go on |
 | `window.grow down`, `window.grow up` | Mod+Shift+Plus, Mod+Shift+Minus | taller, lower |

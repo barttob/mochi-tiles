@@ -34,6 +34,7 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt+T, Alt+M | turn the split, next layout |
 | Alt+1 to 9 | go to that workspace; with Shift, take the window along |
 | Alt+Period, Alt+Comma, Alt+Backtick | next workspace, the one before it, the one used last |
+| Alt+U | the window whose program asked for attention last |
 | Alt+Shift+P | pause, for a game or a program that needs these keys; again to go on |
 | Alt+Shift+E | put every window back and quit |
 

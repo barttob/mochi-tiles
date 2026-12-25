@@ -98,7 +98,11 @@ pub fn answer(known: &Known, note: Option<&str>) -> Fields {
     // Those that stay on top come first otherwise.
     windows.sort_by_key(|window| Some(window.id) != front);
     let windows = windows.into_iter().map(|window| {
-        let says = facts(known, window.id).say().into_iter().map(Json::String).collect();
+        let mut says = facts(known, window.id).say();
+        if known.world.is_urgent(window.id.raw()) {
+            says.push("its program asks for attention".into());
+        }
+        let says = says.into_iter().map(Json::String).collect();
         let exe = tasks::identity(window.id).map(|identity| identity.exe).unwrap_or_default();
         Json::Object(vec![
             ("program".into(), Json::String(name(&exe))),

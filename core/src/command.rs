@@ -14,6 +14,8 @@ pub enum Command {
     Move(Dir),
     /// Makes the window in use wider (right), narrower (left), taller (down) or lower (up).
     Grow(Dir),
+    /// Goes to the window that asked for attention last.
+    FocusUrgent,
     Float,
     Fullscreen,
     Close,
@@ -51,11 +53,12 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 48] = [
+    pub const DEFAULTS: [(&str, &str); 49] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
         ("window.focus right", "Mod+L"),
+        ("window.urgent", "Mod+U"),
         ("window.move left", "Mod+Shift+H"),
         ("window.move down", "Mod+Shift+J"),
         ("window.move up", "Mod+Shift+K"),
@@ -130,6 +133,7 @@ impl Command {
             "workspace.next" => (Self::NextWorkspace, false),
             "workspace.previous" => (Self::PreviousWorkspace, false),
             "workspace.last" => (Self::LastWorkspace, false),
+            "window.urgent" => (Self::FocusUrgent, false),
             "window.float" => (Self::Float, false),
             "window.fullscreen" => (Self::Fullscreen, false),
             "window.close" => (Self::Close, false),
@@ -171,6 +175,7 @@ impl fmt::Display for Command {
             Self::NextWorkspace => f.write_str("workspace.next"),
             Self::PreviousWorkspace => f.write_str("workspace.previous"),
             Self::LastWorkspace => f.write_str("workspace.last"),
+            Self::FocusUrgent => f.write_str("window.urgent"),
             Self::Float => f.write_str("window.float"),
             Self::Fullscreen => f.write_str("window.fullscreen"),
             Self::Close => f.write_str("window.close"),

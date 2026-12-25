@@ -23,3 +23,4 @@ and hold here too unless one here says otherwise.
 | [0015](0015-screens.md) | Workspaces go to the main screen when theirs is gone and come back with it; what Windows does meanwhile does not count | Accepted |
 | [0016](0016-workspace-settings.md) | A workspace can have a screen by number, a layout, gaps, and be kept; what is done by hand comes first | Accepted |
 | [0017](0017-arrangement.md) | The arrangement is kept on the disk and is there again at the next start, for windows that are still open | Accepted |
+| [0018](0018-attention.md) | A window that flashes is marked, and its workspace by that, until it has the keyboard; a shortcut goes there | Accepted |

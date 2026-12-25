@@ -235,6 +235,9 @@ struct Heard {
     /// The window the user holds, or let go a moment ago.
     held: Cell<Option<Id>>,
     let_go: Cell<bool>,
+    /// Windows whose programs asked for attention, and those of the world that did so before: some ask twice a second.
+    calling: RefCell<Vec<Id>>,
+    urgent: RefCell<Vec<Id>>,
     /// The world's windows in sight.
     known: RefCell<HashSet<Id>>,
     /// Windows looked at with a title, whose later titles change nothing.
@@ -265,7 +268,15 @@ impl Heard {
                 WatchNews::Replaced { old, new } => [old, new].into_iter().for_each(note),
                 // No window is in use any more, which its border shows.
                 WatchNews::Activated(None) => window.waker().wake(),
-                WatchNews::Redrawn(_) | WatchNews::Flash(_) => {}
+                WatchNews::Flash(id) => {
+                    let id = toplevel::root_owner(id).raw();
+                    let mut calling = heard.calling.borrow_mut();
+                    if !calling.contains(&id) && !heard.urgent.borrow().contains(&id) {
+                        calling.push(id);
+                        window.waker().wake();
+                    }
+                }
+                WatchNews::Redrawn(_) => {}
             }
         });
         let heard = self.clone();
@@ -428,6 +439,10 @@ impl Run {
                 }
                 self.bring_focused_to_front();
             }
+            Command::FocusUrgent => match self.world.urgent().last() {
+                Some(id) => drop(self.bring(*id)),
+                None => show("No window asks for attention"),
+            },
             Command::Use(layout) => self.world.set_layout(*layout),
             Command::NextLayout => self.world.next_layout(),
             Command::Show(name) => {
@@ -581,6 +596,8 @@ impl Run {
         {
             self.turn();
         }
+        let calling = std::mem::take(&mut *self.heard.calling.borrow_mut());
+        calling.into_iter().for_each(|id| self.hear_call(id));
         // Heard of before Windows says so, or else windows would be put on a screen that is gone.
         if !self.changing && !is_same(&found::monitors(), &self.monitors) {
             self.screens_change(window);
@@ -595,6 +612,20 @@ impl Run {
         }
     }
 
+    /// A program asks for attention. The one in front has it, and one in sight can be seen to ask.
+    fn hear_call(&mut self, id: Id) {
+        let window = WindowId::from_raw(id);
+        if toplevel::foreground().map(toplevel::root_owner) == Some(window) || !self.world.call(id) {
+            return;
+        }
+        let Some(workspace) = self.world.workspace_of(id) else { return };
+        let is_shown = self.world.desks().iter().any(|desk| desk.workspace.name == workspace.name);
+        if !is_shown && !self.paused {
+            let exe = tasks::identity(window).map(|identity| identity.exe).unwrap_or_default();
+            show(&format!("{} asks for attention on workspace {}", found::name(&exe), workspace.name));
+        }
+    }
+
     /// Goes to a window, wherever it is.
     fn bring(&mut self, id: Id) -> Result<(), String> {
         if self.world.show_window(id) {
@@ -602,6 +633,9 @@ impl Run {
         } else if self.world.in_sight(id) {
             self.world.focus(id);
             self.bring_focused_to_front();
+        } else if self.world.holds(id) {
+            // Minimised. Once it is restored its workspace is shown.
+            toplevel::force_to_front(WindowId::from_raw(id));
         } else {
             return Err("that window is on no workspace".into());
         }
@@ -898,6 +932,7 @@ impl Run {
         if let Some(front) = front {
             self.world.focus(front.raw());
         }
+        *self.heard.urgent.borrow_mut() = self.world.urgent().to_vec();
         let mut places = self.world.places();
         *self.heard.known.borrow_mut() = places.iter().map(|(id, _)| *id).collect();
 
