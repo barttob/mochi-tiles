@@ -64,7 +64,7 @@ window events, hotkeys, pipe ──News──▶ Controller ──▶ World (pur
 | --- | --- |
 |`app/`|`mochi-tiles.exe`: arguments, `plan`, `render`, `check`, `restore`, the keeper, `crash-test`, icon and manifest|
 |`core/`|`tiles-core`: `tree.rs` (dwindle), `layout.rs` (layouts, neighbours), `workspace.rs`, `config.rs`, `way_back.rs` (what is written down)|
-|`windows/`|`tiles-windows`: this project's own Windows calls: `state.rs` (what a window is like, making it so again), `hiding.rs`, `cloak.rs`|
+|`windows/`|`tiles-windows`: this project's own Windows calls: `state.rs` (what a window is like, making it so again), `hiding.rs`, `cloak.rs`, `limits.rs` (the sizes a window takes)|
 | `look/` | `mochi-look`: Mochi's theme, live |
 | `mochi/`, `reference/` | From Mochi Shell. **Never edit**; see `docs/mochi.md` |
 | `assets/` | `make.py` makes the icon. Never edit its output |

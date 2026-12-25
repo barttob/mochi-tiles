@@ -8,8 +8,8 @@ decision in `reference/docs/decisions/`.
 
 - `tasks::switch_windows(None)` lists the ordinary ones: visible, not owned (dialogs), no tool windows, not cloaked, with a title. Its rules
   are the taskbar's, so users find them natural.
-- Float by default: windows kept on top (done; a browser's picture in picture was the first thing `plan` got wrong), dialogs, windows that cannot be
-  resized (no `WS_THICKFRAME`), and ones with a largest size.
+- Float by default: windows kept on top (a browser's picture in picture was the first thing `plan` got wrong), dialogs, and windows that
+  cannot be resized (no `WS_THICKFRAME`). Not those whose smallest size is their largest: Zen says so while it starts (0005).
 - Some windows show before they are finished: without a title, at a first size, cloaked. Wait for `EVENT_OBJECT_UNCLOAKED`,
   or a title, or 200 ms, whichever comes first. Splash screens go before that.
 - Store apps live in a frame of `ApplicationFrameHost.exe`. `tasks::identity` finds whose it is, and `settled` says whether it is
@@ -28,11 +28,11 @@ decision in `reference/docs/decisions/`.
   `SetWindowPlacement` with the place wanted does it in one.
 - **Two scales, two tries.** A window that gets to a screen with another scale resizes itself afterwards. Ask again after 120 ms
   (shell, 0026).
-- **Programs refuse sizes.** A smallest size (`WM_GETMINMAXINFO`, which must not be asked of a hung window: use
-  `SendMessageTimeout`), steps (terminals), a fixed shape. After moving, read back. If it differs, accept it, centre the window in its tile, and
-  remember; **never ask in a loop**.
-- Programs move themselves, on starting above all, to where they last were. Put them back once or twice, then let them float and say
-  so in `why`.
+- **Programs refuse sizes**, 13 of 22, most of them a width below about 500 pixels and one below 802 (0005). `tiles_windows::limits::smallest` asks them beforehand, and all kept to
+  their answer; it changes while they start. After moving, read back all the same. If it differs, accept it, centre the window in its
+  tile, and remember; **never ask in a loop**. No program had steps, terminals included.
+- Programs may move themselves, on starting above all, to where they last were. None of 22 did (0005). Put them back once or twice, then
+  let them float and say so in `why`.
 - Move the windows that get smaller first, then the others, so they do not cover each other on the way. `DeferWindowPos` moves several at once, but
   its use across processes with asynchronous moves is doubtful (**check**).
 - Never `SWP_NOZORDER` alone for a window that is to come forward, nor a changed order for one that is not.

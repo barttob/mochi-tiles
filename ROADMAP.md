@@ -31,7 +31,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
    itself (`crash-test`, [0003](docs/decisions/0003-way-back.md))
 3. [x] **Hiding:** cloaking, `SW_HIDE`, a corner. Measure how quick each is, what programs notice, what Flip and Tasks show, what is left
    after a crash. Choose, with a decision record: cloaking ([0004](docs/decisions/0004-hiding.md))
-4. [ ] **Refusals:** a list of 20 common programs, with smallest sizes, steps, and those that move themselves back
+4. [x] **Refusals:** a list of 20 common programs, with smallest sizes, steps, and those that move themselves back
+   ([0005](docs/decisions/0005-refusals.md))
 5. [ ] **Shortcuts:** `RegisterHotKey` with Alt beside a running Mochi Shell; which are taken
 
 ### Done when

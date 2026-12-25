@@ -21,9 +21,8 @@
 ## Limits
 
 - Once resized, a split does not turn by itself any more, also when windows around it are gone. `Tree::turn` turns it.
-- `plan` cannot tell windows that cannot be resized, which should float. That needs a Windows call that the shared crates do not
-  have (`tiles-windows`, phase 0).
-- Sizes a program refuses are not known to the layouts.
+- Windows that cannot be resized float since 0005.
+- Sizes a program refuses are not known to the layouts. `plan` says which windows will not fit (0005).
 
 ## Checked
 

@@ -22,7 +22,7 @@ Colours, corners and motion are not here: they are Mochi Shell's `[glaze]`, in `
 ## [[rule]]
 
 What to do with certain windows. The first rule that fits decides. Windows no rule fits are tiled, or float when they
-stay above others.
+stay above others or cannot be resized.
 
 | Option | What it does |
 | --- | --- |

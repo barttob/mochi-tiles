@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// How long a window may take to answer before it counts as hung, milliseconds.
-const ANSWER_MS: u32 = 50;
+pub(crate) const ANSWER_MS: u32 = 50;
 /// Windows converts places for programs that do not know their screen's scale, and rounds.
 const ROUNDING: i32 = 2;
 

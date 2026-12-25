@@ -7,6 +7,7 @@ use mochi_windows::tasks;
 use mochi_windows::toplevel::{self, AppWindow, WindowId};
 use tiles_core::config::{Config, Traits, Treat};
 use tiles_core::workspace::Workspace;
+use tiles_windows::limits;
 
 use crate::args::Plan;
 use crate::view::{self, Tile};
@@ -33,8 +34,13 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
         // The shell's own windows have no identity.
         let Some(app) = tasks::identity(window.id) else { continue };
         let class = AppWindow::of(window.id).class;
-        let treat =
-            config.treat(Traits { exe: &app.exe, title: &window.title, class: &class, topmost: window.topmost });
+        let treat = config.treat(Traits {
+            exe: &app.exe,
+            title: &window.title,
+            class: &class,
+            topmost: window.topmost,
+            fixed: !limits::is_resizable(window.id),
+        });
         found[at].push(Found { id: window.id, exe: app.exe, title: window.title, treat });
     }
     for (number, (screen, windows)) in screens.iter().zip(&found).enumerate() {
@@ -42,7 +48,7 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
         println!("screen {} ({} at {}%)", number + 1, place(screen.work), screen.dpi * 100 / 96);
         for (window, tile) in windows.iter().zip(&tiles) {
             let to = match (tile, window.treat) {
-                (Some(tile), _) => place(tile.rect),
+                (Some(tile), _) => place(tile.rect) + &too_small(window.id, tile.rect),
                 (None, Treat::Float) => "floats where it is".into(),
                 (None, _) => "left alone".into(),
             };
@@ -81,6 +87,16 @@ fn arrange(options: &Plan, config: &Config, screen: &Monitor, windows: &[Found])
         Some(Tile { rect, name: name(&window.exe), focused: workspace.focused() == Some(window.id.raw()) })
     };
     windows.iter().map(tile).collect()
+}
+
+/// What to add for a window that will not become as small as its tile.
+fn too_small(id: WindowId, tile: Rect) -> String {
+    match limits::smallest(id) {
+        Some((width, height)) if width > tile.width || height > tile.height => {
+            format!(" (stays {}×{})", width.max(tile.width), height.max(tile.height))
+        }
+        _ => String::new(),
+    }
 }
 
 fn place(r: Rect) -> String {

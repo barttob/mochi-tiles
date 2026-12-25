@@ -85,6 +85,8 @@ pub struct Traits<'a> {
     pub class: &'a str,
     /// It stays above other windows, such as a browser's picture in picture.
     pub topmost: bool,
+    /// Its size cannot be changed, as with many small tools.
+    pub fixed: bool,
 }
 
 impl Rule {
@@ -138,10 +140,12 @@ impl Config {
         Ok(config)
     }
 
-    /// What to do with a window: as its first rule says; without one, windows kept on top float and others tile.
+    /// What to do with a window: as its first rule says; without one, windows kept on top and those of a fixed size float
+    /// and others tile.
     pub fn treat(&self, window: Traits) -> Treat {
         let rule = self.rules.iter().map(Spanned::get_ref).find(|rule| rule.fits(window));
-        rule.map_or(if window.topmost { Treat::Float } else { Treat::Tile }, |rule| rule.treat)
+        let floats = window.topmost || window.fixed;
+        rule.map_or(if floats { Treat::Float } else { Treat::Tile }, |rule| rule.treat)
     }
 }
 
@@ -183,13 +187,15 @@ mod tests {
         let rules = "[[rule]]\nexe = 'Code'\ntitle = '*settings*'\ndo = 'float'\n\
                      [[rule]]\nexe = 'code'\ndo = 'tile'\n[[rule]]\nclass = 'Tool*'\ndo = 'ignore'\n";
         let config = Config::parse(rules).unwrap();
-        let treat = |exe, title, class| config.treat(Traits { exe, title, class, topmost: false });
+        let treat = |exe, title, class| config.treat(Traits { exe, title, class, ..Traits::default() });
         assert_eq!(treat(r"C:\Apps\Code.exe", "User Settings", "Tool1"), Treat::Float);
         assert_eq!(treat(r"C:\Apps\Code.EXE", "main.rs", "Tool1"), Treat::Tile);
         assert_eq!(treat(r"C:\Apps\encode.exe", "", "Tool1"), Treat::Ignore);
         assert_eq!(treat("", "", ""), Treat::Tile);
         let on_top = |exe| config.treat(Traits { exe, topmost: true, ..Traits::default() });
         assert_eq!((on_top("zen.exe"), on_top("code.exe")), (Treat::Float, Treat::Tile));
+        let fixed = |exe| config.treat(Traits { exe, fixed: true, ..Traits::default() });
+        assert_eq!((fixed("charmap.exe"), fixed("code.exe")), (Treat::Float, Treat::Tile));
     }
 
     #[test]
