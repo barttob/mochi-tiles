@@ -8,7 +8,7 @@ A companion to [Mochi Shell](https://github.com/barttob/mochi). It works without
 </div>
 
 > [!NOTE]
-> This is the beginning: Mochi Tiles can tile your windows and put them back, but it has no shortcuts yet.
+> This is the beginning: Mochi Tiles tiles your windows on one workspace for each screen, and puts them back.
 > [ROADMAP.md](ROADMAP.md) says what comes next.
 
 ## Try it
@@ -23,6 +23,16 @@ cargo run --release -- quit                                   # put every window
 ```
 
 Without `--only`, `start` tiles the windows of every program.
+
+| Shortcut | What it does |
+| --- | --- |
+| Alt+H, J, K, L | go to the window at the left, below, above, at the right, or on to the next screen |
+| Alt+Shift+H, J, K, L | move the window that way |
+| Alt+Plus, Alt+Minus | wider, narrower; with Shift taller, lower |
+| Alt+V, Alt+F, Alt+Q | let it float, give it the whole screen, close it |
+| Alt+T, Alt+M | turn the split, next layout |
+
+[docs/config.md](docs/config.md#mod-and-keys) says how to change them.
 
 | Layout | What it does |
 | --- | --- |

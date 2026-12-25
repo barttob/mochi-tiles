@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mochi_core::geometry::Rect;
+use mochi_core::snap::Dir;
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::pipe::{self, PipeServer};
 use mochi_windows::placement::{self, MoveNews, MoveWatch};
@@ -17,13 +18,16 @@ use mochi_windows::toplevel::{self, AppWindow, WindowId};
 use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{appbar, system, tiles};
 use tiles_core::Id;
+use tiles_core::command::Command;
 use tiles_core::config::{Config, Treat};
+use tiles_core::tree::Axis;
 use tiles_core::world::World;
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::state;
 
 use crate::found::{examine, screens};
 use crate::mover::{Mover, MoverNews};
+use crate::shortcuts::{HELD, Shortcuts};
 use crate::way_back;
 
 /// Looks at windows that moved, once they have been still for `STILL`.
@@ -36,6 +40,8 @@ const SCREENS_MS: u32 = 500;
 /// How often a program may move its window out of its tile within `STRAY` before the window floats.
 const STRAYS: u8 = 2;
 const STRAY: Duration = Duration::from_secs(5);
+/// How much one press makes a window larger, as a share of what it divides with the one beside it.
+const GROW: f32 = 0.05;
 /// How long another process waits for an answer, and for every window to be back.
 const ANSWER: Duration = Duration::from_millis(500);
 const BACK: Duration = Duration::from_secs(10);
@@ -78,7 +84,9 @@ pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
     let (mover, news) = Mover::start(way_back::default_state()?, window.waker())?;
     let strays = HashMap::new();
     let (settled, heard_too) = (HashMap::new(), heard.clone());
-    *run.borrow_mut() = Some(Run { config, only, world, monitors, mover, news, settled, strays, heard: heard_too });
+    let shortcuts = Shortcuts::register(window, config.shortcuts());
+    *run.borrow_mut() =
+        Some(Run { config, only, world, monitors, mover, news, settled, strays, shortcuts, heard: heard_too });
 
     let _watches = heard.listen(window)?;
     if let Some(run) = run.borrow_mut().as_mut() {
@@ -192,6 +200,7 @@ struct Run {
     settled: HashMap<Id, (Rect, Rect)>,
     /// How often windows left their tile by themselves, and when last.
     strays: HashMap<Id, (u8, Instant)>,
+    shortcuts: Shortcuts,
     heard: Rc<Heard>,
 }
 
@@ -200,6 +209,13 @@ impl Run {
         match event {
             WindowEvent::Wake => self.catch_up(window),
             WindowEvent::Timer(LOOK) => self.look_at_moved(window),
+            WindowEvent::Timer(HELD) => self.shortcuts.look_at_held(),
+            WindowEvent::Hotkey(id) => {
+                if let Some(command) = self.shortcuts.pressed(id) {
+                    self.run(command);
+                    self.catch_up(window);
+                }
+            }
             // After sleep everything is looked at again as well.
             WindowEvent::DisplayChanged | WindowEvent::SettingChanged | WindowEvent::TimeChanged => {
                 window.set_timer(SCREENS, SCREENS_MS);
@@ -212,6 +228,50 @@ impl Run {
                 self.catch_up(window);
             }
             _ => {}
+        }
+    }
+
+    /// Does what a shortcut asks for. What is done to a window is done to the one in front, and only if it is one of the
+    /// world's: another could not be meant.
+    fn run(&mut self, command: Command) {
+        let front = toplevel::foreground();
+        let own = front.map(toplevel::root_owner).filter(|front| self.world.in_sight(front.raw()));
+        if let Some(own) = own {
+            self.world.focus(own.raw());
+        }
+        match command {
+            Command::Focus(dir) => {
+                // From another program's window, back to the tiles first.
+                if own.is_some() || front == state::desktop() || self.world.focused().is_none() {
+                    self.world.focus_toward(dir);
+                }
+                self.bring_focused_to_front();
+            }
+            Command::Use(layout) => self.world.set_layout(layout),
+            Command::NextLayout => self.world.next_layout(),
+            _ if own.is_none() => {}
+            Command::Move(dir) => drop(self.world.shift(dir)),
+            Command::Grow(dir) => {
+                let (axis, by) = match dir {
+                    Dir::Right => (Axis::Across, GROW),
+                    Dir::Left => (Axis::Across, -GROW),
+                    Dir::Down => (Axis::Down, GROW),
+                    Dir::Up => (Axis::Down, -GROW),
+                };
+                self.world.grow(axis, by);
+            }
+            Command::Float => self.world.toggle_floating(),
+            Command::Fullscreen => self.world.toggle_fullscreen(),
+            Command::Turn => self.world.turn(),
+            // The one in front itself, which may be a dialog of the world's window.
+            Command::Close => front.into_iter().for_each(toplevel::close),
+        }
+    }
+
+    fn bring_focused_to_front(&self) {
+        // On an empty screen the desktop has the keyboard, or keys would go on to the window before.
+        if let Some(to) = self.world.focused().map(WindowId::from_raw).or_else(state::desktop) {
+            toplevel::force_to_front(to);
         }
     }
 

@@ -8,11 +8,11 @@ use tiles_core::way_back::Was;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible,
-    SHOW_WINDOW_CMD, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNA,
-    SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW,
-    SetWindowPlacement, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_NULL,
-    WPF_ASYNCWINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
+    GWL_EXSTYLE, GetShellWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST,
+    IsWindowVisible, SHOW_WINDOW_CMD, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
+    SW_SHOWMINNOACTIVE, SW_SHOWNA, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageTimeoutW, SetWindowPlacement, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT,
+    WINDOWPLACEMENT_FLAGS, WM_NULL, WPF_ASYNCWINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
 };
 
 /// How long a window may take to answer before it counts as hung, milliseconds.
@@ -67,6 +67,12 @@ pub fn read(id: WindowId) -> crate::Result<Was> {
     let pid = AppWindow::of(id).pid;
     let started = process::start_time(pid)?;
     Ok(Was { id: id.raw(), pid, started, rect, normal, visible, maximised, topmost })
+}
+
+/// The desktop, which has the keyboard when no window should.
+pub fn desktop() -> Option<WindowId> {
+    let desktop = unsafe { GetShellWindow() };
+    (!desktop.is_invalid()).then(|| WindowId::from_raw(desktop.0 as isize))
 }
 
 /// Whether the window is still there. Another one may have its handle by now.

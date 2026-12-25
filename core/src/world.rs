@@ -264,6 +264,12 @@ impl World {
         self.here().turn(area, gap);
     }
 
+    pub fn next_layout(&mut self) {
+        let layout = self.current().workspace.layout;
+        let at = Layout::ALL.iter().position(|other| *other == layout).unwrap_or(0);
+        self.set_layout(Layout::ALL[(at + 1) % Layout::ALL.len()]);
+    }
+
     pub fn set_layout(&mut self, layout: Layout) {
         self.here().layout = layout;
     }

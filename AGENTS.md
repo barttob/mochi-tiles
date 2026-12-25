@@ -14,7 +14,8 @@ next and `docs/decisions/` why things are as they are.
 **What works now:** the rules (dwindle, master and monocle layouts, workspaces, floating windows, focus by direction, gaps, window
 rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windows that are open; `render`, which draws the
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
-`quit`, the program that stays and tiles what opens. It has no shortcuts, borders or `why` yet.
+`quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`. It has no
+pause, borders or `why` yet.
 Everything else is in the ROADMAP.
 
 ## Always give the windows back
@@ -64,8 +65,8 @@ window events, hotkeys, pipe ──News──▶ Controller ──▶ World (pur
 
 | Path | What |
 | --- | --- |
-|`app/`|`mochi-tiles.exe`: arguments, `resident.rs` (`start`, `quit`), `mover.rs`, `found.rs`, `plan`, `render`, `check`, `restore`, the keeper, `crash-test`, icon and manifest|
-|`core/`|`tiles-core`: `tree.rs` (dwindle), `layout.rs` (layouts, neighbours), `workspace.rs`, `world.rs` (every screen and window), `config.rs`, `way_back.rs` (what is written down)|
+|`app/`|`mochi-tiles.exe`: arguments, `resident.rs` (`start`, `quit`), `shortcuts.rs`, `mover.rs`, `found.rs`, `plan`, `render`, `check`, `restore`, the keeper, `crash-test`, icon and manifest|
+|`core/`|`tiles-core`: `tree.rs` (dwindle), `layout.rs` (layouts, neighbours), `workspace.rs`, `world.rs` (every screen and window), `command.rs` (names and default shortcuts), `config.rs`, `way_back.rs` (what is written down)|
 |`windows/`|`tiles-windows`: this project's own Windows calls: `state.rs` (what a window is like, making it so again), `hiding.rs`, `cloak.rs`, `limits.rs` (the sizes a window takes), `moves.rs`|
 | `look/` | `mochi-look`: Mochi's theme, live |
 | `mochi/`, `reference/` | From Mochi Shell. **Never edit**; see `docs/mochi.md` |

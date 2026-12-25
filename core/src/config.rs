@@ -4,20 +4,41 @@
 //! Every table refuses names it does not know and checks its values, so a mistake is shown with its line and the last
 //! settings that worked stay.
 
+use std::collections::BTreeMap;
+
 use mochi_core::config::ConfigError;
+use mochi_core::hotkey::Hotkey;
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::command::Command;
 use crate::layout::Layout;
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
+    /// What `Mod` stands for in `keys`.
+    #[serde(rename = "mod")]
+    modifier: Spanned<String>,
+    /// The shortcuts that differ from `Command::DEFAULTS`, by command.
+    keys: BTreeMap<Spanned<String>, Spanned<String>>,
     pub layout: LayoutConfig,
     pub gaps: Gaps,
     /// The first that fits a window decides.
     #[serde(rename = "rule")]
     pub rules: Vec<Spanned<Rule>>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            modifier: spanned("Alt".into()),
+            keys: BTreeMap::new(),
+            layout: LayoutConfig::default(),
+            gaps: Gaps::default(),
+            rules: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -136,6 +157,7 @@ impl Config {
         range(&config.layout.master, "master", 10.0, 90.0)?;
         range(&config.gaps.inner, "inner", 0.0, 64.0)?;
         range(&config.gaps.outer, "outer", 0.0, 64.0)?;
+        config.check_keys(text)?;
         for rule in &config.rules {
             let Rule { exe, title, class, .. } = rule.get_ref();
             if exe.is_none() && title.is_none() && class.is_none() {
@@ -143,6 +165,62 @@ impl Config {
             }
         }
         Ok(config)
+    }
+
+    fn check_keys(&self, text: &str) -> Result<(), ConfigError> {
+        let wrong = |at: usize, message: String| Err(ConfigError::at(text, at, message));
+        if let Err(message) = self.hotkey("Mod+A") {
+            return wrong(self.modifier.span().start, message);
+        }
+        let mut seen: Vec<(Command, Option<Hotkey>)> = Vec::new();
+        // As they are in the file, so that of two the second is the wrong one.
+        let mut keys: Vec<_> = self.keys.iter().collect();
+        keys.sort_by_key(|(name, _)| name.span().start);
+        for (name, shortcut) in keys {
+            let command = match Command::parse(name.get_ref()) {
+                Ok(command) => command,
+                Err(message) => return wrong(name.span().start, message),
+            };
+            let hotkey = match self.hotkey(shortcut.get_ref()) {
+                Ok(hotkey) => hotkey,
+                Err(message) => return wrong(shortcut.span().start, message),
+            };
+            if seen.iter().any(|(other, _)| *other == command) {
+                return wrong(name.span().start, format!("{command} is there twice"));
+            }
+            let taken = seen.iter().find(|(_, other)| hotkey.is_some() && *other == hotkey);
+            if let (Some((other, _)), Some(hotkey)) = (taken, hotkey) {
+                return wrong(shortcut.span().start, format!("{hotkey} is for {other} already"));
+            }
+            seen.push((command, hotkey));
+        }
+        Ok(())
+    }
+
+    /// Reads a shortcut, in which `Mod` is the modifier of the settings; None for an empty one.
+    fn hotkey(&self, text: &str) -> Result<Option<Hotkey>, String> {
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        let part = |part: &str| {
+            let part = part.trim();
+            if part.eq_ignore_ascii_case("mod") { self.modifier.get_ref().clone() } else { part.into() }
+        };
+        Hotkey::parse(&text.split('+').map(part).collect::<Vec<String>>().join("+")).map(Some)
+    }
+
+    /// The shortcuts in use. One of the user's takes its keys from the default that has them.
+    pub fn shortcuts(&self) -> Vec<(Hotkey, Command)> {
+        // What cannot be read was refused by `parse`.
+        let read = |name: &str, shortcut: &str| Some((self.hotkey(shortcut).ok()?, Command::parse(name).ok()?));
+        let own: Vec<(Option<Hotkey>, Command)> =
+            self.keys.iter().filter_map(|(name, shortcut)| read(name.get_ref(), shortcut.get_ref())).collect();
+        let free = |(hotkey, command): &(Option<Hotkey>, Command)| {
+            !own.iter().any(|(taken, other)| other == command || taken.is_some() && taken == hotkey)
+        };
+        let defaults = Command::DEFAULTS.iter().filter_map(|(name, shortcut)| read(name, shortcut)).filter(free);
+        let all: Vec<_> = defaults.chain(own.iter().copied()).collect();
+        all.into_iter().filter_map(|(hotkey, command)| Some((hotkey?, command))).collect()
     }
 
     /// What to do with a window: as its first rule says; without one, windows kept on top and those of a fixed size float
@@ -158,6 +236,30 @@ impl Config {
 pub const TEMPLATE: &str = "\
 # tiles.toml: Mochi Tiles settings.
 # Colours, corners and motion are Mochi Shell's: [glaze] in mochi.toml, or Mochi Tune.
+
+# mod = \"Alt\"                   # what Mod stands for in [keys]: Alt, Win, Win+Alt …
+
+# [keys]                        # a line changes one shortcut, the others stay; \"\" switches one off
+# \"window.focus left\" = \"Mod+H\"          # goes to the window that way, or on to the next screen
+# \"window.focus down\" = \"Mod+J\"
+# \"window.focus up\" = \"Mod+K\"
+# \"window.focus right\" = \"Mod+L\"
+# \"window.move left\" = \"Mod+Shift+H\"     # changes places with the window that way, or goes to the next screen
+# \"window.move down\" = \"Mod+Shift+J\"
+# \"window.move up\" = \"Mod+Shift+K\"
+# \"window.move right\" = \"Mod+Shift+L\"
+# \"window.grow right\" = \"Mod+Plus\"       # wider; hold it to go on
+# \"window.grow left\" = \"Mod+Minus\"       # narrower
+# \"window.grow down\" = \"Mod+Shift+Plus\"  # taller
+# \"window.grow up\" = \"Mod+Shift+Minus\"   # lower
+# \"window.float\" = \"Mod+V\"               # out of its tile, or back into one
+# \"window.fullscreen\" = \"Mod+F\"
+# \"window.close\" = \"Mod+Q\"
+# \"layout.turn\" = \"Mod+T\"                # beside each other, or one above the other
+# \"layout.next\" = \"Mod+M\"
+# \"layout.use dwindle\" = \"\"              # the layouts by name: dwindle, master, monocle
+# \"layout.use master\" = \"\"
+# \"layout.use monocle\" = \"\"
 
 # [layout]
 # default = \"dwindle\"           # dwindle | master | monocle
@@ -185,6 +287,31 @@ mod tests {
         assert_eq!(line("[layout]\nmaster = 5"), 2);
         assert_eq!(line("[gaps]\n\n[[rule]]\ndo = 'float'"), 3);
         assert_eq!(line("[[rule]]\nexe = 'x'\ndo = 'hide'"), 3);
+        assert_eq!(line("\nmod = 'Hyper'"), 2);
+        assert_eq!(line("mod = ''"), 1);
+        assert_eq!(line("[keys]\n'window.float' = 'Mod+V'\n'window.dance' = 'Mod+D'"), 3);
+        assert_eq!(line("[keys]\n'window.float' = 'V'"), 2);
+        assert_eq!(line("[keys]\n'layout.next' = 'Mod+X'\n'window.float' = 'Alt+X'"), 3);
+        assert_eq!(line("[keys]\n'window.focus left' = 'Mod+X'\n'window.focus  left' = 'Mod+Y'"), 3);
+    }
+
+    #[test]
+    fn a_shortcut_of_the_users_changes_only_that_one() {
+        let shortcuts = |text: &str| {
+            let all = Config::parse(text).unwrap().shortcuts();
+            move |command: &str| {
+                let found = all.iter().find(|(_, other)| other.to_string() == command);
+                found.map(|(hotkey, _)| hotkey.to_string())
+            }
+        };
+        let all = shortcuts("");
+        assert_eq!(all("window.focus left").as_deref(), Some("Alt+H"));
+        assert_eq!(all("layout.use master"), None);
+        let own = shortcuts("mod = 'Win+Alt'\n[keys]\n'window.focus left' = 'Mod+Left'\n'window.float' = ''");
+        assert_eq!(own("window.focus left").as_deref(), Some("Win+Alt+Left"));
+        assert_eq!((own("window.float"), own("window.close").as_deref()), (None, Some("Win+Alt+Q")));
+        let taken = shortcuts("[keys]\n'layout.use master' = 'Alt+M'");
+        assert_eq!((taken("layout.use master").as_deref(), taken("layout.next")), (Some("Alt+M"), None));
     }
 
     #[test]
@@ -222,6 +349,14 @@ mod tests {
             .map(|line| format!("{line}\n"))
             .collect();
         let written = Config::parse(&on).unwrap();
+        assert_eq!(written.keys.len(), Command::DEFAULTS.len());
+        let sorted = |config: &Config| {
+            let mut all: Vec<_> =
+                config.shortcuts().iter().map(|(hotkey, command)| format!("{command} {hotkey}")).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(sorted(&written), sorted(&Config::default()));
         let (is, default) = (&written, Config::default());
         assert_eq!((is.layout.default, is.rules.len()), (default.layout.default, 1));
         assert_eq!(is.layout.master.get_ref(), default.layout.master.get_ref());

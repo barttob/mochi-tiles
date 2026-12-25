@@ -11,6 +11,7 @@ mod mover;
 mod plan;
 mod render;
 mod resident;
+mod shortcuts;
 mod view;
 mod way_back;
 

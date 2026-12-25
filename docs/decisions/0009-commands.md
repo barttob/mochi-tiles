@@ -1,0 +1,38 @@
+# 0009: Commands and their shortcuts
+
+## Decision
+
+- **Every action is a `Command`** (`core/src/command.rs`) with a name, an argument and a default shortcut. The pipe and scripts are to use the
+  same names in phase 3.
+- **A line in `[keys]` changes one shortcut; the others stay.** In mochi.toml the table replaces them all. Here there are seventeen, and nobody
+  should copy them to change one. A user's shortcut takes its keys from the default that had them; two of the user's own on the same
+  keys are a mistake with its line.
+- **What is done to a window is done to the one in front, and only if it is one of the world's.** Without that, Mod+Q in another
+  program's window would close the tile used last. From such a window `window.focus` goes back to the tiles. `window.close` asks the window in
+  front itself, so it closes a dialog and not the window behind it.
+- **On an empty screen the desktop gets the keyboard**, so that keys do not go on to the window before.
+- **Masking and holding as 0006 found** (`app/src/shortcuts.rs`). Only `window.grow` goes on while its keys are held.
+- **Growing is on Mod+Plus and Mod+Minus**, 5% of what the window divides with the one beside it. Ctrl would make Ctrl+Alt, which is
+  AltGr. A mode for it comes in phase 3.
+- **`layout.next` on Mod+M** instead of one key for each layout: Mod+D is a browser's address bar.
+- **A shortcut that is taken is named, and the rest work.**
+
+## Checked
+
+Release build, build 26300, beside a running Mochi Shell, on five tiles and a floating window of its own, with keys sent by `SendInput`.
+
+- Each command with its default shortcut, on the edge of the screens and over it, onto an empty screen and back.
+- From the key to all windows in place: 5 to 6 ms, of 8. From the key to the other window in front: 5 ms, of 8.
+- Alt+M held counted once; Alt+Plus held went on.
+- With a window of another program in front, Mod+Q, F, V, T, Plus and Mod+Shift+L did nothing, and Mod+L went to the tiles.
+- Alt, or Alt and Shift, let go before the letter: no menu, and the keyboard layout stayed Polish.
+- With Alt+T held by another program: said so, and the others worked. After `quit` the shortcuts were free.
+- Settings that change one shortcut and switch one off.
+
+## Limits
+
+- What is said about a taken shortcut goes to the terminal only. Someone who starts it otherwise does not see it.
+- In a game in fullscreen the shortcuts are still taken. Pause is the next step for that.
+- No shortcut goes to a floating window.
+- The times are for five windows, not for the twenty of the budget.
+- Not tried: a person at the keyboard for a day, and another layout than Polish and US.

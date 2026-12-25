@@ -1,6 +1,7 @@
 //! Mochi Tiles' rules, without Windows: where windows go in each layout, what a workspace holds, and the settings.
 //! Everything that decides is here and tested; the rest of the program only finds out and carries out.
 
+pub mod command;
 pub mod config;
 pub mod layout;
 pub mod tree;

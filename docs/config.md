@@ -5,6 +5,42 @@ line; `tiles_core::config::TEMPLATE` has every option at its default.
 
 Colours, corners and motion are not here: they are Mochi Shell's `[glaze]`, in `%APPDATA%\MochiShell\mochi.toml` or Mochi Tune.
 
+## mod and [keys]
+
+`mod` stands before every table: what `Mod` means in the shortcuts, `"Alt"` unless you change it. More than one is written as
+`"Win+Alt"`. With Win alone most shortcuts are taken by Windows.
+
+A line in `[keys]` changes the shortcut of one command; the others stay. `""` switches one off. A shortcut that you give to another
+command is taken from the default that had it. Keys are letters, digits, F1 to F24, `Left`, `Right`, `Up`, `Down`, `Space`, `Enter`, `Tab`,
+`Escape`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Comma`, `Period`, `Minus`, `Plus` and `Backtick`.
+
+| Command | Default | What it does |
+| --- | --- | --- |
+| `window.focus left` (`down`, `up`, `right`) | Mod+H (J, K, L) | goes to the window that way, or on to the next screen |
+| `window.move left` (`down`, `up`, `right`) | Mod+Shift+H (J, K, L) | changes places with the window that way, or goes to the next screen |
+| `window.grow right`, `window.grow left` | Mod+Plus, Mod+Minus | wider, narrower; hold it to go on |
+| `window.grow down`, `window.grow up` | Mod+Shift+Plus, Mod+Shift+Minus | taller, lower |
+| `window.float` | Mod+V | takes the window out of its tile, or puts it back into one |
+| `window.fullscreen` | Mod+F | the whole screen but for the taskbar and Mochi's Bar, or back |
+| `window.close` | Mod+Q | closes it, as its own button does |
+| `layout.turn` | Mod+T | the window and the one beside it go above each other, or back |
+| `layout.next` | Mod+M | the next layout: dwindle, master, monocle |
+| `layout.use dwindle` (`master`, `monocle`) | none | that layout |
+
+What is done to a window is done to the one in front, and only if Mochi Tiles tiles it or lets it float. From another program's window,
+`window.focus` goes back to the tiles.
+
+A program does not get these shortcuts any more while Mochi Tiles runs. To have the arrows, which take Back and Forward from
+browsers:
+
+```toml
+[keys]
+"window.focus left" = "Mod+Left"
+"window.focus right" = "Mod+Right"
+```
+
+**Do not use Ctrl+Alt with a letter** if your keyboard has AltGr: it is the same to Windows, and letters such as ą or € are lost.
+
 ## [layout]
 
 | Option | Default | Values |
@@ -49,16 +85,8 @@ do = "float"
 Names to use when their phase comes, so that they fit the rest. None of this is read yet, and using it is an error.
 
 ```toml
-mod = "Alt"                       # phase 1: what "Mod" stands for in [keys]
-
-[keys]                            # phase 1: command = shortcut, as in mochi.toml; "" switches one off
-"window.focus left" = "Mod+H"     # and J down, K up, L right; the arrows would take Back from browsers
-"window.move left" = "Mod+Shift+H"
-"window.float" = "Mod+V"
-"window.fullscreen" = "Mod+F"
-"window.close" = "Mod+Q"
-"layout.use master" = "Mod+M"
-"tiles.pause" = "Mod+Shift+P"
+[keys]                            # phase 1
+"tiles.pause" = "Mod+Shift+P"     # and phase 2:
 "workspace.show 1" = "Mod+1"
 "window.send 1" = "Mod+Shift+1"
 
