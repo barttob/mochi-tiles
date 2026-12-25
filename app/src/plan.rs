@@ -1,12 +1,13 @@
 //! The plan role: which open windows Mochi Tiles would take, and where it would put them. Only looks.
 
 use mochi_core::geometry::Rect;
-use mochi_windows::monitors::{self, Monitor};
+use mochi_windows::monitors;
 use mochi_windows::paint::render_png;
+use mochi_windows::placement;
 use mochi_windows::tasks;
 use mochi_windows::toplevel::{self, AppWindow, WindowId};
 use tiles_core::config::{Config, Traits, Treat};
-use tiles_core::workspace::Workspace;
+use tiles_core::world::{Screen, World};
 use tiles_windows::limits;
 
 use crate::args::Plan;
@@ -24,6 +25,11 @@ struct Found {
 
 pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
     let screens = monitors::all();
+    let mut config = config.clone();
+    config.layout.default = options.layout.unwrap_or(config.layout.default);
+    let known =
+        screens.iter().map(|screen| Screen { name: screen.name.clone(), work: screen.work, scale: screen.scale() });
+    let mut world = World::new(known.collect(), &config).ok_or("there is no screen")?;
     // From the back, so that the windows open as if one after another.
     let mut windows = tasks::switch_windows(None);
     windows.reverse();
@@ -41,10 +47,25 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
             topmost: window.topmost,
             fixed: !limits::is_resizable(window.id),
         });
+        // Without a place it is gone by now.
+        let Some(own) = placement::frame(window.id) else { continue };
+        if treat != Treat::Ignore {
+            world.open(window.id.raw(), &on.name, (treat == Treat::Float).then_some(own));
+        }
         found[at].push(Found { id: window.id, exe: app.exe, title: window.title, treat });
     }
+    if let Some(front) = toplevel::foreground() {
+        world.focus(front.raw());
+    }
+    let places = world.places();
     for (number, (screen, windows)) in screens.iter().zip(&found).enumerate() {
-        let tiles = arrange(options, config, screen, windows);
+        let focused = world.desks()[number].workspace.focused();
+        let tile = |window: &Found| {
+            let id = window.id.raw();
+            let rect = places.iter().find(|(other, _)| *other == id && window.treat == Treat::Tile)?.1;
+            Some(Tile { rect, name: name(&window.exe), focused: focused == Some(id) })
+        };
+        let tiles: Vec<Option<Tile>> = windows.iter().map(tile).collect();
         println!("screen {} ({} at {}%)", number + 1, place(screen.work), screen.dpi * 100 / 96);
         for (window, tile) in windows.iter().zip(&tiles) {
             let to = match (tile, window.treat) {
@@ -65,28 +86,6 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Where each window goes on `screen`; None for those that are not tiled.
-fn arrange(options: &Plan, config: &Config, screen: &Monitor, windows: &[Found]) -> Vec<Option<Tile>> {
-    let pixels = |dips: f32| (dips * screen.scale()).round() as i32;
-    let (inner, outer) = (pixels(*config.gaps.inner.get_ref()), pixels(*config.gaps.outer.get_ref()));
-    let work = screen.work;
-    let area = Rect::new(work.x + outer, work.y + outer, work.width - 2 * outer, work.height - 2 * outer);
-    let layout = options.layout.unwrap_or(config.layout.default);
-    let mut workspace = Workspace::new("1", layout, config.layout.master.get_ref() / 100.0);
-    for window in windows.iter().filter(|window| window.treat != Treat::Ignore) {
-        workspace.open(window.id.raw(), window.treat == Treat::Float);
-    }
-    if let Some(front) = toplevel::foreground() {
-        workspace.focus(front.raw());
-    }
-    let places = workspace.places(area, inner);
-    let tile = |window: &Found| {
-        let rect = places.iter().find(|(id, _)| *id == window.id.raw())?.1;
-        Some(Tile { rect, name: name(&window.exe), focused: workspace.focused() == Some(window.id.raw()) })
-    };
-    windows.iter().map(tile).collect()
 }
 
 /// What to add for a window that will not become as small as its tile.

@@ -6,6 +6,7 @@ pub mod layout;
 pub mod tree;
 pub mod way_back;
 pub mod workspace;
+pub mod world;
 
 /// A window, by its handle's number.
 pub type Id = isize;

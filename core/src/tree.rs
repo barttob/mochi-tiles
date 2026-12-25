@@ -6,7 +6,7 @@ use mochi_core::geometry::Rect;
 use crate::Id;
 
 /// How far a split may go from even.
-const RATIO: std::ops::RangeInclusive<f32> = 0.1..=0.9;
+pub(crate) const RATIO: std::ops::RangeInclusive<f32> = 0.1..=0.9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {

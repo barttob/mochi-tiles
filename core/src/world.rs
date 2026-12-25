@@ -1,0 +1,481 @@
+//! The world: every screen, the workspace on it, and every window once. Commands and news change it; where the windows go
+//! follows from it, and nothing else decides that.
+
+use mochi_core::geometry::Rect;
+use mochi_core::snap::Dir;
+
+use crate::Id;
+use crate::config::{Config, Gaps, LayoutConfig};
+use crate::layout::{Layout, beside};
+use crate::tree::Axis;
+use crate::workspace::Workspace;
+
+/// A screen as Windows describes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    /// Its device name, by which it is known again.
+    pub name: String,
+    /// Where windows may be: without the taskbar and Mochi's Bar, pixels.
+    pub work: Rect,
+    /// 1.0 is 100%.
+    pub scale: f32,
+}
+
+impl Screen {
+    fn pixels(&self, dips: f32) -> i32 {
+        (dips * self.scale).round() as i32
+    }
+
+    /// Where tiled windows go, and the gap between them.
+    fn area(&self, gaps: &Gaps) -> (Rect, i32) {
+        let Rect { x, y, width, height } = self.work;
+        let outer = self.pixels(*gaps.outer.get_ref());
+        let area = Rect::new(x + outer, y + outer, width - 2 * outer, height - 2 * outer);
+        (area, self.pixels(*gaps.inner.get_ref()))
+    }
+}
+
+/// A screen and the workspace it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Desk {
+    pub screen: Screen,
+    pub workspace: Workspace,
+}
+
+#[derive(Clone, Debug)]
+pub struct World {
+    /// Never empty; the main screen first.
+    desks: Vec<Desk>,
+    /// The one in use.
+    current: usize,
+    layout: LayoutConfig,
+    gaps: Gaps,
+}
+
+impl World {
+    /// The world on these screens, the main one first; None without any.
+    pub fn new(screens: Vec<Screen>, config: &Config) -> Option<Self> {
+        let mut world =
+            Self { desks: Vec::new(), current: 0, layout: config.layout.clone(), gaps: config.gaps.clone() };
+        world.set_screens(screens);
+        (!world.desks.is_empty()).then_some(world)
+    }
+
+    pub fn desks(&self) -> &[Desk] {
+        &self.desks
+    }
+
+    /// The screen in use, also when it has no window.
+    pub fn current(&self) -> &Desk {
+        &self.desks[self.current]
+    }
+
+    /// The window in use; None when the screen in use is empty.
+    pub fn focused(&self) -> Option<Id> {
+        self.current().workspace.focused()
+    }
+
+    /// Where every window in sight goes, pixels, on each screen the floating ones last.
+    pub fn places(&self) -> Vec<(Id, Rect)> {
+        let on = |desk: &Desk| {
+            let (area, gap) = desk.screen.area(&self.gaps);
+            desk.workspace.all_places(desk.screen.work, area, gap)
+        };
+        self.desks.iter().flat_map(on).collect()
+    }
+
+    /// The screens Windows has now, the main one first. Windows of one that is gone go to the main one. Without any, as
+    /// for a moment while they are being found, everything stays as it is.
+    pub fn set_screens(&mut self, screens: Vec<Screen>) {
+        if screens.is_empty() {
+            return;
+        }
+        let current = self.desks.get(self.current).map(|desk| desk.screen.name.clone());
+        let mut old = std::mem::take(&mut self.desks);
+        for screen in screens {
+            let desk = match old.iter().position(|desk| desk.screen.name == screen.name) {
+                Some(at) => {
+                    let mut desk = old.remove(at);
+                    let from = desk.screen.work;
+                    desk.workspace.carry(|place| carried(place, from, screen.work));
+                    Desk { screen, ..desk }
+                }
+                None => {
+                    let master = self.layout.master.get_ref() / 100.0;
+                    Desk { screen, workspace: Workspace::new("1", self.layout.default, master) }
+                }
+            };
+            self.desks.push(desk);
+        }
+        let to = self.desks[0].screen.work;
+        for gone in old {
+            let (from, in_use) = (gone.screen.work, current.as_ref() == Some(&gone.screen.name));
+            let focused = gone.workspace.focused();
+            self.desks[0].workspace.absorb(gone.workspace, |place| carried(place, from, to));
+            if let Some(focused) = focused.filter(|_| in_use) {
+                self.desks[0].workspace.focus(focused);
+            }
+        }
+        self.current = self.desks.iter().position(|desk| Some(&desk.screen.name) == current.as_ref()).unwrap_or(0);
+    }
+
+    /// A window opened, or came back after being minimised: it is in use now. It goes to the screen `on`, floating at
+    /// `float` or tiled; one that is known stays on its screen, as it was.
+    pub fn open(&mut self, id: Id, on: &str, float: Option<Rect>) {
+        let at = self.desk_of(id).or_else(|| self.desks.iter().position(|desk| desk.screen.name == on));
+        self.current = at.unwrap_or(self.current);
+        self.here().open(id, float);
+    }
+
+    pub fn close(&mut self, id: Id) {
+        if let Some(at) = self.desk_of(id) {
+            self.desks[at].workspace.close(id);
+        }
+    }
+
+    /// A window was minimised; `open` brings it back.
+    pub fn minimise(&mut self, id: Id) {
+        if let Some(at) = self.desk_of(id) {
+            self.desks[at].workspace.minimise(id);
+        }
+    }
+
+    /// Windows says that `id` has the keyboard. Unknown and minimised windows change nothing.
+    pub fn focus(&mut self, id: Id) {
+        if let Some(at) = self.desk_of(id).filter(|at| self.desks[*at].workspace.recent().contains(&id)) {
+            self.current = at;
+            self.here().focus(id);
+        }
+    }
+
+    /// The user or its program moved a window. A floating one stays there, and belongs to the screen its middle is on.
+    /// False for tiled ones: `places` says where they belong.
+    pub fn moved(&mut self, id: Id, place: Rect) -> bool {
+        let Some(from) = self.desk_of(id) else { return false };
+        if !self.desks[from].workspace.moved(id, place) {
+            return false;
+        }
+        let middle = Rect::new(place.x + place.width / 2, place.y + place.height / 2, 1, 1);
+        let to = self.desks.iter().position(|desk| desk.screen.work.overlaps(&middle));
+        if let Some(to) = to.filter(|to| *to != from) {
+            let in_use = self.focused() == Some(id);
+            self.send(id, from, to, place);
+            if in_use {
+                self.current = to;
+            }
+        }
+        true
+    }
+
+    /// Goes to the window in direction `dir`, or at the edge to the next screen that way. False when there is neither.
+    pub fn focus_toward(&mut self, dir: Dir) -> bool {
+        let (area, gap) = self.area(self.current);
+        if let Some(id) = self.here().toward(dir, area, gap) {
+            self.here().focus(id);
+            return true;
+        }
+        let Some(to) = self.next_screen(dir) else { return false };
+        // The nearest window there on the same height, as if the screens were one.
+        let own = self.focused().and_then(|own| self.places().into_iter().find(|(id, _)| *id == own));
+        let own = own.map_or(area, |(_, place)| place);
+        let (area, gap) = self.area(to);
+        self.current = to;
+        let there = &self.desks[to].workspace;
+        let mut places = there.places(area, gap);
+        if there.layout != Layout::Monocle && there.fullscreen().is_none() {
+            const HERE: Id = Id::MIN;
+            places.push((HERE, own));
+            if let Some(id) = beside(&places, HERE, dir, there.recent()) {
+                self.here().focus(id);
+            }
+        }
+        true
+    }
+
+    /// Has the window in use change places with the one in direction `dir`; at the edge, and when it floats, it goes to
+    /// the next screen that way. False when there is neither.
+    pub fn shift(&mut self, dir: Dir) -> bool {
+        let (area, gap) = self.area(self.current);
+        if self.here().shift(dir, area, gap) {
+            return true;
+        }
+        let (Some(id), Some(to)) = (self.focused(), self.next_screen(dir)) else { return false };
+        self.send(id, self.current, to, self.desks[to].screen.work);
+        self.current = to;
+        true
+    }
+
+    pub fn toggle_floating(&mut self) {
+        let (area, gap) = self.area(self.current);
+        if let Some(id) = self.focused() {
+            self.here().toggle_floating(id, area, gap);
+        }
+    }
+
+    pub fn toggle_fullscreen(&mut self) {
+        if let Some(id) = self.focused() {
+            self.here().toggle_fullscreen(id);
+        }
+    }
+
+    /// Gives the window in use a larger share along `axis`, or with a negative `by` a smaller one.
+    pub fn grow(&mut self, axis: Axis, by: f32) -> bool {
+        let (area, gap) = self.area(self.current);
+        self.here().grow(axis, by, area, gap)
+    }
+
+    /// Turns the split the window in use is in.
+    pub fn turn(&mut self) {
+        let (area, gap) = self.area(self.current);
+        self.here().turn(area, gap);
+    }
+
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.here().layout = layout;
+    }
+
+    fn here(&mut self) -> &mut Workspace {
+        &mut self.desks[self.current].workspace
+    }
+
+    fn desk_of(&self, id: Id) -> Option<usize> {
+        self.desks.iter().position(|desk| desk.workspace.holds(id))
+    }
+
+    fn area(&self, at: usize) -> (Rect, i32) {
+        self.desks[at].screen.area(&self.gaps)
+    }
+
+    fn next_screen(&self, dir: Dir) -> Option<usize> {
+        let screens: Vec<(Id, Rect)> =
+            self.desks.iter().enumerate().map(|(at, desk)| (at as Id, desk.screen.work)).collect();
+        beside(&screens, self.current as Id, dir, &[]).map(|at| at as usize)
+    }
+
+    /// Moves a window to another screen: tiled as it was, or floating near `place`.
+    fn send(&mut self, id: Id, from: usize, to: usize, place: Rect) {
+        let (old, new) = (self.desks[from].screen.work, self.desks[to].screen.work);
+        let float = self.desks[from].workspace.close(id);
+        // `place` is the whole screen when only the screen is known.
+        let float = float.map(|own| if place == new { carried(own, old, new) } else { place });
+        self.desks[to].workspace.open(id, float);
+    }
+}
+
+/// Where a floating window goes when its screen changes from `from` to `to`: nowhere while it can still be seen, else as
+/// far from the corner as it was, and inside.
+fn carried(place: Rect, from: Rect, to: Rect) -> Rect {
+    if place.overlaps(&to) {
+        return place;
+    }
+    let within = |at: i32, size: i32, start: i32, space: i32| at.min(start + space - size).max(start);
+    Rect {
+        x: within(to.x + place.x - from.x, place.width, to.x, to.width),
+        y: within(to.y + place.y - from.y, place.height, to.y, to.height),
+        ..place
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    fn screen(name: &str, x: i32, y: i32, width: i32, height: i32, scale: f32) -> Screen {
+        Screen { name: name.into(), work: Rect::new(x, y, width, height), scale }
+    }
+
+    /// A wide main screen below Mochi's Bar and an upright one at its left, as on the desk this was first tried on.
+    fn two() -> Vec<Screen> {
+        vec![screen("A", 0, 36, 3440, 1404, 1.0), screen("B", -1440, -634, 1440, 2560, 1.5)]
+    }
+
+    fn world() -> World {
+        World::new(two(), &Config::default()).unwrap()
+    }
+
+    fn at(world: &World, id: Id) -> Rect {
+        world.places().into_iter().find(|(other, _)| *other == id).unwrap().1
+    }
+
+    #[test]
+    fn gaps_have_the_size_of_their_screen() {
+        let mut w = world();
+        w.open(1, "A", None);
+        w.open(2, "B", None);
+        assert_eq!(at(&w, 1), Rect::new(8, 44, 3424, 1388));
+        assert_eq!(at(&w, 2), Rect::new(-1428, -622, 1416, 2536));
+        w.toggle_fullscreen();
+        assert_eq!(at(&w, 2), Rect::new(-1440, -634, 1440, 2560));
+        assert!(World::new(vec![], &Config::default()).is_none());
+    }
+
+    #[test]
+    fn focus_goes_on_to_the_next_screen_and_back() {
+        let mut w = world();
+        w.open(1, "B", None);
+        w.open(2, "B", None);
+        w.open(3, "A", None);
+        assert!(at(&w, 1).bottom() < at(&w, 2).y, "the upright screen splits downwards");
+        w.focus(2);
+        w.focus(3);
+        assert!(w.focus_toward(Dir::Left));
+        assert_eq!(w.focused(), Some(2), "both are beside it, and this one was used last");
+        assert!(!w.focus_toward(Dir::Left), "nothing is further left");
+        assert!(w.focus_toward(Dir::Right));
+        assert_eq!(w.focused(), Some(3));
+        w.close(3);
+        assert!(w.focus_toward(Dir::Left) && w.focus_toward(Dir::Right));
+        assert_eq!((w.current().screen.name.as_str(), w.focused()), ("A", None), "an empty screen can be gone to");
+    }
+
+    #[test]
+    fn a_window_shifted_over_the_edge_goes_to_the_next_screen() {
+        let mut w = world();
+        w.open(1, "A", None);
+        w.open(2, "A", None);
+        assert!(w.shift(Dir::Left) && at(&w, 2).x < at(&w, 1).x);
+        assert!(w.shift(Dir::Left) && w.focused() == Some(2));
+        assert!(at(&w, 2).right() < 0 && !w.shift(Dir::Left));
+        w.toggle_floating();
+        let place = at(&w, 2);
+        assert!(w.shift(Dir::Right), "one that floats goes over at once");
+        assert!(at(&w, 2).x >= 0 && (at(&w, 2).width, at(&w, 2).height) == (place.width, place.height));
+        assert_eq!(w.focused(), Some(2));
+    }
+
+    #[test]
+    fn dragging_moves_only_windows_that_float() {
+        let mut w = world();
+        w.open(1, "A", None);
+        w.open(2, "A", Some(Rect::new(100, 100, 400, 300)));
+        let tile = at(&w, 1);
+        assert!(!w.moved(1, Rect::new(5, 5, 50, 50)) && !w.moved(9, tile));
+        assert_eq!(at(&w, 1), tile);
+        assert!(w.moved(2, Rect::new(-900, 100, 400, 300)));
+        assert_eq!((w.current().screen.name.as_str(), at(&w, 2)), ("B", Rect::new(-900, 100, 400, 300)));
+    }
+
+    #[test]
+    fn windows_of_a_screen_that_goes_away_go_to_the_main_one() {
+        let mut w = world();
+        w.open(1, "A", None);
+        w.open(2, "B", None);
+        w.open(3, "B", Some(Rect::new(-1000, 1800, 400, 300)));
+        w.open(4, "B", None);
+        w.minimise(4);
+        w.focus(2);
+        w.set_screens(vec![]);
+        assert_eq!(w.desks().len(), 2, "Windows has not found its screens yet");
+        w.set_screens(vec![two().remove(0)]);
+        assert_eq!((w.focused(), w.places().len()), (Some(2), 3));
+        assert_eq!(at(&w, 3), Rect::new(440, 1140, 400, 300), "inside, as far from the corner as there is room");
+        w.open(4, "gone", None);
+        assert_eq!((w.focused(), w.places().len()), (Some(4), 4));
+
+        let lower = vec![screen("A", 0, 80, 3440, 1360, 1.0)];
+        w.moved(3, Rect::new(500, 500, 400, 300));
+        w.set_screens(lower);
+        assert_eq!((at(&w, 1).y, at(&w, 3)), (88, Rect::new(500, 500, 400, 300)), "still seen, so it stays");
+    }
+
+    /// Numbers that are the same in every run (xorshift).
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, limit: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % limit as u64) as usize
+        }
+    }
+
+    /// What must hold whatever happened before.
+    fn check(w: &World, open: &BTreeSet<Id>, minimised: &BTreeSet<Id>, told: &str) {
+        for id in open {
+            assert_eq!(w.desks.iter().filter(|desk| desk.workspace.holds(*id)).count(), 1, "{id} is once: {told}");
+        }
+        let places = w.places();
+        let seen: BTreeSet<Id> = places.iter().map(|(id, _)| *id).collect();
+        assert_eq!(seen.len(), places.len(), "one place for each: {told}");
+        assert_eq!(seen, open - minimised, "every window in sight has a place: {told}");
+        assert!(w.current < w.desks.len());
+        let here = &w.current().workspace;
+        assert!(w.focused().map_or(here.recent().is_empty(), |id| seen.contains(&id)), "{told}");
+        for desk in &w.desks {
+            let (area, gap) = desk.screen.area(&w.gaps);
+            let tiles = desk.workspace.places(area, gap);
+            for (i, (id, a)) in tiles.iter().enumerate() {
+                assert!(desk.workspace.floats(*id).is_none());
+                let inside = a.x >= area.x && a.y >= area.y && a.right() <= area.right() && a.bottom() <= area.bottom();
+                assert!(inside && a.width > 0 && a.height > 0, "{a:?} in {area:?}: {told}");
+                let apart = tiles[i + 1..].iter().all(|(_, b)| !a.overlaps(b));
+                assert!(apart || desk.workspace.layout == Layout::Monocle, "{told}");
+            }
+            if let Some(id) = desk.workspace.fullscreen() {
+                let focused = desk.workspace.focused().unwrap();
+                assert!(focused == id || desk.workspace.floats(focused).is_some(), "{told}");
+            }
+        }
+    }
+
+    #[test]
+    fn whatever_happens_no_window_is_lost_doubled_or_out_of_place() {
+        const DIRS: [Dir; 4] = [Dir::Left, Dir::Right, Dir::Up, Dir::Down];
+        let third = screen("C", 3440, 200, 1920, 1040, 1.25);
+        for seed in 1..=300 {
+            let mut random = Random(seed);
+            let mut w = world();
+            let (mut open, mut minimised, mut told) = (BTreeSet::new(), BTreeSet::new(), format!("seed {seed}"));
+            for next in 1..=150 {
+                let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
+                let dir = DIRS[random.below(4)];
+                let what = random.below(18);
+                match what {
+                    // Few enough for each to keep some pixels, even when all are on one screen.
+                    0..=2 if open.len() < 9 => {
+                        let on = ["A", "B", "C"][random.below(3)];
+                        let float = (random.below(4) == 0).then_some(Rect::new(-700 + 90 * next as i32, 50, 640, 400));
+                        w.open(next, on, float);
+                        open.insert(next);
+                    }
+                    0..=3 => {
+                        w.close(some);
+                        open.remove(&some);
+                        minimised.remove(&some);
+                    }
+                    4 if open.contains(&some) => {
+                        w.minimise(some);
+                        minimised.insert(some);
+                    }
+                    5 if minimised.contains(&some) => {
+                        w.open(some, "A", None);
+                        minimised.remove(&some);
+                        assert_eq!(w.focused(), Some(some));
+                    }
+                    6 => w.focus(some),
+                    7 | 8 => drop(w.focus_toward(dir)),
+                    9 | 10 => drop(w.shift(dir)),
+                    11 => w.toggle_floating(),
+                    12 => w.toggle_fullscreen(),
+                    13 => drop(w.grow([Axis::Across, Axis::Down][random.below(2)], 0.05)),
+                    14 => w.turn(),
+                    15 => w.set_layout(Layout::ALL[random.below(3)]),
+                    16 => drop(w.moved(some, Rect::new(random.below(5000) as i32 - 1400, 300, 500, 400))),
+                    17 => {
+                        let mut screens = two();
+                        screens.push(third.clone());
+                        screens.rotate_left(random.below(3));
+                        screens.truncate(random.below(4));
+                        w.set_screens(screens);
+                    }
+                    _ => {}
+                }
+                told = format!("{told}, {what} {some} {dir:?}");
+                check(&w, &open, &minimised, &told);
+            }
+        }
+    }
+}

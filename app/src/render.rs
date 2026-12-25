@@ -22,7 +22,7 @@ pub fn run(options: &Render) -> Result<(), String> {
     for layout in Layout::ALL {
         for count in [1, 2, 3, 6] {
             let mut workspace = Workspace::new("1", layout, 0.55);
-            (0..count).for_each(|id| workspace.open(id as Id, false));
+            (0..count).for_each(|id| workspace.open(id as Id, None));
             let mut tiles: Vec<Tile> = Vec::new();
             for (id, rect) in workspace.places(area, GAP) {
                 let focused = workspace.focused() == Some(id);

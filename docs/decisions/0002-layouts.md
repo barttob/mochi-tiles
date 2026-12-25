@@ -22,6 +22,7 @@
 
 - Once resized, a split does not turn by itself any more, also when windows around it are gone. `Tree::turn` turns it.
 - Windows that cannot be resized float since 0005.
+- In the monocle layout no direction led anywhere, since every window has the same place. Since 0007 they go through its windows.
 - Sizes a program refuses are not known to the layouts. `plan` says which windows will not fit (0005).
 
 ## Checked

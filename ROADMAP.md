@@ -51,7 +51,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 
 **Goal:** useful every day, on one workspace.
 
-- [ ] `World` in `tiles-core`: screens, their workspaces, every window once; with tests of random runs
+- [x] `World` in `tiles-core`: screens, their workspaces, every window once; with tests of random runs
+      ([0007](docs/decisions/0007-world.md))
 - [ ] The resident program: controller, Mover, `TaskWatcher`, one at a time for each session, quitting puts everything back
 - [ ] `--only <exe>` for trying it out without touching other windows
 - [ ] New windows get their tile; closed, minimised and restored ones as well

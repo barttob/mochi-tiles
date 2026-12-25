@@ -12,3 +12,4 @@ and hold here too unless one here says otherwise.
 | [0004](0004-hiding.md) | Windows of hidden workspaces are cloaked by Explorer, or hidden with `SW_HIDE` where it refuses | Accepted |
 | [0005](0005-refusals.md) | What 22 programs do with the size they are given; windows that cannot be resized float, and programs are asked for their smallest size | Accepted |
 | [0006](0006-shortcuts.md) | Shortcuts with Alt by `RegisterHotKey`, directions on H, J, K and L, and a key that keeps menus shut and the layout as it is | Accepted |
+| [0007](0007-world.md) | One world holds every screen and every window once, with the places of floating ones too | Accepted |
