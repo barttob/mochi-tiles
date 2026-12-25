@@ -85,8 +85,19 @@ pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
     let strays = HashMap::new();
     let (settled, heard_too) = (HashMap::new(), heard.clone());
     let shortcuts = Shortcuts::register(window, config.shortcuts());
-    *run.borrow_mut() =
-        Some(Run { config, only, world, monitors, mover, news, settled, strays, shortcuts, heard: heard_too });
+    *run.borrow_mut() = Some(Run {
+        config,
+        only,
+        world,
+        monitors,
+        mover,
+        news,
+        settled,
+        strays,
+        shortcuts,
+        paused: false,
+        heard: heard_too,
+    });
 
     let _watches = heard.listen(window)?;
     if let Some(run) = run.borrow_mut().as_mut() {
@@ -120,6 +131,13 @@ pub fn quit() -> Result<bool, String> {
         );
     }
     Ok(true)
+}
+
+/// Has Mochi Shell show a few words for a moment, if it runs. Never waits.
+fn show(text: &'static str) {
+    let ask = move || pipe::send(&format!("run blob.peek {text}"), ANSWER);
+    // Without the shell nobody shows it, which is no loss.
+    let _ = thread::Builder::new().name("tiles-show".into()).spawn(ask);
 }
 
 /// What Windows told since the main thread last had time. Its callbacks may come while the thread is busy (COM lets them
@@ -201,6 +219,8 @@ struct Run {
     /// How often windows left their tile by themselves, and when last.
     strays: HashMap<Id, (u8, Instant)>,
     shortcuts: Shortcuts,
+    /// Nothing is moved now. The world still hears what opens and closes.
+    paused: bool,
     heard: Rc<Heard>,
 }
 
@@ -249,6 +269,8 @@ impl Run {
             }
             Command::Use(layout) => self.world.set_layout(layout),
             Command::NextLayout => self.world.next_layout(),
+            Command::Pause => self.set_paused(!self.paused),
+            Command::Quit => window::quit(),
             _ if own.is_none() => {}
             Command::Move(dir) => drop(self.world.shift(dir)),
             Command::Grow(dir) => {
@@ -266,6 +288,17 @@ impl Run {
             // The one in front itself, which may be a dialog of the world's window.
             Command::Close => front.into_iter().for_each(toplevel::close),
         }
+    }
+
+    /// Going on, every window goes to its place again.
+    fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        self.shortcuts.set_paused(paused);
+        // The Mover may be about to ask a window once more.
+        self.mover.place(Vec::new());
+        self.settled.clear();
+        self.strays.clear();
+        show(if paused { "Mochi Tiles is paused" } else { "Mochi Tiles goes on" });
     }
 
     fn bring_focused_to_front(&self) {
@@ -388,6 +421,9 @@ impl Run {
             self.world.moved(id, place);
             return;
         }
+        if self.paused {
+            return;
+        }
         // While the Mover is at it, its news come first.
         let Some((asked, got)) = self.settled.get(&id).copied() else { return };
         let wanted = self.world.places().into_iter().find(|(other, _)| *other == id).map(|(_, place)| place);
@@ -430,6 +466,9 @@ impl Run {
         let mut places = self.world.places();
         *self.heard.known.borrow_mut() = places.iter().map(|(id, _)| *id).collect();
 
+        if self.paused {
+            return;
+        }
         // A game or video in front has its screen for itself.
         let alone = front
             .and_then(|front| Some((front, placement::frame(front)?)))

@@ -31,6 +31,8 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt+Plus, Alt+Minus | wider, narrower; with Shift taller, lower |
 | Alt+V, Alt+F, Alt+Q | let it float, give it the whole screen, close it |
 | Alt+T, Alt+M | turn the split, next layout |
+| Alt+Shift+P | pause, for a game or a program that needs these keys; again to go on |
+| Alt+Shift+E | put every window back and quit |
 
 [docs/config.md](docs/config.md#mod-and-keys) says how to change them.
 

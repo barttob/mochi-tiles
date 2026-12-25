@@ -260,6 +260,8 @@ pub const TEMPLATE: &str = "\
 # \"layout.use dwindle\" = \"\"              # the layouts by name: dwindle, master, monocle
 # \"layout.use master\" = \"\"
 # \"layout.use monocle\" = \"\"
+# \"tiles.pause\" = \"Mod+Shift+P\"          # moves nothing and frees the other shortcuts, until pressed again
+# \"tiles.quit\" = \"Mod+Shift+E\"           # puts every window back and ends, also while paused
 
 # [layout]
 # default = \"dwindle\"           # dwindle | master | monocle

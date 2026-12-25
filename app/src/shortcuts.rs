@@ -12,23 +12,35 @@ const HELD_MS: u32 = 15;
 
 pub struct Shortcuts {
     window: Window,
-    /// The id of each is its place here.
-    registered: Vec<(Hotkey, Command)>,
+    /// The id of each is its place here; with whether it is ours now.
+    all: Vec<(Hotkey, Command, bool)>,
     /// Keys of shortcuts that are down since their first press.
     held: Vec<u16>,
 }
 
 impl Shortcuts {
-    /// Registers these; says which another program has already, and goes on with the rest.
     pub fn register(window: Window, shortcuts: Vec<(Hotkey, Command)>) -> Self {
-        let mut registered = Vec::with_capacity(shortcuts.len());
-        for (key, command) in shortcuts {
-            match hotkey::register(&window, registered.len() as i32, key) {
-                Ok(()) => registered.push((key, command)),
-                Err(_) => eprintln!("mochi-tiles: {key} for {command} is already used by another program"),
+        let all = shortcuts.into_iter().map(|(key, command)| (key, command, false)).collect();
+        let mut shortcuts = Self { window, all, held: Vec::new() };
+        shortcuts.set_paused(false);
+        shortcuts
+    }
+
+    /// Takes every shortcut, or while `paused` only those that work then, and lets go of the others. Says which another
+    /// program has, and goes on with the rest.
+    pub fn set_paused(&mut self, paused: bool) {
+        for (id, (key, command, ours)) in self.all.iter_mut().enumerate() {
+            let wanted = !paused || command.works_paused();
+            if *ours && !wanted {
+                hotkey::unregister(&self.window, id as i32);
+                *ours = false;
+            } else if wanted && !*ours {
+                *ours = hotkey::register(&self.window, id as i32, *key).is_ok();
+                if !*ours {
+                    eprintln!("mochi-tiles: {key} for {command} is already used by another program");
+                }
             }
         }
-        Self { window, registered, held: Vec::new() }
     }
 
     /// The command of a shortcut that arrived; None when its key is only held down still.
@@ -36,7 +48,8 @@ impl Shortcuts {
         // First: with only the modifiers seen, the program in front would open its menu when they are let go, and
         // Windows would change the keyboard layout after Alt+Shift.
         keyboard::tap(vk::MASK);
-        let (key, command) = *self.registered.get(usize::try_from(id).ok()?)?;
+        // One may still be on its way while it is let go of.
+        let (key, command, _) = *self.all.get(usize::try_from(id).ok()?).filter(|(.., ours)| *ours)?;
         // The masking key makes Windows send held keys again, although it was asked not to.
         if self.held.contains(&key.vk) {
             return command.repeats().then_some(command);
@@ -57,6 +70,7 @@ impl Shortcuts {
 
 impl Drop for Shortcuts {
     fn drop(&mut self) {
-        (0..self.registered.len()).for_each(|id| hotkey::unregister(&self.window, id as i32));
+        let ours = self.all.iter().enumerate().filter(|(_, (.., ours))| *ours);
+        ours.for_each(|(id, _)| hotkey::unregister(&self.window, id as i32));
     }
 }

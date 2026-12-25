@@ -58,7 +58,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] New windows get their tile; closed, minimised and restored ones as well ([0008](docs/decisions/0008-resident.md))
 - [x] `[keys]` and `mod`: focus, move, float, fullscreen, close, layout, turn, grow ([0009](docs/decisions/0009-commands.md))
 - [x] A shortcut that is taken is named, and the others work; none opens a menu or changes the keyboard layout (0006)
-- [ ] Pause, which lets go of every shortcut but its own
+- [x] Pause, which lets go of every shortcut but its own and the one that puts every window back
 - [x] Focus and moves go on to the next screen at the edge
 - [ ] Border colours: `accent` for the window in use, `border` for the others, from the theme, live
 - [ ] Programs that refuse a size sit in the middle of their tile

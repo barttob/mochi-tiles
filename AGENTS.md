@@ -15,7 +15,7 @@ next and `docs/decisions/` why things are as they are.
 rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windows that are open; `render`, which draws the
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
 `quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`. It has no
-pause, borders or `why` yet.
+borders or `why` yet.
 Everything else is in the ROADMAP.
 
 ## Always give the windows back
@@ -29,7 +29,7 @@ This rule goes before every other one. A window manager that dies badly leaves p
   only with `tiles_windows::hiding::Hiding`, and run `crash-test` after changing anything about it. A new kind of change to a window
   needs its undoing in `tiles_windows::state` and its place in the test.
 - **`mochi-tiles restore` does it by hand**, from any terminal, without the program running. So does a shortcut that works while everything is
-  paused.
+  paused, `tiles.quit`.
 - Quitting puts everything back too.
 - **Never close, end or activate a window the user did not ask for.** Never touch windows of programs that run as administrator, nor
   those a rule says to leave alone.

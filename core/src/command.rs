@@ -21,13 +21,17 @@ pub enum Command {
     Turn,
     Use(Layout),
     NextLayout,
+    /// Moves nothing and lets go of the other shortcuts, until it is asked for again.
+    Pause,
+    /// Puts every window back and ends.
+    Quit,
 }
 
 const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir::Up, "up"), (Dir::Down, "down")];
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 20] = [
+    pub const DEFAULTS: [(&str, &str); 22] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -48,6 +52,8 @@ impl Command {
         ("layout.use dwindle", ""),
         ("layout.use master", ""),
         ("layout.use monocle", ""),
+        ("tiles.pause", "Mod+Shift+P"),
+        ("tiles.quit", "Mod+Shift+E"),
     ];
 
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -70,12 +76,19 @@ impl Command {
             "window.close" => (Self::Close, false),
             "layout.turn" => (Self::Turn, false),
             "layout.next" => (Self::NextLayout, false),
+            "tiles.pause" => (Self::Pause, false),
+            "tiles.quit" => (Self::Quit, false),
             _ => return Err(format!("'{name}' is not a command")),
         };
         if words.next().is_some() || argument.is_some() != takes_one {
             return Err(format!("'{text}' says more than {name} takes"));
         }
         Ok(command)
+    }
+
+    /// Whether its shortcut stays while everything else is paused.
+    pub fn works_paused(self) -> bool {
+        matches!(self, Self::Pause | Self::Quit)
     }
 
     /// Whether holding its shortcut does it again and again.
@@ -98,6 +111,8 @@ impl fmt::Display for Command {
             Self::Turn => f.write_str("layout.turn"),
             Self::Use(layout) => write!(f, "layout.use {}", layout.name()),
             Self::NextLayout => f.write_str("layout.next"),
+            Self::Pause => f.write_str("tiles.pause"),
+            Self::Quit => f.write_str("tiles.quit"),
         }
     }
 }
