@@ -114,7 +114,9 @@ These are certain to come up. Solve each in the phase the ROADMAP names, and wri
    default modifier. If Win shortcuts turn out to be a must, the shell's hook should take them for this program (a new
    part of `KeyPolicy`, sent over the pipe), and a hook of its own runs only while the shell does not.
 4. **Shortcuts already taken.** The shell has Alt+Space, Alt+Tab, Ctrl+Alt+Tab, Win, Win+Tab, Win+1 to 9, Win+Alt+Z,
-   Win+Alt+O and Win+Ctrl+Alt+arrows by default. `RegisterHotKey` fails for one that is taken: name it, and go on.
+   Win+Alt+O and Win+Ctrl+Alt+arrows by default. `RegisterHotKey` fails for one that is taken: name it, and go on. The
+   other way round, **Pop uses Alt+1 to Alt+9 for its rows while it is open** and would not get them any more
+   (`docs/decisions/0006-shortcuts.md`): solve it in phase 2, before `workspace.show` has them.
 5. **Virtual desktops.** Spread shows Windows' desktops; workspaces are not those. Tile only windows of the desktop shown,
    and keep a set of workspaces for each desktop (`mochi_windows::desktops::read` and `watch`).
 6. **The shell's own windows.** Its Bar, Blob, Pop and the like are tool windows and are never offered to this program.

@@ -11,3 +11,4 @@ and hold here too unless one here says otherwise.
 | [0003](0003-way-back.md) | What a window was like is on the disk before it is changed; a second process, the keeper, puts all back when the first dies | Accepted |
 | [0004](0004-hiding.md) | Windows of hidden workspaces are cloaked by Explorer, or hidden with `SW_HIDE` where it refuses | Accepted |
 | [0005](0005-refusals.md) | What 22 programs do with the size they are given; windows that cannot be resized float, and programs are asked for their smallest size | Accepted |
+| [0006](0006-shortcuts.md) | Shortcuts with Alt by `RegisterHotKey`, directions on H, J, K and L, and a key that keeps menus shut and the layout as it is | Accepted |

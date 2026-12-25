@@ -41,7 +41,7 @@ but by its program. Do not try to force these.
 | Hidden workspaces by cloaking, with `SW_HIDE` where that fails | 0, done |
 | A process that watches and puts windows back when the manager dies | 0 |
 | Rules by program, class and title, with a list of known troublemakers in the default settings | 1 |
-| Focus, move and resize by direction with Alt and arrows or hjkl; Alt+Shift moves | 1 |
+| Focus, move and resize by direction with Alt and hjkl (or arrows, if wanted); Alt+Shift moves | 1 |
 | A pause that lets go of everything, shortcuts included, until pressed again | 1 |
 | Workspaces bound to a screen, kept when empty if wanted | 2 |
 | Modes for shortcuts, such as one for resizing | 3 |

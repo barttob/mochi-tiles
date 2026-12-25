@@ -82,14 +82,19 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
 
 ## Shortcuts
 
-- `RegisterHotKey`, not a hook; why is in `docs/mochi.md`. It gives a press, not a release, and repeats unless `MOD_NOREPEAT` is set.
+- `RegisterHotKey`, not a hook; why is in `docs/mochi.md`. It gives a press, not a release. Every letter and digit is free with Alt and
+  with Alt+Shift beside the shell (0006).
+- **Send an unassigned key (`0xE8`) as soon as a shortcut arrives.** Otherwise letting go of Alt before the letter opens the program's
+  menu, and with Alt+Shift it changes the keyboard layout.
+- **After that key `MOD_NOREPEAT` no longer holds repeats back.** Look at the pressed key every 15 ms until it is up, and take what
+  arrives before as repeats.
 - A mode registers its keys when it begins, plain letters too, and unregisters them when it ends. **`Hotkey::parse` refuses plain
   letters**, rightly for the shell; modes need a parser of their own. A mode ends with Escape, always, and by itself when nothing is
   pressed for a while.
 - Alt+letter is a menu's shortcut in many programs. It is still the best default; make changing the modifier one line in the settings
-  (`mod = "Alt"`).
-- With layouts that have AltGr (Polish, German), AltGr is Ctrl+Alt: a shortcut with Ctrl+Alt+letter would take letters away
-  from people. Never have one by default.
+  (`mod = "Alt"`). Alt+Left and Alt+Right are Back and Forward, so directions are H, J, K and L.
+- With layouts that have AltGr (Polish, German), AltGr is Ctrl+Alt: a shortcut with Ctrl+Alt+letter takes letters away from people
+  (tried: `ą` was gone). Never have one by default. Those with Alt alone leave AltGr's letters be.
 - Dragging with Alt held needs a low-level mouse hook, only while Alt is down, on a thread of its own that never waits.
 
 ## Fullscreen

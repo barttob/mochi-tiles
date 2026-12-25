@@ -52,8 +52,8 @@ Names to use when their phase comes, so that they fit the rest. None of this is 
 mod = "Alt"                       # phase 1: what "Mod" stands for in [keys]
 
 [keys]                            # phase 1: command = shortcut, as in mochi.toml; "" switches one off
-"window.focus left" = "Mod+Left"
-"window.move left" = "Mod+Shift+Left"
+"window.focus left" = "Mod+H"     # and J down, K up, L right; the arrows would take Back from browsers
+"window.move left" = "Mod+Shift+H"
 "window.float" = "Mod+V"
 "window.fullscreen" = "Mod+F"
 "window.close" = "Mod+Q"

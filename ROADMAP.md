@@ -33,12 +33,13 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
    after a crash. Choose, with a decision record: cloaking ([0004](docs/decisions/0004-hiding.md))
 4. [x] **Refusals:** a list of 20 common programs, with smallest sizes, steps, and those that move themselves back
    ([0005](docs/decisions/0005-refusals.md))
-5. [ ] **Shortcuts:** `RegisterHotKey` with Alt beside a running Mochi Shell; which are taken
+5. [x] **Shortcuts:** `RegisterHotKey` with Alt beside a running Mochi Shell; which are taken
+   ([0006](docs/decisions/0006-shortcuts.md))
 
 ### Done when
 - [x] 100 ends by force (`Stop-Process -Force`) at random moments leave every window visible and where it was
 - [ ] The same after Explorer restarts, after signing out and in, and with the watching process ended as well (then with `restore`)
-- [ ] Every limit found is in `docs/windows.md` or a decision record
+- [x] Every limit found is in `docs/windows.md` or a decision record
 
 | If this fails | Then |
 | --- | --- |
@@ -55,7 +56,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] `--only <exe>` for trying it out without touching other windows
 - [ ] New windows get their tile; closed, minimised and restored ones as well
 - [ ] `[keys]` and `mod`: focus, move, float, fullscreen, close, layout, turn, grow
-- [ ] A shortcut that is taken is named, and the others work
+- [ ] A shortcut that is taken is named, and the others work; none opens a menu or changes the keyboard layout (0006)
 - [ ] Pause, which lets go of every shortcut but its own
 - [ ] Focus and moves go on to the next screen at the edge
 - [ ] Border colours: `accent` for the window in use, `border` for the others, from the theme, live
@@ -77,6 +78,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] Unplugging and plugging in screens, docking, sleep: everything is back where it was
 - [ ] A set of workspaces for each virtual desktop of Windows
 - [ ] `[workspace.<name>]`: screen, layout, gaps, kept when empty
+- [ ] Pop keeps Alt+1 to Alt+9 for its rows while it is open (`docs/mochi.md`)
 - [ ] The shell's Flip and taskbar find windows on hidden workspaces: marks and `window.focus` on the pipe (`docs/mochi.md`; the
       shell's part is done)
 - [ ] Layouts and workspaces come back after a restart. This is stored: `docs/privacy.md` in the same change
