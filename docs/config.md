@@ -12,6 +12,7 @@ What a change does to the windows that are open:
   when you change something else.
 - One that is to be ignored goes back to where it was before it was tiled.
 - Another `default` layout or `master` is for every screen. A layout you chose with a shortcut stays while `default` is the same.
+- A workspace whose `screen` you change goes there, and you go along if it is the one in use.
 
 Colours, corners and motion are not here: they are Mochi Shell's `[glaze]`, in `%APPDATA%\MochiShell\mochi.toml` or Mochi Tune.
 
@@ -74,6 +75,34 @@ browsers:
 | `inner` | `8` | 0 to 64 DIPs between windows |
 | `outer` | `8` | 0 to 64 DIPs to the edges of the screen, or to Mochi's Bar |
 
+## [workspace.<name>]
+
+What is different about one workspace, with a table for each, such as `[workspace.1]` or `[workspace.mail]`. What is not given is as
+everywhere.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `screen` | the one in use | the screen it belongs to: 1 is the main one, the others follow from left to right. `mochi-tiles plan` shows the numbers |
+| `layout` | `default` of `[layout]` | the layout it begins with: `dwindle`, `master` or `monocle` |
+| `gaps` | `[gaps]` | `{ inner = 0, outer = 0 }`, or only one of them |
+| `keep` | `false` | `true`: it is there from the start and stays without a window, on the main screen if `screen` is not given |
+
+```toml
+[workspace.mail]
+screen = 2
+layout = "master"
+keep = true
+
+[keys]
+"workspace.show mail" = "Mod+Y"
+"window.take mail" = "Mod+Shift+Y"
+```
+
+- A screen begins with the first workspace that belongs to it: numbers first, then names. Without any it takes the lowest number that belongs
+  to no other screen.
+- While its screen is not plugged in, a workspace is on another one, and goes there once it is.
+- One that you move to another screen with `workspace.move` stays there, until it is made anew or you change its `screen`.
+
 ## [[rule]]
 
 `mochi-tiles why` says for each open window which rule decided, with its line, or what else did.
@@ -106,10 +135,6 @@ do = "float"
 Names to use when their phase comes, so that they fit the rest. None of this is read yet, and using it is an error.
 
 ```toml
-[workspace.1]                     # phase 2
-screen = 2
-layout = "master"
-
 [mode.resize]                     # phase 3
 keys = { "window.grow left" = "Left", "window.grow right" = "Right" }
 ```

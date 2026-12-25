@@ -6,7 +6,7 @@ use std::time::Duration;
 use mochi_core::geometry::Rect;
 use mochi_core::json::Json;
 use mochi_core::poke::{self, Fields};
-use mochi_windows::monitors::{self, Monitor};
+use mochi_windows::monitors::Monitor;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::{pipe, tasks, tiles};
 use tiles_core::Id;
@@ -15,7 +15,7 @@ use tiles_core::why::{Facts, Reason};
 use tiles_core::world::World;
 use tiles_windows::state;
 
-use crate::found::{as_if_started, examine, name};
+use crate::found::{self, as_if_started, examine, name};
 
 /// How long to wait for the one that runs. It asks many programs for their names.
 const ANSWER: Duration = Duration::from_secs(3);
@@ -65,7 +65,7 @@ pub fn run(wanted: Option<&str>, config: impl FnOnce() -> Result<Config, String>
 }
 
 fn would(config: &Config) -> Result<Fields, String> {
-    let monitors = monitors::all();
+    let monitors = found::monitors();
     let (world, found) = as_if_started(&monitors, config)?;
     let reasons = found.iter().flatten().map(|window| (window.id.raw(), window.reason)).collect();
     let covers = |id| {

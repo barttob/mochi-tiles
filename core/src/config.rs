@@ -11,7 +11,7 @@ use mochi_core::hotkey::Hotkey;
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::command::Command;
+use crate::command::{Command, LONGEST, is_workspace};
 use crate::layout::Layout;
 use crate::why::Reason;
 
@@ -25,6 +25,9 @@ pub struct Config {
     keys: BTreeMap<Spanned<String>, Spanned<String>>,
     pub layout: LayoutConfig,
     pub gaps: Gaps,
+    /// What is different about some workspaces, by name.
+    #[serde(rename = "workspace")]
+    pub workspaces: Workspaces,
     /// The first that fits a window decides.
     #[serde(rename = "rule")]
     pub rules: Vec<Spanned<Rule>>,
@@ -40,6 +43,7 @@ impl Default for Config {
             keys: BTreeMap::new(),
             layout: LayoutConfig::default(),
             gaps: Gaps::default(),
+            workspaces: Workspaces::new(),
             rules: Vec::new(),
             rule_lines: Vec::new(),
         }
@@ -74,6 +78,28 @@ impl Default for Gaps {
     fn default() -> Self {
         Self { inner: spanned(8.0), outer: spanned(8.0) }
     }
+}
+
+pub type Workspaces = BTreeMap<Spanned<String>, WorkspaceConfig>;
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct WorkspaceConfig {
+    /// The number of the screen it belongs to, from 1, which is the main one.
+    pub screen: Option<Spanned<usize>>,
+    /// The layout it begins with.
+    pub layout: Option<Layout>,
+    pub gaps: OwnGaps,
+    /// Whether it is there also without a window.
+    pub keep: bool,
+}
+
+/// Those that are not given are as everywhere.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct OwnGaps {
+    pub inner: Option<Spanned<f32>>,
+    pub outer: Option<Spanned<f32>>,
 }
 
 fn spanned<T>(value: T) -> Spanned<T> {
@@ -163,6 +189,17 @@ impl Config {
         range(&config.gaps.inner, "inner", 0.0, 64.0)?;
         range(&config.gaps.outer, "outer", 0.0, 64.0)?;
         config.check_keys(text)?;
+        for (name, own) in &config.workspaces {
+            let wrong = |at: usize, message: String| Err(ConfigError::at(text, at, message));
+            if !is_workspace(name.get_ref()) {
+                return wrong(name.span().start, format!("a workspace's name is one word of up to {LONGEST} letters"));
+            }
+            if let Some(screen) = own.screen.as_ref().filter(|screen| *screen.get_ref() == 0) {
+                return wrong(screen.span().start, "screens are counted from 1, which is the main one".into());
+            }
+            own.gaps.inner.as_ref().map_or(Ok(()), |inner| range(inner, "inner", 0.0, 64.0))?;
+            own.gaps.outer.as_ref().map_or(Ok(()), |outer| range(outer, "outer", 0.0, 64.0))?;
+        }
         for rule in &config.rules {
             let Rule { exe, title, class, .. } = rule.get_ref();
             if exe.is_none() && title.is_none() && class.is_none() {
@@ -315,6 +352,13 @@ pub const TEMPLATE: &str = "\
 # inner = 8                     # 0 to 64 DIPs between windows
 # outer = 8                     # 0 to 64 DIPs to the edges of the screen or Mochi's Bar
 
+# What is different about one workspace; a table for each. What is not given is as everywhere.
+# [workspace.mail]
+# screen = 1                    # where it belongs: 1 is the main one, then from left to right
+# layout = \"master\"             # the layout it begins with
+# gaps = { inner = 0, outer = 0 }
+# keep = true                   # there from the start, and also without a window
+
 # The first rule that fits a window decides. Give any of exe (without .exe), title and class; * is any text.
 # [[rule]]
 # exe = \"calculatorapp\"
@@ -333,6 +377,11 @@ mod tests {
         assert_eq!(line("[layout]\nmaster = 5"), 2);
         assert_eq!(line("[gaps]\n\n[[rule]]\ndo = 'float'"), 3);
         assert_eq!(line("[[rule]]\nexe = 'x'\ndo = 'hide'"), 3);
+        assert_eq!(line("[workspace.1]\nscreen = 0"), 2);
+        assert_eq!(line("[workspace.1]\nlayout = 'master'\nscreen = -1"), 3);
+        assert_eq!(line("[workspace.1]\nkeep = true\n[workspace.'my mail']\nkeep = true"), 3);
+        assert_eq!(line("[workspace.1]\ngaps = { inner = 4, outer = 65 }"), 2);
+        assert_eq!(line("[workspace.1]\ngap = 4"), 2);
         assert_eq!(line("\nmod = 'Hyper'"), 2);
         assert_eq!(line("mod = ''"), 1);
         assert_eq!(line("[keys]\n'window.float' = 'Mod+V'\n'window.dance' = 'Mod+D'"), 3);
@@ -419,7 +468,7 @@ mod tests {
         };
         assert_eq!(sorted(&written), sorted(&Config::default()));
         let (is, default) = (&written, Config::default());
-        assert_eq!((is.layout.default, is.rules.len()), (default.layout.default, 1));
+        assert_eq!((is.layout.default, is.rules.len(), is.workspaces.len()), (default.layout.default, 1, 1));
         assert_eq!(is.layout.master.get_ref(), default.layout.master.get_ref());
         assert_eq!(is.gaps.inner.get_ref(), default.gaps.inner.get_ref());
         assert_eq!(is.gaps.outer.get_ref(), default.gaps.outer.get_ref());

@@ -84,7 +84,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] Unplugging and plugging in screens, docking, sleep: everything is back where it was. Built and tried with a screen that
       was only said to be gone ([0015](docs/decisions/0015-screens.md)); a real cable, dock and sleep are still to be tried
 - [ ] A set of workspaces for each virtual desktop of Windows
-- [ ] `[workspace.<name>]`: screen, layout, gaps, kept when empty
+- [x] `[workspace.<name>]`: screen, layout, gaps, kept when empty ([0016](docs/decisions/0016-workspace-settings.md))
 - [x] Pop keeps Alt+1 to Alt+9 for its rows while it is open (`docs/mochi.md`)
 - [x] The shell's Flip and taskbar find windows on hidden workspaces: marks and `window.focus` on the pipe (`docs/mochi.md`; the
       shell's part is done)

@@ -1,7 +1,6 @@
 //! The plan role: which open windows Mochi Tiles would take, and where it would put them. Only looks.
 
 use mochi_core::geometry::Rect;
-use mochi_windows::monitors;
 use mochi_windows::paint::render_png;
 use tiles_core::Id;
 use tiles_core::config::{Config, Treat};
@@ -14,9 +13,12 @@ use crate::view::{self, Tile};
 const PICTURE: f32 = 960.0;
 
 pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
-    let screens = monitors::all();
+    let screens = found::monitors();
     let mut config = config.clone();
-    config.layout.default = options.layout.unwrap_or(config.layout.default);
+    if let Some(layout) = options.layout {
+        config.layout.default = layout;
+        config.workspaces.values_mut().for_each(|own| own.layout = None);
+    }
     let (world, found) = found::as_if_started(&screens, &config)?;
     let places = world.places();
     for (number, (screen, windows)) in screens.iter().zip(&found).enumerate() {

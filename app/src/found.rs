@@ -10,6 +10,13 @@ use tiles_core::world::{Screen, World};
 use tiles_windows::screens::key;
 use tiles_windows::{limits, state};
 
+/// Every screen in the order of their numbers in the settings: the main one, then from left to right.
+pub fn monitors() -> Vec<Monitor> {
+    let mut all = monitors::all();
+    all.sort_by_key(|m| (!m.primary, m.rect.x, m.rect.y));
+    all
+}
+
 pub fn screens(monitors: &[Monitor]) -> Vec<Screen> {
     let screen = |m: &Monitor| Screen { name: m.name.clone(), key: key(&m.name), work: m.work, scale: m.scale() };
     monitors.iter().map(screen).collect()

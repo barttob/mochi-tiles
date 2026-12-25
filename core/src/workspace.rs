@@ -13,6 +13,10 @@ pub struct Workspace {
     pub layout: Layout,
     /// The first window's share in the master layout.
     pub master: f32,
+    /// It is there also without a window.
+    pub kept: bool,
+    /// The screen its settings want was not there yet; it goes there as soon as it is.
+    pub waits: bool,
     tiled: Tree,
     /// Windows that keep the place their user gave them, above the tiled ones.
     floating: Vec<(Id, Rect)>,
@@ -41,6 +45,8 @@ impl Workspace {
             name: name.into(),
             layout,
             master,
+            kept: false,
+            waits: false,
             tiled: Tree::default(),
             floating: Vec::new(),
             minimised: Vec::new(),
@@ -77,6 +83,11 @@ impl Workspace {
     /// Whether it has no window, minimised ones counted.
     pub fn is_empty(&self) -> bool {
         self.recent.is_empty() && self.minimised.is_empty()
+    }
+
+    /// Whether it is gone as soon as nobody looks at it.
+    pub fn is_spare(&self) -> bool {
+        self.is_empty() && !self.kept
     }
 
     pub fn is_minimised(&self, id: Id) -> bool {
@@ -314,6 +325,7 @@ impl Workspace {
     /// The user wants it where it is now.
     pub fn stay(&mut self) {
         self.away = None;
+        self.waits = false;
     }
 
     fn last_tiled(&self) -> Option<Id> {

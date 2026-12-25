@@ -34,7 +34,7 @@ use crate::found::{compare, examine, screens};
 use crate::mover::{Colour, Front, Mover, MoverNews, Place, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
 use crate::why::{self, Known};
-use crate::{settings, way_back};
+use crate::{found, settings, way_back};
 
 /// Looks at windows that moved, once they have been still for `STILL`.
 const LOOK: usize = 1;
@@ -112,7 +112,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         waker.wake();
     };
     let (config, _file) = settings::follow(settings, on_change)?;
-    let monitors = monitors::all();
+    let monitors = found::monitors();
     let world = World::new(screens(&monitors), &config).ok_or("there is no screen")?;
     let (mover, news) = Mover::start(way_back::default_state()?, window.waker())?;
     let strays = HashMap::new();
@@ -351,7 +351,7 @@ impl Run {
                 window.kill_timer(SCREENS);
                 // The colours, dark mode or the wallpaper may be what changed.
                 self.look.refresh();
-                let monitors = monitors::all();
+                let monitors = found::monitors();
                 // Without any, Windows tells again as soon as there is one.
                 if !monitors.is_empty() {
                     self.changing = false;
@@ -381,12 +381,12 @@ impl Run {
         self.changing
             || self.changed.is_some_and(|since| since.elapsed() < UNSETTLED)
             // Windows tells of it a while after it has begun.
-            || !is_same(&monitors::all(), &self.monitors)
+            || !is_same(&found::monitors(), &self.monitors)
     }
 
     /// Whether Windows minimised the window because its screen went away, as it does unless it is told not to.
     fn is_swept(&self, id: Id) -> bool {
-        let is_gone = |screen: &Screen| !screens(&monitors::all()).iter().any(|other| other.key == screen.key);
+        let is_gone = |screen: &Screen| !screens(&found::monitors()).iter().any(|other| other.key == screen.key);
         self.swept.contains(&id)
             || self.world.screen_of(id).is_some_and(is_gone)
             || self.is_unsettled() && self.world.is_away(id)
@@ -566,7 +566,7 @@ impl Run {
             self.turn();
         }
         // Heard of before Windows says so, or else windows would be put on a screen that is gone.
-        if !self.changing && !is_same(&monitors::all(), &self.monitors) {
+        if !self.changing && !is_same(&found::monitors(), &self.monitors) {
             self.screens_change(window);
         }
         self.arrange();
@@ -813,7 +813,7 @@ impl Run {
     fn other_screen(&self, window: WindowId) -> Option<String> {
         let on = monitors::of_window(window)?.name;
         let known = self.world.desks().iter().find(|desk| desk.workspace.holds(window.raw()))?;
-        (known.screen.name != on && is_same(&monitors::all(), &self.monitors)).then_some(on)
+        (known.screen.name != on && is_same(&found::monitors(), &self.monitors)).then_some(on)
     }
 
     /// Whether a floating window is somewhere else than it was brought to. That is where it belongs then, which the world

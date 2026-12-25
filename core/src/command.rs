@@ -40,7 +40,12 @@ pub enum Command {
 }
 
 /// Of a workspace's name.
-const LONGEST: usize = 32;
+pub const LONGEST: usize = 32;
+
+/// Whether a workspace can have this name: one word, since it stands in commands.
+pub fn is_workspace(name: &str) -> bool {
+    !name.is_empty() && !name.contains(char::is_whitespace) && name.chars().count() <= LONGEST
+}
 
 const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir::Up, "up"), (Dir::Down, "down")];
 
@@ -105,8 +110,10 @@ impl Command {
             found.ok_or(format!("{name} needs left, right, up or down"))
         };
         let workspace = || {
-            let short = |name: &&str| name.chars().count() <= LONGEST;
-            argument.filter(short).map(str::to_string).ok_or(format!("{name} needs a workspace, such as 1 or mail"))
+            argument
+                .filter(|name| is_workspace(name))
+                .map(str::to_string)
+                .ok_or(format!("{name} needs a workspace, such as 1 or mail"))
         };
         let (command, takes_one) = match name {
             "window.focus" => (Self::Focus(dir()?), true),
