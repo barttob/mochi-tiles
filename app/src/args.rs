@@ -14,6 +14,8 @@ Usage:
       --layout <dwindle|master|monocle>    another layout than the settings'
       --picture <file.png>                 draw the main screen's plan too
       --config <file>                      settings other than %APPDATA%\\MochiTiles\\tiles.toml
+  mochi-tiles why [program]                say what decided about each open window, the one in front first
+      --config <file>                      settings to go by when Mochi Tiles does not run
   mochi-tiles check [file]                 say what is wrong with the settings
   mochi-tiles restore                      the same, also when it crashed or hangs
   mochi-tiles render                       draw every layout as PNG files, with sample windows
@@ -30,6 +32,10 @@ pub enum Role {
     },
     Quit,
     Plan(Plan),
+    Why {
+        program: Option<String>,
+        config: Option<PathBuf>,
+    },
     Render(Render),
     Check {
         config: Option<PathBuf>,
@@ -75,6 +81,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
         "start" => Role::Start { config: None, only: None },
         "quit" => Role::Quit,
         "plan" => Role::Plan(Plan::default()),
+        "why" => Role::Why { program: None, config: None },
         "render" => Role::Render(Render { light: false, scale: 1.0, out: r"target\render".into() }),
         "check" => Role::Check { config: None },
         "restore" => Role::Restore { state: None },
@@ -95,6 +102,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
             (Role::Plan(plan), "--picture") => plan.picture = Some(value()?.into()),
             (Role::Start { config, .. }, "--config") => *config = Some(value()?.into()),
             (Role::Start { only, .. }, "--only") => *only = Some(value()?),
+            (Role::Why { config, .. }, "--config") => *config = Some(value()?.into()),
+            (Role::Why { program: program @ None, .. }, name) if !name.starts_with("--") => {
+                *program = Some(name.into())
+            }
             (Role::Plan(plan), "--config") => plan.config = Some(value()?.into()),
             (Role::Render(render), "--light") => render.light = true,
             (Role::Render(render), "--out") => render.out = value()?.into(),
@@ -141,6 +152,8 @@ mod tests {
         assert_eq!(read(""), Ok(Role::Help));
         let start = Role::Start { config: None, only: Some("notepad".into()) };
         assert_eq!((read("start --only notepad"), read("quit")), (Ok(start), Ok(Role::Quit)));
+        let why = Role::Why { program: Some("notepad".into()), config: None };
+        assert_eq!((read("why notepad"), read("why a b").is_err()), (Ok(why), true));
         assert_eq!(read("restore"), Ok(Role::Restore { state: None }));
         assert_eq!(read("crash-test --runs 8"), Ok(Role::CrashTest { runs: 8 }));
         let keeper = Role::Keeper { watch: 42, state: "a.state".into() };

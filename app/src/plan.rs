@@ -3,15 +3,11 @@
 use mochi_core::geometry::Rect;
 use mochi_windows::monitors;
 use mochi_windows::paint::render_png;
-use mochi_windows::tasks;
-use mochi_windows::toplevel;
 use tiles_core::Id;
 use tiles_core::config::{Config, Treat};
-use tiles_core::world::World;
-use tiles_windows::limits;
 
 use crate::args::Plan;
-use crate::found::{self, Found, examine};
+use crate::found::{self, Found, name};
 use crate::view::{self, Tile};
 
 /// How wide the picture is, DIPs.
@@ -21,24 +17,7 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
     let screens = monitors::all();
     let mut config = config.clone();
     config.layout.default = options.layout.unwrap_or(config.layout.default);
-    let mut world = World::new(found::screens(&screens), &config).ok_or("there is no screen")?;
-    // From the back, so that the windows open as if one after another.
-    let mut windows = tasks::switch_windows(None);
-    windows.reverse();
-    let mut found: Vec<Vec<Found>> = screens.iter().map(|_| Vec::new()).collect();
-    for window in windows.into_iter().filter(|window| !window.minimised) {
-        let Some(on) = monitors::of_window(window.id) else { continue };
-        let Some(at) = screens.iter().position(|screen| screen.name == on.name) else { continue };
-        let Some(window) = examine(window.id, &config, None) else { continue };
-        if window.treat != Treat::Ignore {
-            world.set_smallest(window.id.raw(), limits::smallest(window.id).unwrap_or_default());
-            world.open(window.id.raw(), &on.name, window.place, window.treat == Treat::Float);
-        }
-        found[at].push(window);
-    }
-    if let Some(front) = toplevel::foreground() {
-        world.focus(front.raw());
-    }
+    let (world, found) = found::as_if_started(&screens, &config)?;
     let places = world.places();
     for (number, (screen, windows)) in screens.iter().zip(&found).enumerate() {
         let focused = world.desks()[number].workspace.focused();
@@ -82,9 +61,4 @@ fn too_small((width, height): (i32, i32), tile: Rect) -> String {
 
 fn place(r: Rect) -> String {
     format!("{}×{} at {}, {}", r.width, r.height, r.x, r.y)
-}
-
-fn name(exe: &str) -> String {
-    let path = std::path::Path::new(exe);
-    path.file_stem().map_or_else(|| "?".into(), |stem| stem.to_string_lossy().into_owned())
 }

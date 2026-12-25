@@ -4,7 +4,7 @@
 
 - **`start` runs until `quit`**, `--only <program>` for the windows of one program. `quit` returns when every window is back, or says that
   some are not. `restore` asks a running one to quit first, and then does it itself if that did not work.
-- **One for each Windows session:** whoever has the pipe (`tiles::pipe_name()`) runs. It knows only `quit` until phase 3.
+- **One for each Windows session:** whoever has the pipe (`tiles::pipe_name()`) runs. It knows `quit` and `why`; commands come in phase 3.
 - **Two threads.** The main one (`resident.rs`) hears, looks and decides. The Mover (`mover.rs`) owns the `WayBack`, so nothing can be moved
   that is not written down. It gets every place each time, takes only the newest, and moves what is not there.
 - **What Windows tells is only "look at this again".** Callbacks take notes; all notes that are there together give one arrangement.

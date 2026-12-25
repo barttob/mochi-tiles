@@ -19,6 +19,7 @@ You need Windows 11, [Rust](https://rustup.rs) 1.88 or newer and the MSVC build 
 cargo run --release -- plan                                   # where your open windows would go
 cargo run --release -- plan --layout master --picture plan.png   # and as a picture
 cargo run --release -- start --only notepad                   # tile the windows of one program
+cargo run --release -- why                                    # why each window is tiled, floats or is left alone
 cargo run --release -- quit                                   # put every window back
 ```
 

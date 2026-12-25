@@ -14,6 +14,7 @@ mod resident;
 mod shortcuts;
 mod view;
 mod way_back;
+mod why;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
     };
     let done = match role {
         Role::Plan(options) => settings(options.config.clone()).and_then(|config| plan::run(&options, &config)),
+        Role::Why { program, config } => why::run(program.as_deref(), || settings(config)),
         Role::Render(options) => render::run(&options),
         Role::Check { config } => settings(config).map(|_| println!("ok")),
         Role::Start { config, only } => settings(config).and_then(|config| resident::start(config, only)),

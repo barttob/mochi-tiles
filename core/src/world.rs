@@ -142,7 +142,9 @@ impl World {
             let focused = gone.workspace.focused();
             let tiles = gone.workspace.places(&gone.screen.room(&self.gaps, &self.smallest));
             self.desks[0].workspace.absorb(gone.workspace, |place| carried(place, from, to));
-            tiles.into_iter().for_each(|(id, place)| self.find_room(0, id, carried(place, from, to)));
+            for (id, place) in tiles {
+                self.find_room(0, id, carried(place, from, to));
+            }
             if let Some(focused) = focused.filter(|_| in_use) {
                 self.desks[0].workspace.focus(focused);
             }
@@ -152,15 +154,13 @@ impl World {
 
     /// A window opened at `place`, or came back after being minimised: it is in use now. It goes to the screen `on`, where
     /// it is tiled, or floats where it is when it is to or there is no room. One that is known stays on its screen, as it
-    /// was.
-    pub fn open(&mut self, id: Id, on: &str, place: Rect, floats: bool) {
+    /// was. True when it floats for want of room.
+    pub fn open(&mut self, id: Id, on: &str, place: Rect, floats: bool) -> bool {
         let at = self.desk_of(id).or_else(|| self.desks.iter().position(|desk| desk.screen.name == on));
         self.current = at.unwrap_or(self.current);
         let known = self.in_sight(id);
         self.here().0.open(id, floats.then_some(place));
-        if !known {
-            self.find_room(self.current, id, place);
-        }
+        !known && !self.find_room(self.current, id, place)
     }
 
     /// Notes the smallest size a window takes, pixels.
@@ -173,13 +173,15 @@ impl World {
         self.smallest.get(&id).copied().unwrap_or_default()
     }
 
-    /// Has a tiled window that does not fit go where there is room for it, or float at `place`.
-    fn find_room(&mut self, at: usize, id: Id, place: Rect) {
+    /// Has a tiled window that does not fit go where there is room for it, or float at `place`. False when there was none.
+    fn find_room(&mut self, at: usize, id: Id, place: Rect) -> bool {
         let (workspace, room) = self.desk(at);
         // Only the dwindle layout has more than one place for it.
         if workspace.floats(id).is_none() && !workspace.fits(&room) && !workspace.find_room(id, &room) {
             workspace.float(id, place);
+            return false;
         }
+        true
     }
 
     pub fn close(&mut self, id: Id) {
@@ -579,7 +581,7 @@ mod tests {
         let tiled = w.places().iter().filter(|(id, _)| !w.is_floating(*id)).count();
         assert_eq!((tiled, at(&w, 6), w.focused()), (6, at(&w, 6), Some(6)), "{:?}", w.places());
         for id in 7..=12 {
-            w.open(id, "A", place, false);
+            assert_eq!(w.open(id, "A", place, false), w.is_floating(id));
         }
         assert!(w.is_floating(12) && at(&w, 12) == place);
         for (id, tile) in w.places().into_iter().filter(|(id, _)| !w.is_floating(*id)) {

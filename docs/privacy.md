@@ -7,7 +7,7 @@ something is not listed here, Mochi Tiles does not do it.
 
 | What | Why |
 | --- | --- |
-| The titles, programs and places of open windows, when you run `plan` or `start` | to say or decide where they go. `plan` prints them, drawn into the picture if you ask for one (program names only), and kept nowhere |
+| The titles, programs and places of open windows, when you run `plan`, `why` or `start` | to say or decide where they go. `plan` and `why` print them; those of `plan` are drawn into the picture if you ask for one (program names only), and kept nowhere |
 | `%APPDATA%\MochiTiles\tiles.toml` | your settings |
 | Mochi Shell's `mochi.toml`, your wallpaper, Windows' dark mode and accent colour | to look the same |
 

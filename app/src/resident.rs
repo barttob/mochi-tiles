@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mochi_core::geometry::Rect;
+use mochi_core::poke::{self, Answer, Fields};
 use mochi_core::snap::Dir;
 use mochi_glaze::Palette;
 use mochi_look::LookWatch;
@@ -23,6 +24,7 @@ use tiles_core::Id;
 use tiles_core::command::Command;
 use tiles_core::config::{Config, Treat};
 use tiles_core::tree::Axis;
+use tiles_core::why::Reason;
 use tiles_core::world::World;
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
@@ -31,6 +33,7 @@ use crate::found::{examine, screens};
 use crate::mover::{Colour, Mover, MoverNews, Place, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
 use crate::way_back;
+use crate::why::{self, Known};
 
 /// Looks at windows that moved, once they have been still for `STILL`.
 const LOOK: usize = 1;
@@ -46,6 +49,8 @@ const STRAY: Duration = Duration::from_secs(5);
 const GROW: f32 = 0.05;
 /// How long another process waits for an answer, and for every window to be back.
 const ANSWER: Duration = Duration::from_millis(500);
+/// How long the pipe waits for this thread.
+const BUSY: Duration = Duration::from_secs(2);
 const BACK: Duration = Duration::from_secs(10);
 
 /// Runs until `quit` is asked for, with `only` for the windows of that program.
@@ -65,13 +70,22 @@ pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
     .map_err(|error| error.to_string())?;
 
     let main = window::current_thread_id();
+    let (asker, asked) = mpsc::channel();
+    let waker = window.waker();
     // The pipe has one owner in each session, and so has Mochi Tiles.
     let server = PipeServer::start_at(&tiles::pipe_name(), move |line| {
         if line.trim() == "quit" {
             window::quit_thread(main);
             return "ok".into();
         }
-        "error: this Mochi Tiles knows only `quit`".into()
+        if line.trim() != "why" {
+            return "error: this Mochi Tiles knows only `quit` and `why`".into();
+        }
+        let (answer, reply) = Answer::channel();
+        let sent = asker.send(answer).is_ok();
+        waker.wake();
+        let reply = if sent { reply.recv_timeout(BUSY).ok() } else { None };
+        poke::reply_line(&reply.unwrap_or_else(|| Err("Mochi Tiles is busy; try again".into())))
     });
     let _server = server.map_err(|error| {
         if error.message().contains("already running") {
@@ -102,6 +116,8 @@ pub fn start(config: Config, only: Option<String>) -> Result<(), String> {
         news,
         settled,
         strays,
+        reasons: HashMap::new(),
+        asked,
         shortcuts,
         borders: None,
         look,
@@ -247,6 +263,10 @@ struct Run {
     settled: HashMap<Id, (Rect, Rect)>,
     /// How often windows left their tile by themselves, and when last.
     strays: HashMap<Id, (u8, Instant)>,
+    /// What decided about each window of the world.
+    reasons: HashMap<Id, Reason>,
+    /// Those who want to know that.
+    asked: Receiver<Answer>,
     shortcuts: Shortcuts,
     /// None until the look is read, a moment after the start.
     borders: Option<Borders>,
@@ -278,7 +298,9 @@ impl Run {
                 // The colours, dark mode or the wallpaper may be what changed.
                 self.look.refresh();
                 self.monitors = monitors::all();
+                let floating = self.floating();
                 self.world.set_screens(screens(&self.monitors));
+                self.note_floats(&floating, None);
                 self.look_at_all();
                 self.catch_up(window);
             }
@@ -294,6 +316,7 @@ impl Run {
         if let Some(own) = own {
             self.world.focus(own.raw());
         }
+        let floating = self.floating();
         match command {
             Command::Focus(dir) => {
                 // From another program's window, back to the tiles first.
@@ -322,6 +345,23 @@ impl Run {
             Command::Turn => self.world.turn(),
             // The one in front itself, which may be a dialog of the world's window.
             Command::Close => front.into_iter().for_each(toplevel::close),
+        }
+        self.note_floats(&floating, own.filter(|_| command == Command::Float).map(WindowId::raw));
+    }
+
+    fn floating(&self) -> HashSet<Id> {
+        let places = self.world.places().into_iter().map(|(id, _)| id);
+        places.filter(|id| self.world.is_floating(*id)).collect()
+    }
+
+    /// Notes why windows float now that did not in `before`: the user wanted it of `by_hand`, others found no room.
+    fn note_floats(&mut self, before: &HashSet<Id>, by_hand: Option<Id>) {
+        let now = self.floating();
+        for id in now.difference(before) {
+            self.reasons.insert(*id, if by_hand == Some(*id) { Reason::ByHand } else { Reason::NoRoom });
+        }
+        if let Some(id) = by_hand.filter(|id| before.contains(id)) {
+            self.reasons.insert(id, if now.contains(&id) { Reason::NoRoom } else { Reason::ByHand });
         }
     }
 
@@ -374,16 +414,34 @@ impl Run {
                     MoverNews::Refused(id) => {
                         if let Some(place) = placement::frame(WindowId::from_raw(id)) {
                             self.world.float(id, place);
+                            self.reasons.insert(id, Reason::Refused);
                         }
                     }
                 }
             }
         }
         self.arrange();
+        while let Ok(answer) = self.asked.try_recv() {
+            answer.send(Ok(self.why()));
+        }
         // Noted while this thread was busy, when no message gets through.
         if !self.heard.changed.borrow().is_empty() {
             window.waker().wake();
         }
+    }
+
+    fn why(&self) -> Fields {
+        let known = Known {
+            config: &self.config,
+            only: self.only.as_deref(),
+            world: &self.world,
+            reasons: &self.reasons,
+            got: &|id| self.settled.get(&id).map(|(_, got)| *got).filter(|_| !self.paused),
+            covers_a_screen: &|id| {
+                placement::frame(WindowId::from_raw(id)).is_some_and(|place| self.covers_a_screen(id, &place))
+            },
+        };
+        why::answer(&known, self.paused.then_some("Mochi Tiles is paused and moves nothing."))
     }
 
     /// Tells the world what is true of a window now.
@@ -401,14 +459,16 @@ impl Run {
                     self.ask_smallest(id, false);
                     if !self.world.in_sight(id)
                         && let Some(place) = placement::frame(window)
+                        && self.world.open(id, "", place, false)
                     {
-                        self.world.open(id, "", place, false);
+                        self.reasons.insert(id, Reason::NoRoom);
                     }
                 }
                 _ => {
                     self.world.close(id);
                     self.settled.remove(&id);
                     self.strays.remove(&id);
+                    self.reasons.remove(&id);
                     self.heard.named.borrow_mut().remove(&id);
                 }
             }
@@ -424,7 +484,8 @@ impl Run {
         }
         let on = monitors::of_window(window).map(|monitor| monitor.name).unwrap_or_default();
         self.ask_smallest(id, false);
-        self.world.open(id, &on, found.place, found.treat == Treat::Float);
+        let no_room = self.world.open(id, &on, found.place, found.treat == Treat::Float);
+        self.reasons.insert(id, if no_room { Reason::NoRoom } else { found.reason });
     }
 
     /// Tells the world the smallest size a window takes, with `more` only when that is more than it knew.
@@ -496,6 +557,7 @@ impl Run {
             self.strays.insert(id, (count, Instant::now()));
             if count > STRAYS {
                 self.world.float(id, place);
+                self.reasons.insert(id, Reason::Strayed);
             }
         }
     }
@@ -503,13 +565,7 @@ impl Run {
     /// Whether a window covers a whole screen, taskbar and all, and was not put there: a video or a game. Such a one is
     /// left alone.
     fn covers_a_screen(&self, id: Id, place: &Rect) -> bool {
-        let covers = |screen: &Rect| {
-            place.x <= screen.x
-                && place.y <= screen.y
-                && place.right() >= screen.right()
-                && place.bottom() >= screen.bottom()
-        };
-        self.monitors.iter().any(|monitor| covers(&monitor.rect))
+        why::covers_a_screen(&self.monitors, place)
             && !self.settled.get(&id).is_some_and(|(_, got)| state::near(got, place))
             && !state::look(WindowId::from_raw(id)).is_ok_and(|now| now.maximised)
     }

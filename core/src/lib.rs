@@ -6,6 +6,7 @@ pub mod config;
 pub mod layout;
 pub mod tree;
 pub mod way_back;
+pub mod why;
 pub mod workspace;
 pub mod world;
 

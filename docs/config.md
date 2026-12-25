@@ -59,6 +59,8 @@ browsers:
 
 ## [[rule]]
 
+`mochi-tiles why` says for each open window which rule decided, with its line, or what else did.
+
 What to do with certain windows. The first rule that fits decides. Windows no rule fits are tiled, or float when they
 stay above others or cannot be resized.
 

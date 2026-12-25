@@ -6,13 +6,14 @@
 
 use std::collections::BTreeMap;
 
-use mochi_core::config::ConfigError;
+use mochi_core::config::{ConfigError, line_of};
 use mochi_core::hotkey::Hotkey;
 use serde::Deserialize;
 use toml::Spanned;
 
 use crate::command::Command;
 use crate::layout::Layout;
+use crate::why::Reason;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -27,6 +28,9 @@ pub struct Config {
     /// The first that fits a window decides.
     #[serde(rename = "rule")]
     pub rules: Vec<Spanned<Rule>>,
+    /// The line each of them begins in.
+    #[serde(skip)]
+    rule_lines: Vec<usize>,
 }
 
 impl Default for Config {
@@ -37,6 +41,7 @@ impl Default for Config {
             layout: LayoutConfig::default(),
             gaps: Gaps::default(),
             rules: Vec::new(),
+            rule_lines: Vec::new(),
         }
     }
 }
@@ -144,7 +149,7 @@ fn like(pattern: &str, text: &str) -> bool {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let config: Self = toml::from_str(text).map_err(|error| {
+        let mut config: Self = toml::from_str(text).map_err(|error| {
             let at = error.span().map_or(0, |span| span.start);
             ConfigError::at(text, at, error.message())
         })?;
@@ -164,6 +169,7 @@ impl Config {
                 return Err(ConfigError::at(text, rule.span().start, "a rule needs exe, title or class"));
             }
         }
+        config.rule_lines = config.rules.iter().map(|rule| line_of(text, rule.span().start)).collect();
         Ok(config)
     }
 
@@ -225,10 +231,14 @@ impl Config {
 
     /// What to do with a window: as its first rule says; without one, windows kept on top and those of a fixed size float
     /// and others tile.
-    pub fn treat(&self, window: Traits) -> Treat {
-        let rule = self.rules.iter().map(Spanned::get_ref).find(|rule| rule.fits(window));
-        let floats = window.topmost || window.fixed;
-        rule.map_or(if floats { Treat::Float } else { Treat::Tile }, |rule| rule.treat)
+    pub fn treat(&self, window: Traits) -> (Treat, Reason) {
+        let rule = self.rules.iter().zip(&self.rule_lines).find(|(rule, _)| rule.get_ref().fits(window));
+        match rule {
+            Some((rule, line)) => (rule.get_ref().treat, Reason::Rule(*line)),
+            None if window.topmost => (Treat::Float, Reason::OnTop),
+            None if window.fixed => (Treat::Float, Reason::Fixed),
+            None => (Treat::Tile, Reason::Ordinary),
+        }
     }
 }
 
@@ -321,15 +331,20 @@ mod tests {
         let rules = "[[rule]]\nexe = 'Code'\ntitle = '*settings*'\ndo = 'float'\n\
                      [[rule]]\nexe = 'code'\ndo = 'tile'\n[[rule]]\nclass = 'Tool*'\ndo = 'ignore'\n";
         let config = Config::parse(rules).unwrap();
-        let treat = |exe, title, class| config.treat(Traits { exe, title, class, ..Traits::default() });
+        let treat = |exe, title, class| config.treat(Traits { exe, title, class, ..Traits::default() }).0;
         assert_eq!(treat(r"C:\Apps\Code.exe", "User Settings", "Tool1"), Treat::Float);
         assert_eq!(treat(r"C:\Apps\Code.EXE", "main.rs", "Tool1"), Treat::Tile);
         assert_eq!(treat(r"C:\Apps\encode.exe", "", "Tool1"), Treat::Ignore);
         assert_eq!(treat("", "", ""), Treat::Tile);
-        let on_top = |exe| config.treat(Traits { exe, topmost: true, ..Traits::default() });
+        let on_top = |exe| config.treat(Traits { exe, topmost: true, ..Traits::default() }).0;
         assert_eq!((on_top("zen.exe"), on_top("code.exe")), (Treat::Float, Treat::Tile));
-        let fixed = |exe| config.treat(Traits { exe, fixed: true, ..Traits::default() });
+        let fixed = |exe| config.treat(Traits { exe, fixed: true, ..Traits::default() }).0;
         assert_eq!((fixed("charmap.exe"), fixed("code.exe")), (Treat::Float, Treat::Tile));
+        let why = |exe, topmost| config.treat(Traits { exe, topmost, ..Traits::default() }).1;
+        assert_eq!(
+            (why("code.exe", true), why("a.exe", true), why("a.exe", false)),
+            (Reason::Rule(5), Reason::OnTop, Reason::Ordinary)
+        );
     }
 
     #[test]

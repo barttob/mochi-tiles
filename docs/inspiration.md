@@ -55,7 +55,7 @@ but by its program. Do not try to force these.
 - **Safe to try.** `plan` shows what would happen before anything does. Everything goes back on quitting.
 - **One with the desktop.** Workspaces on the Bar, modes in the Blob, commands in Pop, the look from `[glaze]`.
 - **Shortcuts that cannot get stuck**, since there is no keyboard hook.
-- **It says why.** `mochi-tiles why` tells for the window in front which rule decided, and what refused.
+- **It says why.** `mochi-tiles why` tells for each open window which rule decided, and what refused.
 
 ## What not to build
 
