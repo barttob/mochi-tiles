@@ -32,7 +32,7 @@ impl Axis {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Node {
+pub(crate) enum Node {
     Window(Id),
     Split {
         /// None follows the shape of the area, so a split turns by itself when what is around it changes.
@@ -45,7 +45,7 @@ enum Node {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree {
-    root: Option<Node>,
+    pub(crate) root: Option<Node>,
 }
 
 impl Tree {

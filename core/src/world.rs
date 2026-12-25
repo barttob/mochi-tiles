@@ -85,24 +85,31 @@ struct Spot {
 #[derive(Clone, Debug)]
 pub struct World {
     /// Never empty. In the order of the screens' numbers: the main one, which is 1, first.
-    desks: Vec<Desk>,
+    pub(crate) desks: Vec<Desk>,
     /// The one in use.
-    current: usize,
+    pub(crate) current: usize,
     /// The workspace shown before the last change.
-    last: Option<String>,
+    pub(crate) last: Option<String>,
     /// What each screen showed when one of them went away last, by its key.
-    shown: HashMap<String, String>,
-    layout: LayoutConfig,
+    pub(crate) shown: HashMap<String, String>,
+    pub(crate) layout: LayoutConfig,
     gaps: Gaps,
     /// What is different about some workspaces.
-    own: Workspaces,
+    pub(crate) own: Workspaces,
     smallest: Smallest,
 }
 
 impl World {
     /// The world on these screens, the main one first; None without any.
     pub fn new(screens: Vec<Screen>, config: &Config) -> Option<Self> {
-        let mut world = Self {
+        let mut world = Self::empty(config);
+        world.set_screens(screens);
+        (!world.desks.is_empty()).then_some(world)
+    }
+
+    /// Without any screen, which it has to be given before anything else.
+    pub(crate) fn empty(config: &Config) -> Self {
+        Self {
             desks: Vec::new(),
             current: 0,
             last: None,
@@ -111,9 +118,27 @@ impl World {
             gaps: config.gaps.clone(),
             own: config.workspaces.clone(),
             smallest: Smallest::new(),
-        };
-        world.set_screens(screens);
-        (!world.desks.is_empty()).then_some(world)
+        }
+    }
+
+    /// Has the world, which is of an earlier start, know what became of its windows: None is gone, else whether it is
+    /// minimised.
+    pub fn keep(&mut self, now: impl Fn(Id) -> Option<bool>) {
+        for id in self.all().collect::<Vec<_>>() {
+            let Some(at) = self.spot_of(id) else { continue };
+            match now(id) {
+                None => self.close(id),
+                Some(true) => self.minimise(id),
+                Some(false) if self.is_minimised(id) => {
+                    // The one in use stays in use.
+                    let workspace = self.space(at).0;
+                    let used = workspace.focused();
+                    workspace.open(id, None);
+                    used.into_iter().for_each(|used| workspace.focus(used));
+                }
+                Some(false) => {}
+            }
+        }
     }
 
     /// Goes by other settings from now on. What differs from those before is for every workspace; a layout that the user
@@ -194,7 +219,7 @@ impl World {
         hidden.flat_map(|workspace| workspace.recent().iter().map(|id| (*id, workspace.name.as_str())))
     }
 
-    fn workspaces(&self) -> impl Iterator<Item = &Workspace> {
+    pub(crate) fn workspaces(&self) -> impl Iterator<Item = &Workspace> {
         self.desks.iter().flat_map(Desk::all)
     }
 
@@ -281,7 +306,7 @@ impl World {
     }
 
     /// A workspace as its settings want it, when there are so many screens.
-    fn new_workspace(&self, name: String, screens: usize) -> Workspace {
+    pub(crate) fn new_workspace(&self, name: String, screens: usize) -> Workspace {
         let layout = first_layout(&self.own, &self.layout, &name);
         let mut made = Workspace::new(name, layout, self.layout.master.get_ref() / 100.0);
         made.kept = is_kept(&self.own, &made.name);
@@ -657,11 +682,11 @@ impl World {
 }
 
 /// The screen the settings want for a workspace, counted from 0.
-fn own_screen(own: &Workspaces, name: &str) -> Option<usize> {
+pub(crate) fn own_screen(own: &Workspaces, name: &str) -> Option<usize> {
     Some(own.get(name)?.screen.as_ref()?.get_ref() - 1)
 }
 
-fn first_layout(own: &Workspaces, everywhere: &LayoutConfig, name: &str) -> Layout {
+pub(crate) fn first_layout(own: &Workspaces, everywhere: &LayoutConfig, name: &str) -> Layout {
     own.get(name).and_then(|own| own.layout).unwrap_or(everywhere.default)
 }
 
@@ -954,6 +979,12 @@ mod tests {
                         assert_eq!(w.focused(), used, "{told}");
                     }
                     _ => {}
+                }
+                if next % 10 == 0 {
+                    let text = crate::arrangement::write(&w, &[]);
+                    let (mut again, _) = crate::arrangement::read(&text, &settings[0]).expect(&text);
+                    again.set_screens(w.desks.iter().map(|desk| desk.screen.clone()).collect());
+                    check(&again, &open, &minimised, &told);
                 }
                 told = format!("{told}, {what} {some} {dir:?} {name}");
                 check(&w, &open, &minimised, &told);

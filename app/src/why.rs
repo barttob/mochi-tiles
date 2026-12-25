@@ -16,6 +16,7 @@ use tiles_core::world::World;
 use tiles_windows::state;
 
 use crate::found::{self, as_if_started, examine, name};
+use crate::memory;
 
 /// How long to wait for the one that runs. It asks many programs for their names.
 const ANSWER: Duration = Duration::from_secs(3);
@@ -66,7 +67,7 @@ pub fn run(wanted: Option<&str>, config: impl FnOnce() -> Result<Config, String>
 
 fn would(config: &Config) -> Result<Fields, String> {
     let monitors = found::monitors();
-    let (world, found) = as_if_started(&monitors, config)?;
+    let (world, found) = as_if_started(&monitors, config, memory::read(None).as_deref())?;
     let reasons = found.iter().flatten().map(|window| (window.id.raw(), window.reason)).collect();
     let covers = |id| {
         let window = WindowId::from_raw(id);

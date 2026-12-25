@@ -17,26 +17,26 @@ pub struct Workspace {
     pub kept: bool,
     /// The screen its settings want was not there yet; it goes there as soon as it is.
     pub waits: bool,
-    tiled: Tree,
+    pub(crate) tiled: Tree,
     /// Windows that keep the place their user gave them, above the tiled ones.
-    floating: Vec<(Id, Rect)>,
+    pub(crate) floating: Vec<(Id, Rect)>,
     /// Minimised windows, with their place if they float when they come back.
-    minimised: Vec<(Id, Option<Rect>)>,
+    pub(crate) minimised: Vec<(Id, Option<Rect>)>,
     /// The window that has the whole screen; its tile is kept for it.
-    fullscreen: Option<Id>,
+    pub(crate) fullscreen: Option<Id>,
     /// Every window in sight by last use, the one in use first.
-    recent: Vec<Id>,
+    pub(crate) recent: Vec<Id>,
     /// Set while its own screen is not there.
-    away: Option<Away>,
+    pub(crate) away: Option<Away>,
 }
 
 /// What a workspace needs to go back to its own screen.
 #[derive(Clone, Debug, PartialEq)]
-struct Away {
+pub(crate) struct Away {
     /// That screen's key.
-    screen: String,
+    pub(crate) screen: String,
     /// Its floating windows: where each was there, and where it was put on the other screen.
-    floats: Vec<(Id, Rect, Rect)>,
+    pub(crate) floats: Vec<(Id, Rect, Rect)>,
 }
 
 impl Workspace {
@@ -146,7 +146,7 @@ impl Workspace {
     }
 
     /// A tiled window in use would be behind another one that has the whole screen, so that one gives it up.
-    fn keep_in_sight(&mut self) {
+    pub(crate) fn keep_in_sight(&mut self) {
         let hidden = |other: &Id| self.focused().is_some_and(|own| own != *other && self.tiled.contains(own));
         self.fullscreen = self.fullscreen.filter(|other| !hidden(other));
     }

@@ -4,9 +4,11 @@ use mochi_core::geometry::Rect;
 use mochi_windows::paint::render_png;
 use tiles_core::Id;
 use tiles_core::config::{Config, Treat};
+use tiles_core::why::Reason;
 
 use crate::args::Plan;
 use crate::found::{self, Found, name};
+use crate::memory;
 use crate::view::{self, Tile};
 
 /// How wide the picture is, DIPs.
@@ -19,7 +21,9 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
         config.layout.default = layout;
         config.workspaces.values_mut().for_each(|own| own.layout = None);
     }
-    let (world, found) = found::as_if_started(&screens, &config)?;
+    // Another layout is asked for to see it, and not what was there before.
+    let last = if options.layout.is_none() { memory::read(None) } else { None };
+    let (world, found) = found::as_if_started(&screens, &config, last.as_deref())?;
     let places = world.places();
     for (number, (screen, windows)) in screens.iter().zip(&found).enumerate() {
         let focused = world.desks()[number].workspace.focused();
@@ -34,8 +38,13 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
         for (window, tile) in windows.iter().zip(&tiles) {
             let to = match (tile, window.treat) {
                 (Some(tile), _) => place(tile.rect) + &too_small(world.smallest(window.id.raw()), tile.rect),
+                (None, _) if world.holds(window.id.raw()) && !world.in_sight(window.id.raw()) => {
+                    let on = world.workspace_of(window.id.raw()).map_or("", |workspace| &workspace.name);
+                    format!("on workspace {on}")
+                }
                 (None, Treat::Float) => "floats where it is".into(),
-                (None, Treat::Tile) => "floats, for want of room".into(),
+                (None, Treat::Tile) if window.reason == Reason::NoRoom => "floats, for want of room".into(),
+                (None, Treat::Tile) => "floats".into(),
                 (None, Treat::Ignore) => "left alone".into(),
             };
             println!("  {to:<28} {}  {}", name(&window.exe), window.title);

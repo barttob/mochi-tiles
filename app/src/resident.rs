@@ -22,6 +22,7 @@ use mochi_windows::toplevel::{self, AppWindow, WindowId};
 use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{appbar, system, tiles};
 use tiles_core::Id;
+use tiles_core::arrangement::{self, Kept};
 use tiles_core::command::Command;
 use tiles_core::config::{Config, Treat, is_news};
 use tiles_core::tree::Axis;
@@ -30,7 +31,8 @@ use tiles_core::world::{Screen, World};
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
-use crate::found::{compare, examine, screens};
+use crate::found::{Before, compare, examine, owner, screens};
+use crate::memory::Memory;
 use crate::mover::{Colour, Front, Mover, MoverNews, Place, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
 use crate::why::{self, Known};
@@ -115,6 +117,15 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     let monitors = found::monitors();
     let world = World::new(screens(&monitors), &config).ok_or("there is no screen")?;
     let (mover, news) = Mover::start(way_back::default_state()?, window.waker())?;
+    // Now that what a run that died had hidden is in sight again.
+    let (memory, text) = Memory::start(only.as_deref());
+    let last = text.and_then(|text| found::go_on(&text, &config, only.as_deref(), &monitors));
+    let (world, kept, reasons) = match last {
+        Some(Before { world, kept, reasons }) => (world, kept, reasons),
+        None => (world, HashMap::new(), HashMap::new()),
+    };
+    // Whoever looks at a window goes on doing so, also when its workspace was not the one shown.
+    heard.activated.set(toplevel::foreground().map(|front| toplevel::root_owner(front).raw()));
     let strays = HashMap::new();
     let (settled, heard_too) = (HashMap::new(), heard.clone());
     let shortcuts = Shortcuts::register(window, config.shortcuts());
@@ -135,7 +146,9 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         news,
         settled,
         strays,
-        reasons: HashMap::new(),
+        reasons,
+        kept,
+        memory,
         asked,
         shortcuts,
         borders: None,
@@ -307,6 +320,9 @@ struct Run {
     strays: HashMap<Id, (u8, Instant)>,
     /// What decided about each window of the world.
     reasons: HashMap<Id, Reason>,
+    /// Whose each window of the world is, and what the settings said to do with it.
+    kept: HashMap<Id, Kept>,
+    memory: Memory,
     asked: Receiver<(Ask, Answer)>,
     shortcuts: Shortcuts,
     /// None until the look is read, a moment after the start.
@@ -570,6 +586,9 @@ impl Run {
             self.screens_change(window);
         }
         self.arrange();
+        if !self.changing {
+            self.memory.note(self.arrangement());
+        }
         // Noted while this thread was busy, when no message gets through.
         if !self.heard.changed.borrow().is_empty() {
             window.waker().wake();
@@ -589,7 +608,16 @@ impl Run {
         Ok(())
     }
 
+    /// The world in words, for the next start.
+    fn arrangement(&self) -> String {
+        let since = |id| self.reasons.get(id).copied();
+        let mut kept: Vec<Kept> = self.kept.iter().map(|(id, kept)| Kept { since: since(id), ..*kept }).collect();
+        kept.sort_by_key(|kept| kept.id);
+        arrangement::write(&self.world, &kept)
+    }
+
     fn forget(&mut self, id: Id) {
+        self.kept.remove(&id);
         self.world.close(id);
         self.settled.remove(&id);
         self.strays.remove(&id);
@@ -647,6 +675,7 @@ impl Run {
             }
             self.strays.remove(&id);
             self.reasons.insert(id, reason);
+            self.kept.entry(id).and_modify(|kept| kept.said = now.0);
         }
         if !released.is_empty() {
             self.mover.release(released);
@@ -723,6 +752,10 @@ impl Run {
         self.ask_smallest(id, false);
         let no_room = self.world.open(id, &on, found.place, found.treat == Treat::Float);
         self.reasons.insert(id, if no_room { Reason::NoRoom } else { found.reason });
+        // Without knowing whose it is, it could be taken for another one later.
+        if let Some((pid, started)) = owner(window) {
+            self.kept.insert(id, Kept { id, pid, started, said: found.treat, since: None });
+        }
     }
 
     /// Tells the world the smallest size a window takes, with `more` only when that is more than it knew.

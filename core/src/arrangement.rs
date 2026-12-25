@@ -1,0 +1,412 @@
+//! The world as it is kept on the disk, so that the next start goes on where the last one ended. Numbers of windows, and
+//! names of workspaces and monitors: no titles and no programs.
+
+use std::collections::HashSet;
+use std::fmt::Write;
+use std::str::{FromStr, SplitWhitespace};
+
+use mochi_core::geometry::Rect;
+
+use crate::Id;
+use crate::command::is_workspace;
+use crate::config::{Config, Treat};
+use crate::layout::Layout;
+use crate::tree::{Axis, Node, RATIO, Tree};
+use crate::why::Reason;
+use crate::workspace::{Away, Workspace};
+use crate::world::{Desk, Screen, World, first_layout, own_screen};
+
+const HEADER: &str = "mochi-tiles-arrangement 1";
+/// No tree of windows is this deep, but a damaged file could be.
+const DEEPEST: usize = 256;
+
+/// A window of the world. A handle is used again once its window is gone, so the process belongs to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub id: Id,
+    pub pid: u32,
+    pub started: u64,
+    /// What the settings said to do with it.
+    pub said: Treat,
+    /// What decided after the settings did.
+    pub since: Option<Reason>,
+}
+
+/// What can be written down as `Kept::since`. The others follow from the settings.
+const REASONS: [(Reason, &str); 4] = [
+    (Reason::ByHand, "by-hand"),
+    (Reason::NoRoom, "no-room"),
+    (Reason::Strayed, "strayed"),
+    (Reason::Refused, "refused"),
+];
+
+pub fn write(world: &World, windows: &[Kept]) -> String {
+    let mut text = format!("{HEADER}\n");
+    for kept in windows {
+        let said = if kept.said == Treat::Float { "float" } else { "tile" };
+        let _ = write!(text, "window {} {} {} {said}", kept.id, kept.pid, kept.started);
+        if let Some((_, word)) = REASONS.iter().find(|(reason, _)| Some(*reason) == kept.since) {
+            let _ = write!(text, " {word}");
+        }
+        text.push('\n');
+    }
+    if let Some(last) = &world.last {
+        let _ = writeln!(text, "last {last}");
+    }
+    let mut shown: Vec<_> = world.shown.iter().collect();
+    shown.sort();
+    for (key, name) in shown {
+        let _ = writeln!(text, "showed {name} {key}");
+    }
+    for (at, Desk { screen, workspace, hidden }) in world.desks.iter().enumerate() {
+        let current = if at == world.current { "in-use" } else { "other" };
+        let _ = writeln!(text, "screen {current} {} {} {}", screen.scale, numbers(screen.work), screen.key);
+        for workspace in std::iter::once(workspace).chain(hidden) {
+            write_workspace(world, workspace, &mut text);
+        }
+    }
+    text
+}
+
+fn write_workspace(world: &World, workspace: &Workspace, text: &mut String) {
+    let _ = write!(text, "workspace {}", workspace.name);
+    // Only what its user chose: the rest is as the settings say by then.
+    if workspace.layout != first_layout(&world.own, &world.layout, &workspace.name) {
+        let _ = write!(text, " layout={}", workspace.layout.name());
+    }
+    if workspace.master != world.layout.master.get_ref() / 100.0 {
+        let _ = write!(text, " master={}", workspace.master);
+    }
+    if let Some(screen) = own_screen(&world.own, &workspace.name) {
+        let _ = write!(text, " screen={screen}");
+    }
+    if workspace.waits {
+        text.push_str(" waits");
+    }
+    text.push('\n');
+    if let Some(root) = &workspace.tiled.root {
+        text.push_str("tiles");
+        write_node(root, text);
+        text.push('\n');
+    }
+    for (id, place) in &workspace.floating {
+        let _ = writeln!(text, "floats {id} {}", numbers(*place));
+    }
+    for (id, place) in &workspace.minimised {
+        let _ = match place {
+            Some(place) => writeln!(text, "minimised {id} {}", numbers(*place)),
+            None => writeln!(text, "minimised {id}"),
+        };
+    }
+    if !workspace.recent.is_empty() {
+        let recent: Vec<String> = workspace.recent.iter().map(Id::to_string).collect();
+        let _ = writeln!(text, "recent {}", recent.join(" "));
+    }
+    if let Some(id) = workspace.fullscreen {
+        let _ = writeln!(text, "whole {id}");
+    }
+    if let Some(away) = &workspace.away {
+        let _ = writeln!(text, "home {}", away.screen);
+        for (id, was, put) in &away.floats {
+            let _ = writeln!(text, "was {id} {} {}", numbers(*was), numbers(*put));
+        }
+    }
+}
+
+fn write_node(node: &Node, text: &mut String) {
+    match node {
+        Node::Window(id) => drop(write!(text, " {id}")),
+        Node::Split { axis, ratio, halves } => {
+            let way = match axis {
+                Some(Axis::Across) => "across",
+                Some(Axis::Down) => "down",
+                None => "free",
+            };
+            let _ = write!(text, " {way} {ratio}");
+            halves.iter().for_each(|half| write_node(half, text));
+        }
+    }
+}
+
+fn numbers(Rect { x, y, width, height }: Rect) -> String {
+    format!("{x} {y} {width} {height}")
+}
+
+/// The world as it was written down, on the screens there were then, with the windows it may still have. What was not
+/// chosen by hand is as `config` says now. None when anything in it is wrong: half an arrangement helps nobody.
+pub fn read(text: &str, config: &Config) -> Option<(World, Vec<Kept>)> {
+    let mut lines = text.lines();
+    if lines.next() != Some(HEADER) {
+        return None;
+    }
+    let mut world = World::empty(config);
+    let mut windows = Vec::new();
+    // Each screen has the one it shows first.
+    let mut desks: Vec<(Screen, Vec<Workspace>)> = Vec::new();
+    for line in lines {
+        let (what, rest) = line.split_once(' ')?;
+        let mut words = rest.split_whitespace();
+        match what {
+            "window" => windows.push(kept(&mut words)?),
+            "last" => world.last = Some(words.next()?.into()),
+            "showed" => {
+                let (name, key) = rest.split_once(' ')?;
+                world.shown.insert(key.into(), name.into());
+                continue;
+            }
+            "screen" => {
+                if words.next()? == "in-use" {
+                    world.current = desks.len();
+                }
+                let (scale, work) = (number(&mut words)?, rect(&mut words)?);
+                // A key may have spaces in it.
+                let key = rest.splitn(7, ' ').nth(6)?.to_string();
+                desks.push((Screen { name: String::new(), key, work, scale }, Vec::new()));
+                continue;
+            }
+            "workspace" => {
+                let workspace = begin(&mut world, words)?;
+                desks.last_mut()?.1.push(workspace);
+                continue;
+            }
+            _ => {
+                let workspace = desks.last_mut()?.1.last_mut()?;
+                if what == "home" {
+                    workspace.away = Some(Away { screen: rest.into(), floats: Vec::new() });
+                    continue;
+                }
+                fill(workspace, what, &mut words)?;
+            }
+        }
+        if words.next().is_some() {
+            return None;
+        }
+    }
+    for (screen, mut workspaces) in desks {
+        workspaces.iter_mut().for_each(Workspace::keep_in_sight);
+        let hidden = workspaces.split_off(workspaces.len().min(1));
+        world.desks.push(Desk { screen, workspace: workspaces.pop()?, hidden });
+    }
+    is_sound(&world).then_some((world, windows))
+}
+
+fn number<T: FromStr>(words: &mut SplitWhitespace) -> Option<T> {
+    words.next()?.parse().ok()
+}
+
+fn rect(words: &mut SplitWhitespace) -> Option<Rect> {
+    let rect = Rect::new(number(words)?, number(words)?, number(words)?, number(words)?);
+    // Far more than Windows has, and few enough to be added up.
+    let fits = |number: i32| (-1_000_000..=1_000_000).contains(&number);
+    (fits(rect.x) && fits(rect.y) && rect.width >= 0 && rect.height >= 0 && fits(rect.width) && fits(rect.height))
+        .then_some(rect)
+}
+
+fn kept(words: &mut SplitWhitespace) -> Option<Kept> {
+    let (id, pid, started) = (number(words)?, number(words)?, number(words)?);
+    let said = match words.next()? {
+        "float" => Treat::Float,
+        "tile" => Treat::Tile,
+        _ => return None,
+    };
+    let since = match words.next() {
+        Some(word) => Some(REASONS.iter().find(|(_, other)| *other == word)?.0),
+        None => None,
+    };
+    Some(Kept { id, pid, started, said, since })
+}
+
+fn begin(world: &mut World, mut words: SplitWhitespace) -> Option<Workspace> {
+    // Whether its screen is there is known once the screens are.
+    let mut workspace = world.new_workspace(words.next()?.into(), usize::MAX);
+    let mut screen = None;
+    for word in words {
+        match word.split_once('=') {
+            Some(("layout", name)) => workspace.layout = Layout::parse(name)?,
+            Some(("master", share)) => workspace.master = share.parse().ok()?,
+            Some(("screen", number)) => screen = Some(number.parse().ok()?),
+            None if word == "waits" => workspace.waits = true,
+            _ => return None,
+        }
+    }
+    // The settings want another one than they did then.
+    let wanted = own_screen(&world.own, &workspace.name);
+    if wanted != screen {
+        workspace.waits = wanted.is_some();
+    }
+    Some(workspace)
+}
+
+fn fill(workspace: &mut Workspace, what: &str, words: &mut SplitWhitespace) -> Option<()> {
+    match what {
+        "tiles" => workspace.tiled = Tree { root: Some(node(words, 0)?) },
+        "floats" => workspace.floating.push((number(words)?, rect(words)?)),
+        "minimised" => {
+            let id = number(words)?;
+            let place = if words.clone().next().is_some() { Some(rect(words)?) } else { None };
+            workspace.minimised.push((id, place));
+        }
+        "recent" => workspace.recent = words.map(|word| word.parse().ok()).collect::<Option<_>>()?,
+        "whole" => workspace.fullscreen = Some(number(words)?),
+        "was" => workspace.away.as_mut()?.floats.push((number(words)?, rect(words)?, rect(words)?)),
+        _ => return None,
+    }
+    Some(())
+}
+
+fn node(words: &mut SplitWhitespace, depth: usize) -> Option<Node> {
+    let axis = match words.next()? {
+        "across" => Some(Axis::Across),
+        "down" => Some(Axis::Down),
+        "free" => None,
+        id => return Some(Node::Window(id.parse().ok()?)),
+    };
+    let ratio: f32 = number(words)?;
+    if depth > DEEPEST || !ratio.is_finite() || !(0.0..=1.0).contains(&ratio) {
+        return None;
+    }
+    let halves = Box::new([node(words, depth + 1)?, node(words, depth + 1)?]);
+    Some(Node::Split { axis, ratio, halves })
+}
+
+/// Whether everything holds that the rest of the program relies on.
+fn is_sound(world: &World) -> bool {
+    let (mut names, mut ids, mut keys) = (HashSet::new(), HashSet::new(), HashSet::new());
+    world.current < world.desks.len()
+        && world.desks.iter().all(|desk| {
+            let Screen { key, scale, .. } = &desk.screen;
+            keys.insert(key) && (0.5..=10.0).contains(scale)
+        })
+        && world.workspaces().all(|workspace| {
+            let mut placed = workspace.tiled.windows();
+            placed.extend(workspace.floating.iter().map(|(id, _)| *id));
+            let (mut placed, mut recent) = (placed, workspace.recent.clone());
+            placed.sort_unstable();
+            recent.sort_unstable();
+            is_workspace(&workspace.name)
+                && names.insert(&workspace.name)
+                && RATIO.contains(&workspace.master)
+                && placed == recent
+                && workspace.all().all(|id| ids.insert(id))
+                && workspace.fullscreen.is_none_or(|id| recent.binary_search(&id).is_ok())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(key: &str, x: i32, width: i32) -> Screen {
+        Screen { name: key.into(), key: key.into(), work: Rect::new(x, 0, width, 1400), scale: 1.0 }
+    }
+
+    fn two() -> Vec<Screen> {
+        vec![screen(r"\\?\DISPLAY#A 1", 0, 3440), screen("B", -1440, 1440)]
+    }
+
+    /// Two screens, a hidden workspace, and a window of every kind.
+    fn some(config: &Config) -> World {
+        let mut w = World::new(two(), config).unwrap();
+        let tile = Rect::default();
+        for id in 1..=3 {
+            w.open(id, two()[0].name.as_str(), tile, false);
+        }
+        w.grow(Axis::Across, 0.13);
+        w.open(4, "B", Rect::new(-900, 200, 400, 300), true);
+        w.open(5, "B", tile, false);
+        w.minimise(5);
+        w.show("mail");
+        w.open(6, "B", tile, false);
+        w.open(7, "B", tile, false);
+        w.set_layout(Layout::Master);
+        w.grow(Axis::Across, 0.1);
+        w.toggle_fullscreen();
+        w.show("2");
+        w
+    }
+
+    fn keep(id: Id) -> Kept {
+        Kept { id, pid: 70, started: 1 << 60, said: Treat::Tile, since: None }
+    }
+
+    #[test]
+    fn what_is_read_is_what_was_written() {
+        let config = Config::default();
+        let mut w = some(&config);
+        let windows: Vec<Kept> = REASONS.iter().map(|(reason, _)| Kept { since: Some(*reason), ..keep(9) }).collect();
+        for screens in [two(), vec![two().remove(0)]] {
+            // Away from their screen the second time.
+            w.set_screens(screens.clone());
+            let text = write(&w, &windows);
+            let (mut read, kept) = read(&text, &config).unwrap();
+            assert_eq!(kept, windows);
+            assert_eq!(write(&read, &kept), text);
+            read.set_screens(screens);
+            assert_eq!((read.places(), read.focused()), (w.places(), w.focused()));
+            read.set_screens(two());
+            let mut back = w.clone();
+            back.set_screens(two());
+            assert_eq!((read.desks(), read.places()), (back.desks(), back.places()));
+        }
+    }
+
+    #[test]
+    fn windows_that_closed_or_were_minimised_meanwhile_leave_their_tiles() {
+        let config = Config::default();
+        let (mut w, _) = read(&write(&some(&config), &[]), &config).unwrap();
+        w.set_screens(two());
+        // 1 and 7 are gone, 2 was minimised, 5 was restored.
+        w.keep(|id| (id != 1 && id != 7).then_some(id == 2));
+        assert_eq!(w.all().collect::<HashSet<_>>(), HashSet::from([2, 3, 4, 5, 6]));
+        assert!(w.is_minimised(2) && w.in_sight(5) && !w.in_sight(6));
+        assert_eq!(w.places().iter().find(|(id, _)| *id == 3).unwrap().1.width, 3424, "it has the screen for itself");
+        w.keep(|id| (id != 6).then_some(false));
+        assert!(w.show("mail") && w.current().workspace.layout == Layout::Dwindle, "left empty, it was gone");
+    }
+
+    #[test]
+    fn settings_that_changed_meanwhile_count_and_choices_stay() {
+        let config = Config::default();
+        let text = write(&some(&config), &[]);
+        let now = Config::parse("[layout]\ndefault = 'monocle'\n[workspace.1]\nscreen = 2").unwrap();
+        let (mut w, _) = read(&text, &now).unwrap();
+        w.set_screens(two());
+        assert_eq!(w.screen_of(1).unwrap().name, "B");
+        assert_eq!(w.workspace_of(1).unwrap().layout, Layout::Monocle);
+        assert_eq!(w.workspace_of(6).unwrap().layout, Layout::Master, "its user chose that");
+    }
+
+    #[test]
+    fn a_damaged_file_is_refused_and_never_does_harm() {
+        let config = Config::default();
+        let text = write(&some(&config), &[keep(1), keep(2)]);
+        for (from, to) in [
+            ("arrangement 1", "arrangement 2"),
+            ("recent 3 2 1", "recent 3 2 1 1"),
+            ("recent 3 2 1", "recent 3 2"),
+            ("workspace mail", "workspace 1"),
+            ("floats 4", "floats 3"),
+            ("tiles ", "tiles across NaN "),
+            ("minimised 5", "minimised 6"),
+            ("tile\n", "tile by-magic\n"),
+        ] {
+            assert!(text.contains(from), "{from} in {text}");
+            assert!(read(&text.replacen(from, to, 1), &config).is_none(), "{to}");
+        }
+        assert!(read(&format!("{text}tiles{}", " free 0.5".repeat(100_000)), &config).is_none());
+        // Cut off or with a word missing, it is refused or still a world to work with.
+        let words: Vec<&str> = text.split_inclusive([' ', '\n']).collect();
+        for at in 0..words.len() {
+            let without = words[..at].concat() + &words[at + 1..].concat();
+            for text in [words[..at].concat(), without] {
+                if let Some((mut w, _)) = read(&text, &config) {
+                    w.set_screens(two());
+                    w.keep(|id| Some(id == 2));
+                    w.places();
+                    w.show("mail");
+                    w.grow(Axis::Across, 0.1);
+                }
+            }
+        }
+    }
+}

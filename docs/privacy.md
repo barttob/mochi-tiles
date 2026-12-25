@@ -16,6 +16,8 @@ something is not listed here, Mochi Tiles does not do it.
 | What | Why |
 | --- | --- |
 | `%LOCALAPPDATA%\MochiTiles\windows.state`: for each window it has changed, a number, its process and when that started, its place, whether it was visible, maximised or on top, and whether only its border was changed. No titles, no program names | to put the windows back if it crashes. Deleted when they are back |
+| `arrangement.state` beside it: for each window it tiles or lets float, a number, its process and when that started, its tile or place, and what decided that; the names of your workspaces and of your monitors as Windows has them (model and socket). No window titles, no program names | to have every window in its place again at the next start. It stays after quitting; deleting it does no harm |
+| `arrangement-<program>.state`, after `start --only <program>` | the same for that program |
 | `keeper.log` beside it: a line for each crash, with how many windows came back | to find out what went wrong |
 | `windows.broken` beside it, if `windows.state` was damaged | the same |
 

@@ -1,9 +1,13 @@
 //! What Windows has: its screens as the world knows them, and what a window is and the settings say to do with it.
 
+use std::collections::{HashMap, HashSet};
+
 use mochi_core::geometry::Rect;
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::toplevel::{self, AppWindow, WindowId};
-use mochi_windows::{placement, tasks};
+use mochi_windows::{placement, process, tasks};
+use tiles_core::Id;
+use tiles_core::arrangement::{self, Kept};
 use tiles_core::config::{Config, Traits, Treat, program};
 use tiles_core::why::Reason;
 use tiles_core::world::{Screen, World};
@@ -62,10 +66,82 @@ pub fn compare(id: WindowId, old: &Config, new: &Config) -> Option<[(Treat, Reas
     Some([old, new].map(|config| config.treat(traits)))
 }
 
-/// What would come of the windows that are open now if Mochi Tiles started: the world, and what was found on each of
+/// The process a window belongs to, and when that started.
+pub fn owner(id: WindowId) -> Option<(u32, u64)> {
+    let pid = AppWindow::of(id).pid;
+    Some((pid, process::start_time(pid).ok()?))
+}
+
+/// What the last run left.
+pub struct Before {
+    pub world: World,
+    pub kept: HashMap<Id, Kept>,
+    /// Why the windows are tiled or float.
+    pub reasons: HashMap<Id, Reason>,
+}
+
+/// Goes on with the arrangement of the last run: with the windows that are still there, unless the settings now say to
+/// leave them alone. None when it cannot be read.
+pub fn go_on(text: &str, config: &Config, only: Option<&str>, monitors: &[Monitor]) -> Option<Before> {
+    let Some((mut world, windows)) = arrangement::read(text, config) else {
+        eprintln!("mochi-tiles: the arrangement of the last run cannot be read; starting without it");
+        return None;
+    };
+    let (mut kept, mut reasons, mut minimised) = (HashMap::new(), HashMap::new(), HashSet::new());
+    let mut anew = Vec::new();
+    for mut old in windows {
+        let window = WindowId::from_raw(old.id);
+        if owner(window) != Some((old.pid, old.started)) || !world.holds(old.id) {
+            continue;
+        }
+        let Ok(now) = state::look(window) else { continue };
+        let Some([(treat, reason), _]) = compare(window, config, config) else { continue };
+        if treat == Treat::Ignore || !is_asked(window, only) || !now.minimised && !tasks::is_app(window) {
+            continue;
+        }
+        if treat != old.said {
+            anew.push((old.id, treat));
+            (old.said, old.since) = (treat, None);
+        }
+        if now.minimised {
+            minimised.insert(old.id);
+        }
+        world.set_smallest(old.id, limits::smallest(window).unwrap_or_default());
+        reasons.insert(old.id, old.since.unwrap_or(reason));
+        kept.insert(old.id, old);
+    }
+    world.keep(|id| kept.contains_key(&id).then(|| minimised.contains(&id)));
+    world.set_screens(screens(monitors));
+    for (id, treat) in anew {
+        match placement::frame(WindowId::from_raw(id)) {
+            Some(place) if treat == Treat::Float => world.float(id, place),
+            _ => {
+                if !world.tile(id) {
+                    reasons.insert(id, Reason::NoRoom);
+                }
+            }
+        }
+    }
+    Some(Before { world, kept, reasons })
+}
+
+/// Whether the window is of the program that `only` names, if it names any.
+fn is_asked(id: WindowId, only: Option<&str>) -> bool {
+    let is = |only: &str| tasks::identity(id).is_some_and(|own| program(only).eq_ignore_ascii_case(program(&own.exe)));
+    only.is_none_or(is)
+}
+
+/// What would come of the windows that are open now if Mochi Tiles started, after a run that
+/// left `last`: the world, and what was found on each of
 /// `screens`. Changes nothing.
-pub fn as_if_started(monitors: &[Monitor], config: &Config) -> Result<(World, Vec<Vec<Found>>), String> {
-    let mut world = World::new(screens(monitors), config).ok_or("there is no screen")?;
+pub fn as_if_started(
+    monitors: &[Monitor],
+    config: &Config,
+    last: Option<&str>,
+) -> Result<(World, Vec<Vec<Found>>), String> {
+    let new = World::new(screens(monitors), config).ok_or("there is no screen")?;
+    let before = last.and_then(|last| go_on(last, config, None, monitors));
+    let (mut world, reasons) = before.map_or((new, HashMap::new()), |before| (before.world, before.reasons));
     // From the back, so that the windows open as if one after another.
     let mut windows = tasks::switch_windows(None);
     windows.reverse();
@@ -74,8 +150,10 @@ pub fn as_if_started(monitors: &[Monitor], config: &Config) -> Result<(World, Ve
         let Some(on) = monitors::of_window(window.id) else { continue };
         let Some(at) = monitors.iter().position(|screen| screen.name == on.name) else { continue };
         let Some(mut window) = examine(window.id, config, None) else { continue };
-        if window.treat != Treat::Ignore {
-            let id = window.id.raw();
+        let id = window.id.raw();
+        if world.holds(id) {
+            window.reason = reasons.get(&id).copied().unwrap_or(window.reason);
+        } else if window.treat != Treat::Ignore {
             world.set_smallest(id, limits::smallest(window.id).unwrap_or_default());
             if world.open(id, &on.name, window.place, window.treat == Treat::Float) {
                 window.reason = Reason::NoRoom;
@@ -84,6 +162,7 @@ pub fn as_if_started(monitors: &[Monitor], config: &Config) -> Result<(World, Ve
         found[at].push(window);
     }
     if let Some(front) = toplevel::foreground() {
+        world.show_window(front.raw());
         world.focus(front.raw());
     }
     Ok((world, found))

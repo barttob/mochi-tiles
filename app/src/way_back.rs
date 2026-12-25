@@ -249,11 +249,15 @@ fn read(state: &Path) -> Result<Option<(Saved, Vec<usize>)>, String> {
 }
 
 /// Whoever reads the file sees the old one or the new one, never half of it.
+pub fn replace(path: &Path, text: &str) -> Result<(), String> {
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, text)
+        .and_then(|()| fs::rename(&temporary, path))
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
 fn write(state: &Path, saved: &Saved) -> Result<(), String> {
-    let temporary = state.with_extension("tmp");
-    fs::write(&temporary, saved.to_text())
-        .and_then(|()| fs::rename(&temporary, state))
-        .map_err(|error| format!("cannot write {}: {error}", state.display()))
+    replace(state, &saved.to_text())
 }
 
 fn log(path: &Path, line: &str) {

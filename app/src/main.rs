@@ -7,6 +7,7 @@
 mod args;
 mod crash_test;
 mod found;
+mod memory;
 mod mover;
 mod plan;
 mod render;

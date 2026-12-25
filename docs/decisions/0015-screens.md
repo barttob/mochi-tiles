@@ -28,7 +28,6 @@
 ## Limits
 
 - A monitor plugged into another socket is another screen.
-- What is away is forgotten when Mochi Tiles ends (ROADMAP: coming back after a restart).
 - A window the user minimises in the 3 seconds after its screen went away counts as minimised by Windows.
 
 ## Turned down
