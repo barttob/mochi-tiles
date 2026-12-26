@@ -548,6 +548,16 @@ impl Run {
                 self.world.show(name);
                 self.turn();
             }
+            Command::Toggle(name) => {
+                if !self.world.toggle(name) {
+                    self.turn();
+                    return Err(format!("workspace {name} is shown as any other already"));
+                }
+                self.turned = true;
+                if self.world.is_covered() && self.world.focused().is_none() {
+                    show(&format!("{name} is empty: what you open now goes there"));
+                }
+            }
             Command::NextWorkspace | Command::PreviousWorkspace => {
                 if !self.world.show_next(*command == Command::NextWorkspace) {
                     return Err("this screen has no other workspace".into());
@@ -946,7 +956,7 @@ impl Run {
             return;
         }
         let on = match self.world.workspace_of(id) {
-            Some(own) if self.world.desks().iter().any(|desk| desk.workspace.name == own.name) => return,
+            Some(_) if self.world.desks().iter().any(|desk| desk.shows(id)) => return,
             Some(own) => format!("workspace {}", own.name),
             None => "another desktop".into(),
         };
@@ -1133,7 +1143,7 @@ impl Run {
                     if self.world.is_minimised(id)
                         && let Some(place) = placement::frame(window)
                     {
-                        let hidden = self.world.desks().iter().all(|desk| !desk.workspace.holds(id));
+                        let hidden = self.world.desks().iter().all(|desk| !desk.shows(id));
                         if self.world.open(id, "", place, false) {
                             self.reasons.insert(id, Reason::NoRoom);
                         }
@@ -1272,7 +1282,7 @@ impl Run {
     /// when Windows moves windows about.
     fn other_screen(&self, window: WindowId) -> Option<String> {
         let on = monitors::of_window(window)?.name;
-        let known = self.world.desks().iter().find(|desk| desk.workspace.holds(window.raw()))?;
+        let known = self.world.desks().iter().find(|desk| desk.shows(window.raw()))?;
         (known.screen.name != on && is_same(&found::monitors(), &self.monitors)).then_some(on)
     }
 
@@ -1371,13 +1381,13 @@ impl Run {
             }
             held != Some(*id)
                 && !self.is_astray(*id, place)
-                && !alone.is_some_and(|desk| desk.workspace.holds(*id))
+                && !alone.is_some_and(|desk| desk.shows(*id))
                 && !placement::frame(WindowId::from_raw(*id)).is_some_and(|place| self.covers_a_screen(*id, &place))
         });
         self.listen_to_mouse(may_drag, window.waker());
         self.close_picker(&places);
         let places = places.into_iter().filter_map(|(id, tile)| {
-            let desk = self.world.desks().iter().find(|desk| desk.workspace.holds(id))?;
+            let desk = self.world.desks().iter().find(|desk| desk.shows(id))?;
             let (smallest, restore) = (self.world.smallest(id), self.swept.contains(&id));
             Some(Place { id, tile, smallest, screen: desk.screen.work, restore })
         });
@@ -1389,7 +1399,10 @@ impl Run {
         let known = self.heard.known.borrow();
         let borders = |borders| known.iter().copied().chain(others()).map(|id| colour(id, borders)).collect();
         let borders = self.theme.as_ref().map(|theme| borders(Borders::of(&theme.palette))).unwrap_or_default();
-        self.mover.arrange(Wanted { places, borders, hidden, front: to_front });
+        // Its other windows may be behind those of the workspace under it.
+        let over = to_front.is_some() && self.world.is_covered();
+        let above = if over { self.world.current().workspace.recent().to_vec() } else { Vec::new() };
+        self.mover.arrange(Wanted { places, borders, hidden, front: to_front, above });
     }
 }
 

@@ -108,7 +108,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] Dragging a tile shows where it would land, as Snap's zones look; letting go swaps or splits ([0025](docs/decisions/0025-landing.md))
 - [x] Dragging an edge between tiles resizes both
 - [x] Alt and the left button moves, Alt and the right one resizes, anywhere in a window ([0024](docs/decisions/0024-dragging.md))
-- [ ] A scratchpad: a workspace that drops in over the one shown and goes again
+- [x] A scratchpad: a workspace that drops in over the one shown and goes again ([0026](docs/decisions/0026-scratchpad.md))
 - [ ] Rules for the workspace, size and place of a window, without focus, pinned to every workspace
 - [ ] The focus follows the pointer, and the pointer the focus; both off by default
 - [ ] A list of rules for known troublemakers, in the program, that the user's rules come before

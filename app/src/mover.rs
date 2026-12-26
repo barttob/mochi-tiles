@@ -52,6 +52,8 @@ pub struct Wanted {
     pub hidden: Vec<Hide>,
     /// To come to the front once all that is done, for one that is hidden cannot; `Desktop` when there is no window.
     pub front: Option<Front>,
+    /// Windows that belong right behind it, the first ones nearest.
+    pub above: Vec<Id>,
 }
 
 /// A window to be hidden.
@@ -182,20 +184,22 @@ impl Run {
                     for job in std::iter::once(first).chain(jobs.try_iter()) {
                         match job {
                             Job::Arrange(mut wanted) => {
-                                wanted.front = wanted.front.or(newest.and_then(|before| before.front));
+                                if let Some(before) = newest.filter(|_| wanted.front.is_none()) {
+                                    (wanted.front, wanted.above) = (before.front, before.above);
+                                }
                                 newest = Some(wanted);
                             }
                             Job::Release(windows) => self.release(&windows),
                         }
                     }
-                    if let Some(Wanted { places, borders, hidden, front }) = newest {
+                    if let Some(Wanted { places, borders, hidden, front, above }) = newest {
                         self.bring(places);
                         // Those that come, first: the desktop would show in between.
                         self.uncover(&hidden);
                         self.hide(hidden);
                         self.colour(borders);
                         if let Some(front) = front {
-                            self.to_front(front);
+                            self.to_front(front, &above);
                         }
                     }
                 }
@@ -278,7 +282,7 @@ impl Run {
         }
     }
 
-    fn to_front(&self, front: Front) {
+    fn to_front(&self, front: Front, above: &[Id]) {
         let window = match front {
             Front::Window(id) => Some(WindowId::from_raw(id)),
             // Or keys would go on to a window that is hidden.
@@ -286,6 +290,11 @@ impl Run {
         };
         if let Some(window) = window {
             toplevel::force_to_front(window);
+            let mut last = window;
+            for next in above.iter().map(|id| WindowId::from_raw(*id)).filter(|id| *id != window) {
+                state::put_behind(next, last);
+                last = next;
+            }
         }
         self.tell(MoverNews::Front);
     }

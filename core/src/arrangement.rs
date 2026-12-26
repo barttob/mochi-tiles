@@ -70,10 +70,11 @@ fn write_world(world: &World, text: &mut String) {
     for (key, name) in shown {
         let _ = writeln!(text, "showed {name} {key}");
     }
-    for (at, Desk { screen, workspace, hidden }) in world.desks.iter().enumerate() {
+    for (at, Desk { screen, workspace, under, hidden }) in world.desks.iter().enumerate() {
         let current = if at == world.current { "in-use" } else { "other" };
         let _ = writeln!(text, "screen {current} {} {} {}", screen.scale, numbers(screen.work), screen.key);
-        for workspace in std::iter::once(workspace).chain(hidden) {
+        // The next start begins without a scratchpad.
+        for workspace in under.iter().chain([workspace]).chain(hidden) {
             write_workspace(world, workspace, text);
         }
     }
@@ -93,6 +94,9 @@ fn write_workspace(world: &World, workspace: &Workspace, text: &mut String) {
     }
     if workspace.waits {
         text.push_str(" waits");
+    }
+    if workspace.scratch {
+        text.push_str(" scratch");
     }
     text.push('\n');
     if let Some(root) = &workspace.tiled.root {
@@ -210,7 +214,7 @@ fn read_world(text: &str, config: &Config) -> Option<World> {
     for (screen, mut workspaces) in desks {
         workspaces.iter_mut().for_each(Workspace::keep_in_sight);
         let hidden = workspaces.split_off(workspaces.len().min(1));
-        world.desks.push(Desk { screen, workspace: workspaces.pop()?, hidden });
+        world.desks.push(Desk { screen, workspace: workspaces.pop()?, under: None, hidden });
     }
     is_sound(&world).then_some(world)
 }
@@ -251,6 +255,7 @@ fn begin(world: &mut World, mut words: SplitWhitespace) -> Option<Workspace> {
             Some(("master", share)) => workspace.master = share.parse().ok()?,
             Some(("screen", number)) => screen = Some(number.parse().ok()?),
             None if word == "waits" => workspace.waits = true,
+            None if word == "scratch" => workspace.scratch = true,
             _ => return None,
         }
     }

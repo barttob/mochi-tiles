@@ -14,6 +14,8 @@ use crate::workspace::Workspace;
 
 /// No tile gets smaller than this while there is room, DIPs: what is in it could hardly be used.
 const FLOOR: (f32, f32) = (320.0, 200.0);
+/// How much of the screen stays free on each side of a scratchpad.
+const AROUND: f32 = 0.1;
 
 /// A screen as Windows describes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,12 +35,13 @@ impl Screen {
         (dips * self.scale).round() as i32
     }
 
-    /// What there is for tiled windows.
-    fn room<'a>(&self, (inner, outer): (f32, f32), smallest: &'a Smallest) -> Room<'a> {
+    /// What there is for the tiled windows of a workspace.
+    fn room<'a>(&self, of: &Workspace, (inner, outer): (f32, f32), smallest: &'a Smallest) -> Room<'a> {
         let Rect { x, y, width, height } = self.work;
-        let outer = self.pixels(outer);
+        let edge = |side: i32| self.pixels(outer).max(if of.scratch { (side as f32 * AROUND) as i32 } else { 0 });
+        let (across, down) = (edge(width), edge(height));
         Room {
-            area: Rect::new(x + outer, y + outer, width - 2 * outer, height - 2 * outer),
+            area: Rect::new(x + across, y + down, width - 2 * across, height - 2 * down),
             gap: self.pixels(inner),
             floor: (self.pixels(FLOOR.0), self.pixels(FLOOR.1)),
             smallest,
@@ -52,17 +55,36 @@ pub struct Desk {
     pub screen: Screen,
     /// The one it shows, which may be empty.
     pub workspace: Workspace,
+    /// The one that can be seen under that, while it shows a scratchpad.
+    pub under: Option<Workspace>,
     /// The others. Only those that are kept can be empty.
     pub hidden: Vec<Workspace>,
 }
 
 impl Desk {
     fn all(&self) -> impl Iterator<Item = &Workspace> {
-        std::iter::once(&self.workspace).chain(&self.hidden)
+        self.in_sight().chain(&self.hidden)
     }
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut Workspace> {
-        std::iter::once(&mut self.workspace).chain(&mut self.hidden)
+        std::iter::once(&mut self.workspace).chain(&mut self.under).chain(&mut self.hidden)
+    }
+
+    /// The one it shows, and the one under it.
+    pub fn in_sight(&self) -> impl Iterator<Item = &Workspace> {
+        std::iter::once(&self.workspace).chain(&self.under)
+    }
+
+    /// Whether the window is on a workspace that is shown here, minimised or not.
+    pub fn shows(&self, id: Id) -> bool {
+        self.in_sight().any(|workspace| workspace.holds(id))
+    }
+
+    /// Hides the scratchpad again, if one is shown.
+    fn uncover(&mut self) {
+        if let Some(under) = self.under.take() {
+            self.turn_to(under);
+        }
     }
 
     /// Shows `next` instead of the one shown, which is gone when it is empty.
@@ -78,7 +100,7 @@ impl Desk {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Spot {
     desk: usize,
-    /// Its place among the hidden ones; None for the one shown.
+    /// Its place among the one under it and the hidden ones; None for the one shown.
     hidden: Option<usize>,
 }
 
@@ -196,7 +218,7 @@ impl World {
 
     /// Whether the window is on a workspace that is shown, and not minimised.
     pub fn in_sight(&self, id: Id) -> bool {
-        self.desks.iter().any(|desk| desk.workspace.recent().contains(&id))
+        self.desks.iter().flat_map(Desk::in_sight).any(|workspace| workspace.recent().contains(&id))
     }
 
     pub fn is_minimised(&self, id: Id) -> bool {
@@ -229,14 +251,19 @@ impl World {
     /// Shows workspace `name` on the screen it belongs to, and goes there. One that there is not is made there, or
     /// on the screen in use. False when it was in use already.
     pub fn show(&mut self, name: &str) -> bool {
+        if self.current().workspace.name == name {
+            return false;
+        }
+        self.desks.iter_mut().for_each(Desk::uncover);
         let before = self.current().workspace.name.clone();
         if before == name {
-            return false;
+            return true;
         }
         match self.spot_named(name) {
             Some(Spot { desk, hidden: None }) => self.current = desk,
             Some(Spot { desk, hidden: Some(at) }) => {
-                let next = self.desks[desk].hidden.remove(at);
+                let mut next = self.desks[desk].hidden.remove(at);
+                next.scratch = false;
                 self.desks[desk].turn_to(next);
                 self.current = desk;
             }
@@ -250,12 +277,61 @@ impl World {
         true
     }
 
+    /// Has a workspace drop in over the one in use, as a scratchpad, or go again. One that there is not is made. It also goes when
+    /// another window gets the keyboard. False when a screen shows it as any other; then that is in use.
+    pub fn toggle(&mut self, name: &str) -> bool {
+        let here = self.current();
+        let is_over = here.under.is_some() && here.workspace.name == name;
+        self.desks.iter_mut().for_each(Desk::uncover);
+        if is_over {
+            return true;
+        }
+        let mut next = match self.spot_named(name) {
+            Some(Spot { desk, hidden: None }) => {
+                self.current = desk;
+                return false;
+            }
+            Some(Spot { desk, hidden: Some(at) }) => {
+                let mut next = self.desks[desk].hidden.remove(at);
+                let (from, to) = (self.desks[desk].screen.work, self.current().screen.work);
+                next.carry(|place| carried(place, from, to));
+                next
+            }
+            None => self.new_workspace(name.into(), self.desks.len()),
+        };
+        next.scratch = true;
+        let desk = &mut self.desks[self.current];
+        desk.under = Some(std::mem::replace(&mut desk.workspace, next));
+        true
+    }
+
+    /// Whether the screen in use shows a scratchpad.
+    pub fn is_covered(&self) -> bool {
+        self.current().under.is_some()
+    }
+
+    /// Shows a workspace as it was shown last: a scratchpad over the one in use.
+    fn bring(&mut self, name: &str) {
+        let is_scratch = self.spot_named(name).is_some_and(|at| at.hidden.is_some() && self.workspace_at(at).scratch);
+        if is_scratch {
+            self.toggle(name)
+        } else {
+            self.show(name)
+        };
+    }
+
+    /// Another screen may be in use now: only there can a scratchpad be.
+    fn uncover_others(&mut self) {
+        let current = self.current;
+        self.desks.iter_mut().enumerate().filter(|(at, _)| *at != current).for_each(|(_, desk)| desk.uncover());
+    }
+
     /// Shows the workspace of a window that is on a hidden one. False when it is on none.
     pub fn show_window(&mut self, id: Id) -> bool {
         let hidden = |workspace: &&Workspace| workspace.recent().contains(&id);
         let name = self.desks.iter().flat_map(|desk| &desk.hidden).find(hidden).map(|workspace| workspace.name.clone());
         let Some(name) = name else { return false };
-        self.show(&name);
+        self.bring(&name);
         self.focus(id);
         true
     }
@@ -263,12 +339,16 @@ impl World {
     /// Shows the next workspace of the screen in use, or the one before, by name and round and round. False when it is the
     /// only one.
     pub fn show_next(&mut self, forward: bool) -> bool {
+        let was_covered = self.is_covered();
+        self.desks.iter_mut().for_each(Desk::uncover);
         let desk = self.current();
-        let mut names: Vec<&str> = desk.all().map(|workspace| workspace.name.as_str()).collect();
+        let all = desk.all().filter(|workspace| !workspace.scratch);
+        let mut names: Vec<&str> = all.map(|workspace| workspace.name.as_str()).collect();
         names.sort_by_key(|name| order(name));
         let at = names.iter().position(|name| *name == desk.workspace.name).unwrap_or(0);
         let next = names[(at + if forward { 1 } else { names.len() - 1 }) % names.len()].to_string();
-        self.show(&next)
+        // With the scratchpad gone something else is shown in any case.
+        self.show(&next) || was_covered
     }
 
     /// Shows the workspace that was in use before the last change. False when there was none.
@@ -291,7 +371,11 @@ impl World {
     /// Moves the workspace in use to the next screen in direction `dir`, and goes along. False when there is no such screen.
     pub fn move_workspace(&mut self, dir: Dir) -> bool {
         let Some(to) = self.next_screen(dir) else { return false };
-        let first = |hidden: &[Workspace]| (0..hidden.len()).min_by_key(|at| order(&hidden[*at].name));
+        self.desks.iter_mut().for_each(Desk::uncover);
+        let first = |hidden: &[Workspace]| {
+            let all = (0..hidden.len()).filter(|at| !hidden[*at].scratch);
+            all.min_by_key(|at| order(&hidden[*at].name))
+        };
         let next = match first(&self.desks[self.current].hidden) {
             Some(at) => self.desks[self.current].hidden.remove(at),
             None => {
@@ -318,9 +402,9 @@ impl World {
     }
 
     fn add_hidden(&mut self, desk: usize, workspace: Workspace) -> Spot {
-        let hidden = &mut self.desks[desk].hidden;
+        let Desk { under, hidden, .. } = &mut self.desks[desk];
         hidden.push(workspace);
-        Spot { desk, hidden: Some(hidden.len() - 1) }
+        Spot { desk, hidden: Some(hidden.len() - 1 + usize::from(under.is_some())) }
     }
 
     /// The screen where a workspace that is not there yet is made.
@@ -346,11 +430,16 @@ impl World {
 
     /// Where every window in sight goes, pixels, on each screen the floating ones last.
     pub fn places(&self) -> Vec<(Id, Rect)> {
-        let on = |desk: &Desk| {
-            let gaps = gaps_of(&self.own, &self.gaps, &desk.workspace.name);
-            desk.workspace.all_places(desk.screen.work, &desk.screen.room(gaps, &self.smallest))
-        };
-        self.desks.iter().flat_map(on).collect()
+        let mut out = Vec::new();
+        for desk in &self.desks {
+            // The scratchpad last, for it is above the other.
+            for workspace in desk.under.iter().chain([&desk.workspace]) {
+                let gaps = gaps_of(&self.own, &self.gaps, &workspace.name);
+                let room = desk.screen.room(workspace, gaps, &self.smallest);
+                out.extend(workspace.all_places(desk.screen.work, &room));
+            }
+        }
+        out
     }
 
     /// The screens Windows has now, in the order of their numbers. The workspaces of one that is gone go to the main one and come back
@@ -360,6 +449,9 @@ impl World {
         if screens.is_empty() {
             return;
         }
+        let scratch = self.desks.get(self.current).filter(|desk| desk.under.is_some());
+        let scratch = scratch.map(|desk| desk.workspace.name.clone());
+        self.desks.iter_mut().for_each(Desk::uncover);
         let is_there = |key: &str| screens.iter().any(|screen| screen.key == key);
         let old = std::mem::take(&mut self.desks);
         let in_use = old.get(self.current).map(|desk| (desk.workspace.name.clone(), desk.screen.key.clone()));
@@ -373,7 +465,7 @@ impl World {
         let used = |workspace: &Workspace| in_use.as_ref().is_some_and(|(name, _)| workspace.name == *name);
         // Every workspace with the screen it goes to, and whether that showed it already.
         let mut all: Vec<(usize, bool, Workspace)> = Vec::new();
-        for Desk { screen: from, workspace, hidden } in old {
+        for Desk { screen: from, workspace, hidden, .. } in old {
             let same = screens.iter().position(|screen| screen.key == from.key);
             for (nth, mut workspace) in std::iter::once(workspace).chain(hidden).enumerate() {
                 let home = workspace.home().and_then(|key| screens.iter().position(|screen| screen.key == key));
@@ -410,15 +502,17 @@ impl World {
             // An empty one it showed was gone, and is there again.
             let showing = here.first().is_some_and(|(_, shown, workspace)| *shown || used(workspace));
             let empty = before.filter(|name| !showing && !taken.contains(name)).cloned();
-            let mut here = here.into_iter().map(|(_, _, workspace)| workspace);
+            let here = here.into_iter().map(|(_, _, workspace)| workspace);
+            let (scratch, here): (Vec<_>, Vec<_>) = here.partition(|workspace| workspace.scratch);
+            let mut here = here.into_iter();
             let shown = if empty.is_none() { here.next() } else { None };
             let workspace = shown.unwrap_or_else(|| {
                 let name = empty.unwrap_or_else(|| fresh_name(&self.own, &taken, at));
                 taken.push(name.clone());
                 self.new_workspace(name, count)
             });
-            let hidden = here.filter(|workspace| !workspace.is_spare()).collect();
-            self.desks.push(Desk { screen, workspace, hidden });
+            let hidden = here.chain(scratch).filter(|workspace| !workspace.is_spare()).collect();
+            self.desks.push(Desk { screen, workspace, under: None, hidden });
         }
         let same = |desk: &Desk| in_use.as_ref().is_some_and(|(_, key)| desk.screen.key == *key);
         self.current =
@@ -435,6 +529,9 @@ impl World {
                 let made = self.new_workspace(name, count);
                 self.add_hidden(at, made);
             }
+        }
+        if let Some(name) = scratch {
+            self.toggle(&name);
         }
     }
 
@@ -454,10 +551,11 @@ impl World {
     pub fn open(&mut self, id: Id, on: &str, place: Rect, floats: bool) -> bool {
         let known = self.in_sight(id);
         if let Some(name) = self.workspace_of(id).map(|workspace| workspace.name.clone()) {
-            self.show(&name);
+            self.bring(&name);
         } else {
             let at = self.desks.iter().position(|desk| desk.screen.name == on);
             self.current = at.unwrap_or(self.current);
+            self.uncover_others();
         }
         self.here().0.open(id, floats.then_some(place));
         !known && !self.find_room(self.shown(self.current), id, place)
@@ -489,6 +587,7 @@ impl World {
             self.space(at).0.close(id);
             self.smallest.remove(&id);
             self.urgent.retain(|other| *other != id);
+            self.uncover_left(at.desk);
             self.tidy();
         }
     }
@@ -502,8 +601,15 @@ impl World {
 
     /// Windows says that `id` has the keyboard. Unknown, minimised and hidden windows change nothing.
     pub fn focus(&mut self, id: Id) {
-        if let Some(at) = self.desks.iter().position(|desk| desk.workspace.recent().contains(&id)) {
+        if !self.in_sight(id) {
+            return;
+        }
+        if let Some(at) = self.desks.iter().position(|desk| desk.shows(id)) {
             self.current = at;
+            if !self.desks[at].workspace.holds(id) {
+                self.desks[at].uncover();
+            }
+            self.uncover_others();
             self.here().0.focus(id);
             self.urgent.retain(|other| *other != id);
         }
@@ -531,6 +637,10 @@ impl World {
     /// The user or its program moved a window. A floating one stays there, and belongs to the screen its middle is on.
     /// False for tiled ones: `places` says where they belong.
     pub fn moved(&mut self, id: Id, place: Rect) -> bool {
+        let under = self.desks.iter_mut().filter_map(|desk| desk.under.as_mut()).find(|under| under.holds(id));
+        if let Some(under) = under {
+            return under.moved(id, place);
+        }
         let Some(from) = self.shown_with(id) else { return false };
         if !self.desks[from].workspace.moved(id, place) {
             return false;
@@ -542,6 +652,7 @@ impl World {
             self.send(id, from, self.shown(to), Some(place));
             if in_use {
                 self.current = to;
+                self.uncover_others();
             }
         }
         true
@@ -587,6 +698,7 @@ impl World {
             let (workspace, room) = self.space(self.shown(to));
             workspace.put_beside(id, other, place, at, &room);
         }
+        self.uncover_others();
         true
     }
 
@@ -610,6 +722,7 @@ impl World {
         let own = self.focused().and_then(|own| self.places().into_iter().find(|(id, _)| *id == own));
         let own = own.map_or(area, |(_, place)| place);
         self.current = to;
+        self.uncover_others();
         let (there, room) = self.here();
         let mut places = there.places(&room);
         if there.layout != Layout::Monocle && there.fullscreen().is_none() {
@@ -632,6 +745,7 @@ impl World {
         let (Some(id), Some(to)) = (self.focused(), self.next_screen(dir)) else { return false };
         self.send(id, self.current, self.shown(to), None);
         self.current = to;
+        self.uncover_others();
         true
     }
 
@@ -657,6 +771,7 @@ impl World {
         let whole = self.is_fullscreen(id);
         self.send(id, from, self.shown(to), None);
         self.current = to;
+        self.uncover_others();
         self.set_fullscreen(id, whole);
         true
     }
@@ -719,10 +834,28 @@ impl World {
     }
 
     fn space(&mut self, at: Spot) -> (&mut Workspace, Room<'_>) {
-        let Desk { screen, workspace, hidden } = &mut self.desks[at.desk];
-        let workspace = at.hidden.map_or(workspace, |at| &mut hidden[at]);
+        let Desk { screen, workspace, under, hidden } = &mut self.desks[at.desk];
+        let workspace = match (at.hidden, under) {
+            (None, _) => workspace,
+            (Some(0), Some(under)) => under,
+            (Some(at), Some(_)) => &mut hidden[at - 1],
+            (Some(at), None) => &mut hidden[at],
+        };
         let gaps = gaps_of(&self.own, &self.gaps, &workspace.name);
-        (workspace, screen.room(gaps, &self.smallest))
+        let room = screen.room(workspace, gaps, &self.smallest);
+        (workspace, room)
+    }
+
+    fn workspace_at(&self, at: Spot) -> &Workspace {
+        let desk = &self.desks[at.desk];
+        desk.all().nth(at.hidden.map_or(0, |at| at + 1)).unwrap_or(&desk.workspace)
+    }
+
+    /// A scratchpad that has just lost its last window goes.
+    fn uncover_left(&mut self, desk: usize) {
+        if self.desks[desk].workspace.is_empty() {
+            self.desks[desk].uncover();
+        }
     }
 
     fn shown(&self, desk: usize) -> Spot {
@@ -753,6 +886,7 @@ impl World {
         let floats = self.desks[from].workspace.close(id).is_some();
         self.space(to).0.open(id, floats.then_some(place));
         self.find_room(to, id, place);
+        self.uncover_left(from);
     }
 }
 
@@ -953,15 +1087,17 @@ mod tests {
         assert!(w.current < w.desks.len());
         let here = &w.current().workspace;
         assert!(w.focused().map_or(here.recent().is_empty(), |id| seen.contains(&id)), "{told}");
-        for desk in &w.desks {
-            let room = desk.screen.room(gaps_of(&w.own, &w.gaps, &desk.workspace.name), &w.smallest);
-            let (area, tiles) = (room.area, desk.workspace.places(&room));
+        assert!(w.desks.iter().enumerate().all(|(at, desk)| desk.under.is_none() || at == w.current), "{told}");
+        for (desk, workspace) in w.desks.iter().flat_map(|desk| desk.in_sight().map(move |workspace| (desk, workspace)))
+        {
+            let room = desk.screen.room(workspace, gaps_of(&w.own, &w.gaps, &workspace.name), &w.smallest);
+            let (area, tiles) = (room.area, workspace.places(&room));
             for (i, (id, a)) in tiles.iter().enumerate() {
-                assert!(desk.workspace.floats(*id).is_none());
+                assert!(workspace.floats(*id).is_none());
                 let inside = a.x >= area.x && a.y >= area.y && a.right() <= area.right() && a.bottom() <= area.bottom();
                 assert!(inside && a.width > 0 && a.height > 0, "{a:?} in {area:?}: {told}");
                 let apart = tiles[i + 1..].iter().all(|(_, b)| !a.overlaps(b));
-                assert!(apart || desk.workspace.layout == Layout::Monocle, "{told}");
+                assert!(apart || workspace.layout == Layout::Monocle, "{told}");
             }
             if let Some(id) = desk.workspace.fullscreen() {
                 let focused = desk.workspace.focused().unwrap();
@@ -987,7 +1123,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(31);
+                let what = random.below(34);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -1029,7 +1165,7 @@ mod tests {
                         let mut screens = two();
                         screens.push(third.clone());
                         screens.rotate_left(random.below(3));
-                        if w.workspaces().all(|workspace| workspace.home().is_none()) {
+                        if !w.is_covered() && w.workspaces().all(|workspace| workspace.home().is_none()) {
                             let now: Vec<Screen> = w.desks.iter().map(|desk| desk.screen.clone()).collect();
                             let mut back = w.clone();
                             back.set_screens(vec![screens[0].clone()]);
@@ -1060,6 +1196,15 @@ mod tests {
                     }
                     28 | 29 => {
                         w.drop_at(some, (random.below(7000) as i32 - 1500, random.below(1400) as i32));
+                    }
+                    31 | 32 => {
+                        let (was, used) = (w.is_covered(), w.focused());
+                        w.toggle(name);
+                        assert!(!w.is_covered() || w.current().workspace.scratch && w.current().workspace.name == name);
+                        if !was && w.is_covered() && next % 2 == 0 {
+                            w.toggle(name);
+                            assert_eq!((w.is_covered(), w.focused()), (false, used), "{told}");
+                        }
                     }
                     30 => {
                         let there = w.edge(some, dir);
@@ -1171,6 +1316,33 @@ mod tests {
         assert!(w.send_to("mail") && !w.in_sight(2) && w.focused() == Some(1));
         w.close(2);
         assert_eq!(names(&w), ["1", "2"], "its last window closed");
+    }
+
+    #[test]
+    fn a_scratchpad_drops_in_over_the_workspace_and_goes_again() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        let one = at(&w, 1);
+        assert!(w.toggle("notes") && w.is_covered() && w.focused().is_none() && w.in_sight(1));
+        w.open(2, "A", Rect::default(), false);
+        let (two, work) = (at(&w, 2), w.current().screen.work);
+        assert_eq!((at(&w, 1), w.places()[1].0), (one, 2), "the one under it stays, and is under it");
+        assert!(two.x > work.x + 300 && two.right() < work.right() - 300 && two.y > work.y + 100, "{two:?}");
+        assert!(w.toggle("notes") && !w.is_covered());
+        assert_eq!((w.focused(), w.hidden().collect::<Vec<_>>()), (Some(1), vec![(2, "notes")]));
+        assert!(!w.show_next(true), "it is none of the others");
+        assert!(w.toggle("notes") && w.show_next(true) && w.focused() == Some(1), "but it goes for them");
+        assert!(w.show_window(2) && w.is_covered() && w.focused() == Some(2));
+        w.focus(1);
+        assert!(!w.is_covered() && w.focused() == Some(1), "another window was wanted");
+        w.focus_toward(Dir::Left);
+        assert!(w.toggle("notes") && at(&w, 2).right() < 0, "it comes to the screen in use");
+        w.close(2);
+        assert!(!w.is_covered(), "its last window closed");
+        w.toggle("notes");
+        w.open(3, "B", Rect::default(), false);
+        assert!(w.show("1") && !w.is_covered() && w.show("notes") && !w.is_covered(), "it can be shown as any other");
+        assert!(!w.toggle("notes") && !w.is_covered(), "and then it is not laid over itself");
     }
 
     #[test]

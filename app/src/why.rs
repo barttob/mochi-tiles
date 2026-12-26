@@ -138,19 +138,15 @@ fn facts(known: &Known, window: WindowId) -> Facts {
         };
     }
     let reason = reasons.get(&id).copied().unwrap_or(Reason::Ordinary);
-    let desk = world.desks().iter().find(|desk| desk.workspace.holds(id));
+    let workspace = world.workspace_of(id);
     let tile = world.places().into_iter().find(|(other, _)| *other == id).map(|(_, place)| place);
-    match (desk, tile) {
+    match (workspace, tile) {
         _ if (known.covers_a_screen)(id) => Facts::CoversScreen,
         _ if world.is_fullscreen(id) => Facts::Fullscreen,
         _ if world.is_floating(id) => Facts::Floats(reason),
-        (Some(desk), Some(tile)) => Facts::Tiled {
-            layout: desk.workspace.layout,
-            tile,
-            at: (known.got)(id),
-            smallest: world.smallest(id),
-            reason,
-        },
+        (Some(workspace), Some(tile)) => {
+            Facts::Tiled { layout: workspace.layout, tile, at: (known.got)(id), smallest: world.smallest(id), reason }
+        }
         _ => Facts::NotOne,
     }
 }

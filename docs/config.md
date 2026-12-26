@@ -41,6 +41,8 @@ command is taken from the default that had it. Several for one command have comm
 | `workspace.show 1` (or any name) | Mod+1 to 9 | goes to that workspace, on the screen it belongs to; there is one as soon as you go to it, and it is gone once you leave it empty |
 | `window.take 1` (or any name) | Mod+Shift+1 to 9 | goes there with the window |
 | `window.send 1` (or any name) | none | sends the window there and stays |
+| `workspace.toggle scratchpad` (or any name) | Mod+S | that workspace drops in over the one in use, smaller than the screen; again, or when you go to any other window, and it is gone |
+| `window.send scratchpad` | Mod+Shift+S | sends the window there |
 | `workspace.next`, `workspace.previous` | Mod+Period, Mod+Comma | goes round the workspaces of the screen in use |
 | `workspace.last` | Mod+Backtick | the one in use before |
 | `workspace.move left` (`down`, `up`, `right`) | none | the whole workspace goes to the screen that way |
@@ -128,6 +130,7 @@ mochi-tiles watch | ForEach-Object {
 | `name`, `layout` | |
 | `screen` | its number, as `screen` in `[workspace.<name>]` |
 | `shown`, `in_use` | each screen shows one, and one of those is in use |
+| `scratchpad` | it drops in over others |
 | `urgent` | one of its windows asks for attention |
 | `windows` | the one used last first, minimised ones at the end; each with `id`, `program`, `floating`, `fullscreen`, `minimised` and `urgent` |
 

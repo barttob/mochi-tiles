@@ -29,6 +29,8 @@ pub enum Command {
     PreviousWorkspace,
     /// The one in use before.
     LastWorkspace,
+    /// Has a workspace drop in over the one in use, or go again.
+    Toggle(String),
     /// Has the workspace in use go to the next screen that way.
     MoveWorkspace(Dir),
     /// Sends the window in use to a workspace, and stays.
@@ -115,7 +117,7 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 51] = [
+    pub const DEFAULTS: [(&str, &str); 53] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -156,6 +158,8 @@ impl Command {
         ("window.take 8", "Mod+Shift+8"),
         ("window.take 9", "Mod+Shift+9"),
         ("window.send 1", ""),
+        ("workspace.toggle scratchpad", "Mod+S"),
+        ("window.send scratchpad", "Mod+Shift+S"),
         ("workspace.next", "Mod+Period"),
         ("workspace.previous", "Mod+Comma"),
         ("workspace.last", "Mod+Backtick"),
@@ -170,7 +174,7 @@ impl Command {
     ];
 
     /// What each command does, for people and scripts: its name, what it takes, and the words.
-    pub const ABOUT: [(&str, &str, &str); 21] = [
+    pub const ABOUT: [(&str, &str, &str); 22] = [
         ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
         ("window.urgent", "", "Go to the window whose program asked for attention last"),
         ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
@@ -181,6 +185,7 @@ impl Command {
         ("window.send", WORKSPACE, "Send the window to a workspace, and stay"),
         ("window.take", WORKSPACE, "Go to a workspace with the window"),
         ("workspace.show", WORKSPACE, "Go to a workspace"),
+        ("workspace.toggle", WORKSPACE, "Have a workspace drop in over the one in use, or go again"),
         ("workspace.next", "", "Go to the next workspace of the screen in use"),
         ("workspace.previous", "", "Go to the workspace before it"),
         ("workspace.last", "", "Go to the workspace that was in use before"),
@@ -216,6 +221,7 @@ impl Command {
                 (Self::Use(layout.ok_or("layout.use needs dwindle, master or monocle")?), true)
             }
             "workspace.show" => (Self::Show(workspace()?), true),
+            "workspace.toggle" => (Self::Toggle(workspace()?), true),
             "workspace.move" => (Self::MoveWorkspace(dir()?), true),
             "window.send" => (Self::Send(workspace()?), true),
             "window.take" => (Self::Take(workspace()?), true),
@@ -263,6 +269,7 @@ impl fmt::Display for Command {
             Self::Move(dir) => write!(f, "window.move {}", word(dir)),
             Self::Grow(dir) => write!(f, "window.grow {}", word(dir)),
             Self::Show(name) => write!(f, "workspace.show {name}"),
+            Self::Toggle(name) => write!(f, "workspace.toggle {name}"),
             Self::MoveWorkspace(dir) => write!(f, "workspace.move {}", word(dir)),
             Self::Send(name) => write!(f, "window.send {name}"),
             Self::Take(name) => write!(f, "window.take {name}"),

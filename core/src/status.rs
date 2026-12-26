@@ -18,7 +18,7 @@ pub fn status(
 ) -> Fields {
     let mut all = Vec::new();
     for (at, desk) in world.desks().iter().enumerate() {
-        let shown = std::iter::once((true, &desk.workspace));
+        let shown = desk.in_sight().map(|own| (true, own));
         all.extend(shown.chain(desk.hidden.iter().map(|other| (false, other))).map(|(shown, own)| (at, shown, own)));
     }
     all.sort_by_key(|(.., workspace)| order(&workspace.name));
@@ -39,6 +39,7 @@ pub fn status(
             ("screen", number(at + 1)),
             ("shown", Json::Bool(shown)),
             ("in_use", Json::Bool(workspace.name == *in_use)),
+            ("scratchpad", Json::Bool(workspace.scratch)),
             ("urgent", Json::Bool(workspace.all().any(|id| world.is_urgent(id)))),
             ("layout", poke::text(workspace.layout.name())),
             ("windows", Json::Array(windows.collect())),
@@ -72,7 +73,15 @@ pub fn plain(fields: &Fields) -> String {
         out.push(format!("Mode {mode} is on."));
     }
     for workspace in field("workspaces").map(Json::items).unwrap_or_default() {
-        let flags = is(workspace, &[("shown", "shown"), ("in_use", "in use"), ("urgent", "asks for attention")]);
+        let flags = is(
+            workspace,
+            &[
+                ("shown", "shown"),
+                ("in_use", "in use"),
+                ("scratchpad", "a scratchpad"),
+                ("urgent", "asks for attention"),
+            ],
+        );
         let [name, screen, layout] = ["name", "screen", "layout"].map(|key| show(workspace, key));
         out.push(format!("workspace {name}: screen {screen}, {layout}{flags}"));
         for window in workspace.get("windows").map(Json::items).unwrap_or_default() {
@@ -95,19 +104,19 @@ pub fn plain(fields: &Fields) -> String {
 pub fn bar(world: &World, paused: bool) -> Fields {
     let in_use = world.current().workspace.name.as_str();
     let screens = world.desks().iter().map(|desk| {
-        let shown = desk.workspace.name.as_str();
-        let mut all: Vec<&Workspace> = std::iter::once(&desk.workspace).chain(&desk.hidden).collect();
+        let shown: Vec<&str> = desk.in_sight().map(|workspace| workspace.name.as_str()).collect();
+        let mut all: Vec<&Workspace> = desk.in_sight().chain(&desk.hidden).collect();
         all.sort_by_key(|workspace| order(&workspace.name));
         let words = all.into_iter().map(|workspace| {
             let mark = if workspace.all().any(|id| world.is_urgent(id)) { "!" } else { "" };
             match workspace.name.as_str() {
                 name if name == in_use => format!("[{name}{mark}]"),
-                name if name == shown => format!("({name}{mark})"),
+                name if shown.contains(&name) => format!("({name}{mark})"),
                 name => format!("{name}{mark}"),
             }
         });
         let text = words.collect::<Vec<_>>().join(" ");
-        poke::object([("shown", poke::text(shown)), ("text", poke::text(&text))])
+        poke::object([("shown", poke::text(&desk.workspace.name)), ("text", poke::text(&text))])
     });
     let screens: Vec<Json> = screens.collect();
     let mut text: Vec<&str> = screens.iter().filter_map(|screen| screen.get("text")?.as_str()).collect();

@@ -17,6 +17,8 @@ pub struct Workspace {
     pub kept: bool,
     /// The screen its settings want was not there yet; it goes there as soon as it is.
     pub waits: bool,
+    /// It drops in over the one shown, and is smaller than the screen for that.
+    pub scratch: bool,
     pub(crate) tiled: Tree,
     /// Windows that keep the place their user gave them, above the tiled ones.
     pub(crate) floating: Vec<(Id, Rect)>,
@@ -47,6 +49,7 @@ impl Workspace {
             master,
             kept: false,
             waits: false,
+            scratch: false,
             tiled: Tree::default(),
             floating: Vec::new(),
             minimised: Vec::new(),

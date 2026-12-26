@@ -42,6 +42,12 @@ pub struct Now {
     normal: Rect,
 }
 
+/// Puts a window right behind another one, without activating it or waiting for its program.
+pub fn put_behind(id: WindowId, other: WindowId) {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    let _ = unsafe { SetWindowPos(hwnd(id), Some(hwnd(other)), 0, 0, 0, 0, flags) };
+}
+
 /// Fails when the window is gone. Asks its program nothing.
 pub fn look(id: WindowId) -> crate::Result<Now> {
     let hwnd = hwnd(id);
