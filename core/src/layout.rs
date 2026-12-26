@@ -7,7 +7,7 @@ use mochi_core::snap::Dir;
 use serde::Deserialize;
 
 use crate::Id;
-use crate::tree::{Tree, share};
+use crate::tree::{Axis, Tree, share};
 
 /// The smallest width and height windows take, pixels. Those that are not in it take any.
 pub type Smallest = HashMap<Id, (i32, i32)>;
@@ -39,7 +39,7 @@ pub enum Layout {
     /// Each window halves the one it opens beside.
     #[default]
     Dwindle,
-    /// The first window large at the left, the others stacked at the right.
+    /// The first window large, the others stacked beside it, as `Master` says.
     Master,
     /// Every window as large as the screen, the one in use in front.
     Monocle,
@@ -65,8 +65,8 @@ impl Layout {
         self == Self::Monocle || tree.windows().len() == 1
     }
 
-    /// Where the tree's windows go. `master` is the first window's share in the master layout.
-    pub fn places(self, tree: &Tree, room: &Room, master: f32) -> Vec<(Id, Rect)> {
+    /// Where the tree's windows go.
+    pub fn places(self, tree: &Tree, room: &Room, master: &Master) -> Vec<(Id, Rect)> {
         if let Some(alone) = room.alone.filter(|_| self.shows_one(tree)) {
             return tree.windows().into_iter().map(|id| (id, alone)).collect();
         }
@@ -78,26 +78,164 @@ impl Layout {
     }
 }
 
-fn stack(windows: &[Id], room: &Room, master: f32) -> Vec<(Id, Rect)> {
-    let Room { area, gap, .. } = *room;
-    let Some((&first, others)) = windows.split_first() else { return Vec::new() };
-    if others.is_empty() {
-        return vec![(first, area)];
+/// The most large windows the master layout can be asked for.
+pub const MASTERS: usize = 9;
+
+/// How the master layout divides the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Master {
+    /// What the large windows have of the width, or of the height when they are at the top or the bottom.
+    pub share: f32,
+    /// How many of the first windows are the large ones, from 1 to `MASTERS`.
+    pub count: usize,
+    pub side: Side,
+}
+
+impl Default for Master {
+    fn default() -> Self {
+        Self { share: 0.55, count: 1, side: Side::Left }
     }
-    let needs: Vec<(i32, i32)> = others.iter().map(|id| room.least(*id)).collect();
-    let widest = needs.iter().map(|(width, _)| *width).max().unwrap_or(0);
-    let wide = share(area.width - gap, master, (room.least(first).0, widest));
-    let left = Rect { width: wide, ..area };
-    let right = Rect { x: area.x + wide + gap, width: (area.width - gap - wide).max(1), ..area };
-    let count = others.len() as i32;
-    let heights = heights((right.height - gap * (count - 1)).max(count), needs.iter().map(|(_, height)| *height));
-    let mut y = right.y;
-    let place = |(&id, height): (&Id, i32)| {
-        let place = Rect { y, height, ..right };
-        y += height + gap;
-        (id, place)
+}
+
+/// Where the large windows are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+    Top,
+    Bottom,
+    /// The others are at both sides of them, first at the right.
+    Centre,
+}
+
+impl Side {
+    const ALL: [Self; 5] = [Self::Left, Self::Right, Self::Top, Self::Bottom, Self::Centre];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Centre => "centre",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|side| side.name() == name)
+    }
+
+    /// The way in which the large windows share with the others.
+    pub fn axis(self) -> Axis {
+        if matches!(self, Self::Top | Self::Bottom) { Axis::Down } else { Axis::Across }
+    }
+}
+
+impl Master {
+    /// In how many parts `windows` divide the screen along the axis: the large ones, and the others at one side or both.
+    fn parts(&self, windows: usize) -> usize {
+        match windows.saturating_sub(self.count) {
+            0 => 1,
+            others if self.side == Side::Centre && others > 1 => 3,
+            _ => 2,
+        }
+    }
+
+    /// What the parts share along the axis, pixels, and None when there is only one.
+    pub fn free(&self, windows: usize, room: &Room) -> Option<f32> {
+        let gaps = self.parts(windows) as i32 - 1;
+        let whole = if self.side.axis() == Axis::Across { room.area.width } else { room.area.height };
+        (gaps > 0).then(|| (whole - gaps * room.gap).max(1) as f32)
+    }
+
+    /// The share that puts an edge of the `nth` of `windows` at `at`, pixels. None when the large windows have no part in that
+    /// edge.
+    pub fn share_at(&self, nth: usize, windows: usize, edge: Dir, at: i32, room: &Room) -> Option<f32> {
+        let free = self.free(windows, room)?;
+        let (axis, is_end) = match edge {
+            Dir::Left => (Axis::Across, false),
+            Dir::Right => (Axis::Across, true),
+            Dir::Up => (Axis::Down, false),
+            Dir::Down => (Axis::Down, true),
+        };
+        if nth >= windows || axis != self.side.axis() {
+            return None;
+        }
+        let Rect { x, y, .. } = room.area;
+        let (start, end) = if axis == Axis::Across { (x, room.area.right()) } else { (y, room.area.bottom()) };
+        let both = self.parts(windows) == 3;
+        // Whether others are after the large windows, and before them.
+        let after = both || !matches!(self.side, Side::Right | Side::Bottom);
+        let before = both || !after;
+        let is_after = if both { (nth - self.count.min(nth)).is_multiple_of(2) } else { after };
+        // The edge of the large windows that goes along, and where it comes to be.
+        let (their_end, at) = match nth < self.count {
+            true if if is_end { after } else { before } => (is_end, at),
+            false if is_after != is_end => (is_after, if is_after { at - room.gap } else { at + room.gap }),
+            _ => return None,
+        };
+        let size = match (both, their_end) {
+            (false, true) => at - start,
+            (false, false) => end - at,
+            // They stay in the middle, so the other edge moves as much.
+            (true, true) => 2 * at - start - end,
+            (true, false) => start + end - 2 * at,
+        };
+        Some(size as f32 / free)
+    }
+}
+
+/// Worked out as if the large windows were at the left, then turned and mirrored.
+fn stack(windows: &[Id], room: &Room, master: &Master) -> Vec<(Id, Rect)> {
+    let across = master.side.axis() == Axis::Across;
+    let turned = |r: Rect| if across { r } else { Rect::new(r.y, r.x, r.height, r.width) };
+    let least = |id: &Id| {
+        let (width, height) = room.least(*id);
+        if across { (width, height) } else { (height, width) }
     };
-    std::iter::once((first, left)).chain(others.iter().zip(heights).map(place)).collect()
+    let (area, gap) = (turned(room.area), room.gap);
+    let part = |ids: &[Id], x: i32, width: i32| {
+        let count = ids.len() as i32;
+        let free = (area.height - gap * (count - 1)).max(count);
+        let mut y = area.y;
+        let heights = heights(free, ids.iter().map(|id| least(id).1));
+        let place = |(id, height): (&Id, i32)| {
+            let place = Rect::new(x, y, width.max(1), height);
+            y += height + gap;
+            (*id, place)
+        };
+        ids.iter().zip(heights).map(place).collect::<Vec<_>>()
+    };
+    let widest = |ids: &[Id]| ids.iter().map(|id| least(id).0).max().unwrap_or(0);
+    let (large, others) = windows.split_at(master.count.min(windows.len()));
+    let mut places = match master.parts(windows.len()) {
+        1 => part(large, area.x, area.width),
+        2 => {
+            let free = area.width - gap;
+            let wide = share(free, master.share, (widest(large), widest(others)));
+            [part(large, area.x, wide), part(others, area.x + wide + gap, free - wide)].concat()
+        }
+        _ => {
+            let every_other = |from: usize| others.iter().copied().skip(from).step_by(2).collect::<Vec<_>>();
+            let (after, before) = (every_other(0), every_other(1));
+            let free = area.width - 2 * gap;
+            let needs = (widest(&before), widest(&after));
+            let wide = share(free, master.share, (widest(large), needs.0 + needs.1));
+            let first = share(free - wide, 0.5, needs);
+            let x = area.x + first + gap;
+            [part(large, x, wide), part(&after, x + wide + gap, free - wide - first), part(&before, area.x, first)]
+                .concat()
+        }
+    };
+    for (_, place) in &mut places {
+        if matches!(master.side, Side::Right | Side::Bottom) {
+            place.x = area.x + area.right() - place.right();
+        }
+        *place = turned(*place);
+    }
+    places
 }
 
 /// Shares `free` pixels evenly, but for those that need more than that. All get the same when there is not enough.
@@ -168,6 +306,10 @@ mod tests {
         Room { area: AREA, alone: None, gap, floor: (0, 0), smallest }
     }
 
+    fn of(share: f32) -> Master {
+        Master { share, ..Master::default() }
+    }
+
     fn tree(count: Id) -> Tree {
         let mut tree = Tree::default();
         (1..=count).for_each(|id| tree.insert(id, Some(id - 1)));
@@ -176,19 +318,19 @@ mod tests {
 
     #[test]
     fn the_stack_shares_the_height_to_the_last_pixel() {
-        let places = Layout::Master.places(&tree(4), &room(7, &Smallest::new()), 0.6);
+        let places = Layout::Master.places(&tree(4), &room(7, &Smallest::new()), &of(0.6));
         assert_eq!(places[0].1, Rect::new(-1920, 40, 1148, 1000));
         let stack: Vec<Rect> = places[1..].iter().map(|(_, r)| *r).collect();
         assert!(stack.windows(2).all(|pair| pair[1].y - pair[0].bottom() == 7));
         assert_eq!((stack[0].y, stack[2].bottom(), stack[2].right()), (40, 1040, 0));
-        assert_eq!(Layout::Master.places(&tree(1), &room(7, &Smallest::new()), 0.6), [(1, AREA)]);
+        assert_eq!(Layout::Master.places(&tree(1), &room(7, &Smallest::new()), &of(0.6)), [(1, AREA)]);
     }
 
     #[test]
     fn whatever_is_opened_windows_never_overlap_or_leave_the_screen() {
         for layout in [Layout::Dwindle, Layout::Master] {
             for (count, gap) in [(1, 0), (2, 8), (5, 8), (9, 20), (12, 3)] {
-                let places = layout.places(&tree(count), &room(gap, &Smallest::new()), 0.55);
+                let places = layout.places(&tree(count), &room(gap, &Smallest::new()), &Master::default());
                 assert_eq!(places.len(), count as usize);
                 for (i, (_, a)) in places.iter().enumerate() {
                     let inside = a.x >= AREA.x && a.y >= AREA.y && a.right() <= AREA.right();
@@ -200,8 +342,67 @@ mod tests {
     }
 
     #[test]
+    fn the_large_windows_are_where_they_are_wanted() {
+        let none = Smallest::new();
+        let places = |side, count, windows| {
+            let places = Layout::Master.places(&tree(windows), &room(10, &none), &Master { share: 0.5, count, side });
+            let of = |id: Id| places.iter().find(|(other, _)| *other == id).unwrap().1;
+            (1..=windows).map(of).collect::<Vec<_>>()
+        };
+        let right = places(Side::Right, 1, 3);
+        assert_eq!(right[0], Rect::new(-955, 40, 955, 1000));
+        assert_eq!((right[1], right[2].bottom()), (Rect::new(-1920, 40, 955, 495), 1040));
+        assert_eq!(places(Side::Top, 1, 2), [Rect::new(-1920, 40, 1920, 495), Rect::new(-1920, 545, 1920, 495)]);
+        let bottom = places(Side::Bottom, 2, 3);
+        assert_eq!((bottom[0].y, bottom[1].x, bottom[2]), (545, -955, Rect::new(-1920, 40, 1920, 495)));
+        let centre = places(Side::Centre, 1, 4);
+        assert_eq!(centre[0], Rect::new(-1435, 40, 950, 1000));
+        assert_eq!(
+            (centre[1].x, centre[2].x, centre[3].x),
+            (-475, -1920, -475),
+            "first at the right, then at the left"
+        );
+        assert_eq!((centre[2].width, centre[2].height, centre[1].height), (475, 1000, 495));
+        assert_eq!(places(Side::Centre, 1, 2), places(Side::Left, 1, 2), "no side is left empty");
+        assert_eq!(places(Side::Left, 5, 2), places(Side::Left, 2, 2), "all of them are large");
+        assert_eq!(places(Side::Left, 2, 2)[1], Rect::new(-1920, 545, 1920, 495));
+    }
+
+    #[test]
+    fn an_edge_of_the_large_windows_goes_where_it_is_dragged() {
+        let none = Smallest::new();
+        let room = room(10, &none);
+        let edge = |r: &Rect, dir| match dir {
+            Dir::Left => r.x,
+            Dir::Right => r.right(),
+            Dir::Up => r.y,
+            Dir::Down => r.bottom(),
+        };
+        for side in Side::ALL {
+            for (count, windows) in [(1, 2), (1, 5), (2, 3), (2, 6)] {
+                let master = Master { share: 0.5, count, side };
+                let places = |master| Layout::Master.places(&tree(windows as Id), &room, &master);
+                let before = places(master);
+                let mut moved = 0;
+                for dir in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
+                    for (id, place) in &before {
+                        let to = edge(place, dir) + 60;
+                        let Some(share) = master.share_at(*id as usize - 1, windows, dir, to, &room) else { continue };
+                        let after = places(Master { share, ..master });
+                        let is = edge(&after.iter().find(|(other, _)| other == id).unwrap().1, dir);
+                        assert!((is - to).abs() <= 1, "{side:?} {count} of {windows}, {dir:?} of {id}: {is} for {to}");
+                        moved += 1;
+                    }
+                }
+                assert_eq!(moved, windows + if master.parts(windows) == 3 { count } else { 0 }, "{side:?}");
+            }
+        }
+        assert_eq!(Master { count: 3, ..Master::default() }.share_at(0, 3, Dir::Right, 0, &room), None);
+    }
+
+    #[test]
     fn focus_goes_to_the_neighbour_last_used() {
-        let places = Layout::Master.places(&tree(4), &room(8, &Smallest::new()), 0.5);
+        let places = Layout::Master.places(&tree(4), &room(8, &Smallest::new()), &of(0.5));
         assert_eq!(beside(&places, 1, Dir::Right, &[3, 1, 2]), Some(3));
         assert_eq!(beside(&places, 1, Dir::Right, &[]), Some(2));
         assert_eq!(beside(&places, 3, Dir::Up, &[]), Some(2));
@@ -213,12 +414,12 @@ mod tests {
     #[test]
     fn the_stack_gives_each_window_what_it_needs() {
         let smallest = Smallest::from([(1, (300, 300)), (2, (900, 100)), (3, (200, 500)), (4, (0, 260))]);
-        let places = Layout::Master.places(&tree(4), &room(10, &smallest), 0.6);
+        let places = Layout::Master.places(&tree(4), &room(10, &smallest), &of(0.6));
         let sizes: Vec<(i32, i32)> = places.iter().map(|(_, r)| (r.width, r.height)).collect();
         assert_eq!(sizes, [(1010, 1000), (900, 220), (900, 500), (900, 260)]);
         assert_eq!(places[3].1.bottom(), AREA.bottom());
         let too_much = Smallest::from([(2, (0, 400)), (3, (0, 400)), (4, (0, 400))]);
-        let places = Layout::Master.places(&tree(4), &room(10, &too_much), 0.6);
+        let places = Layout::Master.places(&tree(4), &room(10, &too_much), &of(0.6));
         assert!(places[1..].iter().all(|(_, r)| (326..=327).contains(&r.height)), "{places:?}");
     }
 

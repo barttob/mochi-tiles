@@ -28,6 +28,7 @@ use tiles_core::Id;
 use tiles_core::arrangement::{self, Kept};
 use tiles_core::command::{Command, Request};
 use tiles_core::config::{Config, ESCAPE, Treat, is_news};
+use tiles_core::layout::Layout;
 use tiles_core::status;
 use tiles_core::tree::Axis;
 use tiles_core::why::Reason;
@@ -84,6 +85,8 @@ const ANSWER: Duration = Duration::from_millis(500);
 /// How long the pipe waits for this thread.
 const BUSY: Duration = Duration::from_secs(2);
 const BACK: Duration = Duration::from_secs(10);
+/// What commands for the master layout answer in another one.
+const NO_MASTER: &str = "only the master layout has large windows; `layout.use master` changes to it";
 
 /// Runs until `quit` is asked for, by the settings in a file, with `only` for the windows of that program.
 pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), String> {
@@ -633,6 +636,20 @@ impl Run {
             },
             Command::Use(layout) => self.world.set_layout(*layout),
             Command::NextLayout => self.world.next_layout(),
+            Command::Masters(more) => {
+                if !self.world.change_masters(*more) {
+                    return Err(match self.world.current().workspace.layout {
+                        Layout::Master if *more => "every window is a large one already".into(),
+                        Layout::Master => "one large window is the least".into(),
+                        _ => NO_MASTER.into(),
+                    });
+                }
+            }
+            Command::Side(side) => {
+                if !self.world.set_side(*side) {
+                    return Err(NO_MASTER.into());
+                }
+            }
             Command::Show(name) => {
                 self.world.show(name);
                 self.turn();

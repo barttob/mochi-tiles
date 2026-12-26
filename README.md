@@ -64,7 +64,7 @@ named `MochiTilesSetup.exe` installs with a double click.
 | `dwindle` | `master` | `monocle` |
 | --- | --- | --- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/pictures/dwindle-dark.png"><img src="assets/pictures/dwindle-light.png" alt="Six windows, each half as large as the one before it" width="270"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/pictures/master-dark.png"><img src="assets/pictures/master-light.png" alt="One large window at the left, five in a column at the right" width="270"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/pictures/monocle-dark.png"><img src="assets/pictures/monocle-light.png" alt="One window over the whole screen" width="270"></picture> |
-| each window halves the one it opens beside | the first window large at the left, the others stacked at the right | every window as large as the screen |
+| each window halves the one it opens beside | the first window large, the others stacked. [Settings](docs/config.md#layout) put it on another side or in the middle, or have several | every window as large as the screen |
 
 Mochi Tiles drew these itself, with `mochi-tiles render`. The window in use has the accent of your wallpaper.
 

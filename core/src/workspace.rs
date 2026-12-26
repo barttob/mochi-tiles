@@ -4,15 +4,14 @@ use mochi_core::geometry::Rect;
 use mochi_core::snap::Dir;
 
 use crate::Id;
-use crate::layout::{Layout, Room, beside};
+use crate::layout::{Layout, MASTERS, Master, Room, beside};
 use crate::tree::{Axis, RATIO, Tree};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     pub name: String,
     pub layout: Layout,
-    /// The first window's share in the master layout.
-    pub master: f32,
+    pub master: Master,
     /// It is there also without a window.
     pub kept: bool,
     /// The screen its settings want was not there yet; it goes there as soon as it is.
@@ -42,7 +41,7 @@ pub(crate) struct Away {
 }
 
 impl Workspace {
-    pub fn new(name: impl Into<String>, layout: Layout, master: f32) -> Self {
+    pub fn new(name: impl Into<String>, layout: Layout, master: Master) -> Self {
         Self {
             name: name.into(),
             layout,
@@ -224,7 +223,7 @@ impl Workspace {
 
     /// Where the tiled windows go, pixels.
     pub fn places(&self, room: &Room) -> Vec<(Id, Rect)> {
-        self.layout.places(&self.tiled, room, self.master)
+        self.layout.places(&self.tiled, room, &self.master)
     }
 
     /// Where every window in sight goes: the tiled ones in `room`, the one with the whole screen in `whole`, and the
@@ -271,28 +270,43 @@ impl Workspace {
             Layout::Dwindle => self.tiled.resize(own, axis, by, room),
             Layout::Master => {
                 let order = self.tiled.windows();
-                if axis == Axis::Down || order.len() < 2 {
-                    return false;
-                }
-                let by = if order[0] == own { by } else { -by };
-                let free = (room.area.width - room.gap).max(1) as f32;
-                let is = |this: &Self| this.places(room)[0].1.width as f32 / free;
+                let free = self.master.free(order.len(), room).filter(|_| axis == self.master.side.axis());
+                let Some(free) = free else { return false };
+                let is_large = order[..self.master.count].contains(&own);
                 // From what it is, not from what was asked for, as in the tree.
-                let from = if (is(self) - self.master).abs() * free > 1.0 { is(self) } else { self.master };
-                self.set_master(from + by, room);
+                self.set_share(self.true_share(free, room) + if is_large { by } else { -by }, room);
                 true
             }
             Layout::Monocle => false,
         }
     }
 
-    fn set_master(&mut self, share: f32, room: &Room) {
-        self.master = share.clamp(*RATIO.start(), *RATIO.end());
-        let free = (room.area.width - room.gap).max(1) as f32;
-        let is = self.places(room)[0].1.width as f32 / free;
-        if (is - self.master).abs() * free > 1.0 {
-            self.master = is;
+    /// The share of the large windows as it is: the others may need more room than was left to them.
+    fn true_share(&self, free: f32, room: &Room) -> f32 {
+        let Master { share, side, .. } = self.master;
+        let place = self.places(room)[0].1;
+        let size = if side.axis() == Axis::Across { place.width } else { place.height };
+        if (size as f32 - share * free).abs() > 1.0 { size as f32 / free } else { share }
+    }
+
+    fn set_share(&mut self, share: f32, room: &Room) {
+        self.master.share = share.clamp(*RATIO.start(), *RATIO.end());
+        if let Some(free) = self.master.free(self.tiled.windows().len(), room) {
+            self.master.share = self.true_share(free, room);
         }
+    }
+
+    /// Has one more window be a large one, or one less. False when nothing would change.
+    pub fn change_masters(&mut self, more: bool) -> bool {
+        let count = self.tiled.windows().len();
+        // More than there are would have to be taken back one by one, to no effect.
+        let is = self.master.count.min(count.max(1));
+        let new = if more { is + 1 } else { is - 1 };
+        let may = self.layout == Layout::Master && (1..=count.min(MASTERS)).contains(&new);
+        if may {
+            self.master.count = new;
+        }
+        may
     }
 
     /// Has the edge of a tiled window on that side be at `at`, pixels, as far as the others can get smaller. False when nothing
@@ -302,17 +316,9 @@ impl Workspace {
             Layout::Dwindle => self.tiled.set_edge(id, side, at, room),
             Layout::Master => {
                 let order = self.tiled.windows();
-                let (is_first, there) = (order.first() == Some(&id), order.contains(&id));
-                let width = match side {
-                    Dir::Right if is_first => at - room.area.x,
-                    Dir::Left if there && !is_first => at - room.gap - room.area.x,
-                    _ => return false,
-                };
-                if order.len() < 2 {
-                    return false;
-                }
-                self.set_master(width as f32 / (room.area.width - room.gap).max(1) as f32, room);
-                true
+                let nth = order.iter().position(|other| *other == id);
+                let share = nth.and_then(|nth| self.master.share_at(nth, order.len(), side, at, room));
+                share.inspect(|share| self.set_share(*share, room)).is_some()
             }
             Layout::Monocle => false,
         }
@@ -422,7 +428,7 @@ fn floating<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Smallest;
+    use crate::layout::{Side, Smallest};
 
     const AREA: Rect = Rect::new(0, 0, 1600, 900);
 
@@ -431,7 +437,7 @@ mod tests {
     }
 
     fn with(count: Id) -> Workspace {
-        let mut workspace = Workspace::new("1", Layout::Dwindle, 0.55);
+        let mut workspace = Workspace::new("1", Layout::Dwindle, Master::default());
         (1..=count).for_each(|id| workspace.open(id, None));
         workspace
     }
@@ -525,7 +531,18 @@ mod tests {
         assert!(
             w.grow(Axis::Across, 0.1, &room(&Smallest::new())) && !w.grow(Axis::Down, 0.1, &room(&Smallest::new()))
         );
-        assert!((w.master - 0.45).abs() < 0.001, "the stack got wider: {}", w.master);
+        assert!((w.master.share - 0.45).abs() < 0.001, "the stack got wider: {:?}", w.master);
+        w.master.side = Side::Top;
+        assert!(
+            w.grow(Axis::Down, 0.1, &room(&Smallest::new())) && !w.grow(Axis::Across, 0.1, &room(&Smallest::new()))
+        );
+        assert!((w.master.share - 0.35).abs() < 0.001, "the stack got taller: {:?}", w.master);
+        assert!(w.change_masters(true) && w.change_masters(true) && !w.change_masters(true), "there are three");
+        assert!(!w.grow(Axis::Down, 0.1, &room(&Smallest::new())), "all are large");
+        w.close(3);
+        assert!(w.change_masters(false) && !w.change_masters(false), "of two windows only one can be less");
+        w.layout = Layout::Dwindle;
+        assert!(!w.change_masters(true));
     }
 
     #[test]

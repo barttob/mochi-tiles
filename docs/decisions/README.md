@@ -37,3 +37,4 @@ and hold here too unless one here says otherwise.
 | [0029](0029-install.md) | The program installs itself for one user, and changes nothing before every window is back | Accepted |
 | [0030](0030-crash-reports.md) | A process that fails leaves a report on this PC; nothing sends it | Accepted |
 | [0031](0031-alone.md) | A window that is the only one to be seen can do without gaps and border, if wanted | Accepted |
+| [0032](0032-master.md) | The master layout has one or more large windows, on any side or in the middle | Accepted |

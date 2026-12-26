@@ -13,7 +13,7 @@ use serde::Deserialize;
 use toml::Spanned;
 
 use crate::command::{Command, LONGEST, is_workspace};
-use crate::layout::Layout;
+use crate::layout::{Layout, MASTERS, Side};
 use crate::why::Reason;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -82,13 +82,17 @@ const RESIZE_KEYS: [(&str, &str); 4] = [
 #[serde(deny_unknown_fields, default)]
 pub struct LayoutConfig {
     pub default: Layout,
-    /// The first window's share in the master layout, percent.
+    /// The large windows' share in the master layout, percent.
     pub master: Spanned<f32>,
+    /// How many of the first windows are large there.
+    pub masters: Spanned<usize>,
+    /// Where they are.
+    pub side: Side,
 }
 
 impl Default for LayoutConfig {
     fn default() -> Self {
-        Self { default: Layout::default(), master: spanned(55.0) }
+        Self { default: Layout::default(), master: spanned(55.0), masters: spanned(1), side: Side::default() }
     }
 }
 
@@ -136,6 +140,9 @@ pub struct WorkspaceConfig {
     pub screen: Option<Spanned<usize>>,
     /// The layout it begins with.
     pub layout: Option<Layout>,
+    /// The large windows of its master layout.
+    pub masters: Option<Spanned<usize>>,
+    pub side: Option<Side>,
     pub gaps: OwnGaps,
     /// Whether it is there also without a window.
     pub keep: bool,
@@ -318,6 +325,12 @@ impl Config {
             (min..=max).contains(&v).then_some(()).ok_or_else(wrong)
         };
         range(&config.layout.master, "master", 10.0, 90.0)?;
+        let masters = |value: &Spanned<usize>| {
+            let (at, count) = (value.span().start, value.get_ref());
+            let wrong = || ConfigError::at(text, at, format!("masters must be from 1 to {MASTERS}, not {count}"));
+            (1..=MASTERS).contains(count).then_some(()).ok_or_else(wrong)
+        };
+        masters(&config.layout.masters)?;
         range(&config.gaps.inner, "inner", 0.0, 64.0)?;
         range(&config.gaps.outer, "outer", 0.0, 64.0)?;
         if let Err(message) = config.hotkeys("Mod+A", false) {
@@ -342,6 +355,7 @@ impl Config {
             if let Some(screen) = own.screen.as_ref().filter(|screen| *screen.get_ref() == 0) {
                 return wrong(screen.span().start, "screens are counted from 1, which is the main one".into());
             }
+            own.masters.as_ref().map_or(Ok(()), &masters)?;
             own.gaps.inner.as_ref().map_or(Ok(()), |inner| range(inner, "inner", 0.0, 64.0))?;
             own.gaps.outer.as_ref().map_or(Ok(()), |outer| range(outer, "outer", 0.0, 64.0))?;
         }
@@ -520,6 +534,9 @@ pub const TEMPLATE: &str = "\
 # \"layout.use dwindle\" = \"\"              # the layouts by name: dwindle, master, monocle
 # \"layout.use master\" = \"\"
 # \"layout.use monocle\" = \"\"
+# \"layout.masters more\" = \"\"           # one more large window in the master layout
+# \"layout.masters fewer\" = \"\"
+# \"layout.side centre\" = \"\"            # where those are: left, right, top, bottom, centre
 # \"workspace.show 1\" = \"Mod+1\"          # a name will do as well: \"workspace.show mail\"
 # \"workspace.show 2\" = \"Mod+2\"
 # \"workspace.show 3\" = \"Mod+3\"
@@ -559,7 +576,9 @@ pub const TEMPLATE: &str = "\
 
 # [layout]
 # default = \"dwindle\"           # dwindle | master | monocle
-# master = 55                   # 10 to 90: the first window's share in the master layout, percent
+# master = 55                   # 10 to 90: the large windows' share in the master layout, percent
+# masters = 1                   # 1 to 9: how many of the first windows are large there
+# side = \"left\"                 # where they are: left | right | top | bottom | centre, with the others at both sides
 
 # [gaps]
 # inner = 8                     # 0 to 64 DIPs between windows
@@ -575,6 +594,8 @@ pub const TEMPLATE: &str = "\
 # [workspace.mail]
 # screen = 1                    # where it belongs: 1 is the main one, then from left to right
 # layout = \"master\"             # the layout it begins with
+# masters = 1
+# side = \"left\"
 # gaps = { inner = 0, outer = 0, alone = false }
 # keep = true                   # there from the start, and also without a window
 
@@ -600,6 +621,9 @@ mod tests {
         assert_eq!(line("[gaps]\ninner = 8\nouter = 65"), 3);
         assert_eq!(line("[layout]\ndefault = 'spiral'"), 2);
         assert_eq!(line("[layout]\nmaster = 5"), 2);
+        assert_eq!(line("[layout]\nmaster = 50\nmasters = 0"), 3);
+        assert_eq!(line("[layout]\nside = 'middle'"), 2);
+        assert_eq!(line("[workspace.1]\nside = 'top'\nmasters = 10"), 3);
         assert_eq!(line("[gaps]\n\n[[rule]]\ndo = 'float'"), 3);
         assert_eq!(line("[[rule]]\nexe = 'x'\ndo = 'hide'"), 3);
         for wrong in [
@@ -755,6 +779,7 @@ mod tests {
         let (is, default) = (&written, Config::default());
         assert_eq!((is.layout.default, is.rules.len(), is.workspaces.len()), (default.layout.default, 1, 1));
         assert_eq!(is.layout.master.get_ref(), default.layout.master.get_ref());
+        assert_eq!((is.layout.masters.get_ref(), is.layout.side), (&1, default.layout.side));
         assert_eq!(is.mouse, default.mouse);
         assert_eq!(is.gaps.inner.get_ref(), default.gaps.inner.get_ref());
         assert_eq!(is.gaps.outer.get_ref(), default.gaps.outer.get_ref());

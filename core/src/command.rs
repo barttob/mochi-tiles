@@ -5,7 +5,7 @@ use std::fmt;
 use mochi_core::snap::Dir;
 
 use crate::Id;
-use crate::layout::Layout;
+use crate::layout::{Layout, Side};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -40,6 +40,10 @@ pub enum Command {
     /// Takes the window in use along to a workspace.
     Take(String),
     NextLayout,
+    /// Has one more window be a large one in the master layout, or one less.
+    Masters(bool),
+    /// Where those are.
+    Side(Side),
     /// Has the keys of a mode of the settings count until it ends.
     StartMode(String),
     EndMode,
@@ -119,7 +123,7 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 54] = [
+    pub const DEFAULTS: [(&str, &str); 57] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -142,6 +146,9 @@ impl Command {
         ("layout.use dwindle", ""),
         ("layout.use master", ""),
         ("layout.use monocle", ""),
+        ("layout.masters more", ""),
+        ("layout.masters fewer", ""),
+        ("layout.side centre", ""),
         ("workspace.show 1", "Mod+1"),
         ("workspace.show 2", "Mod+2"),
         ("workspace.show 3", "Mod+3"),
@@ -177,7 +184,7 @@ impl Command {
     ];
 
     /// What each command does, for people and scripts: its name, what it takes, and the words.
-    pub const ABOUT: [(&str, &str, &str); 23] = [
+    pub const ABOUT: [(&str, &str, &str); 25] = [
         ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
         ("window.urgent", "", "Go to the window whose program asked for attention last"),
         ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
@@ -197,6 +204,8 @@ impl Command {
         ("layout.turn", "", "Put the window and the one beside it above each other, or back"),
         ("layout.next", "", "Use the next layout"),
         ("layout.use", "dwindle|master|monocle", "Use that layout"),
+        ("layout.masters", "more|fewer", "Have one more large window in the master layout, or one less"),
+        ("layout.side", "left|right|top|bottom|centre", "Have the large windows of the master layout there"),
         ("mode.start", "mode", "Have more keys count, as resize does, until Escape"),
         ("mode.end", "", "End the mode, as Escape does"),
         ("tiles.pause", "", "Move nothing and let go of the shortcuts, or go on"),
@@ -223,6 +232,15 @@ impl Command {
             "layout.use" => {
                 let layout = argument.and_then(Layout::parse);
                 (Self::Use(layout.ok_or("layout.use needs dwindle, master or monocle")?), true)
+            }
+            "layout.masters" => match argument {
+                Some("more") => (Self::Masters(true), true),
+                Some("fewer") => (Self::Masters(false), true),
+                _ => return Err("layout.masters needs more or fewer".into()),
+            },
+            "layout.side" => {
+                let side = argument.and_then(Side::parse);
+                (Self::Side(side.ok_or("layout.side needs left, right, top, bottom or centre")?), true)
             }
             "workspace.show" => (Self::Show(workspace()?), true),
             "workspace.toggle" => (Self::Toggle(workspace()?), true),
@@ -288,6 +306,8 @@ impl fmt::Display for Command {
             Self::Close => f.write_str("window.close"),
             Self::Turn => f.write_str("layout.turn"),
             Self::Use(layout) => write!(f, "layout.use {}", layout.name()),
+            Self::Masters(more) => write!(f, "layout.masters {}", if *more { "more" } else { "fewer" }),
+            Self::Side(side) => write!(f, "layout.side {}", side.name()),
             Self::StartMode(name) => write!(f, "mode.start {name}"),
             Self::EndMode => f.write_str("mode.end"),
             Self::NextLayout => f.write_str("layout.next"),
@@ -355,6 +375,8 @@ mod tests {
             ("window.focus", "needs left"),
             ("window.move sideways", "needs left"),
             ("layout.use spiral", "needs dwindle"),
+            ("layout.masters", "needs more"),
+            ("layout.side middle", "needs left"),
             ("window.float left", "more than"),
             ("window.focus left right", "more than"),
             ("workspace.show", "needs a workspace"),

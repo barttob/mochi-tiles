@@ -8,7 +8,7 @@ use mochi_core::snap::Dir;
 
 use crate::Id;
 use crate::config::{Anchor, Config, Gaps, LayoutConfig, Opening, Workspaces};
-use crate::layout::{Layout, Room, Smallest, beside};
+use crate::layout::{Layout, Master, Room, Side, Smallest, beside};
 use crate::tree::Axis;
 use crate::workspace::Workspace;
 
@@ -181,7 +181,6 @@ impl World {
         let own = std::mem::replace(&mut self.own, config.workspaces.clone());
         self.gaps = config.gaps.clone();
         self.scratchpads = config.scratchpads();
-        let master = *config.layout.master.get_ref();
         for workspace in self.desks.iter_mut().flat_map(Desk::all_mut) {
             let name = workspace.name.as_str();
             let layout = first_layout(&self.own, &self.layout, name);
@@ -193,8 +192,15 @@ impl World {
                 workspace.waits = screen.is_some();
             }
             workspace.kept = is_kept(&self.own, name);
-            if *old.master.get_ref() != master {
-                workspace.master = master / 100.0;
+            let (was, master) = (first_master(&own, &old, name), first_master(&self.own, &self.layout, name));
+            if was.share != master.share {
+                workspace.master.share = master.share;
+            }
+            if was.count != master.count {
+                workspace.master.count = master.count;
+            }
+            if was.side != master.side {
+                workspace.master.side = master.side;
             }
         }
         // Those that belong to another screen now go there.
@@ -414,7 +420,8 @@ impl World {
     /// A workspace as its settings want it, when there are so many screens.
     pub(crate) fn new_workspace(&self, name: String, screens: usize) -> Workspace {
         let layout = first_layout(&self.own, &self.layout, &name);
-        let mut made = Workspace::new(name, layout, self.layout.master.get_ref() / 100.0);
+        let master = first_master(&self.own, &self.layout, &name);
+        let mut made = Workspace::new(name, layout, master);
         made.kept = is_kept(&self.own, &made.name);
         made.scratch = self.scratchpads.contains(&made.name);
         made.waits = own_screen(&self.own, &made.name).is_some_and(|at| at >= screens);
@@ -978,6 +985,20 @@ impl World {
         self.here().0.layout = layout;
     }
 
+    /// Has one more window of the master layout be a large one, or one less. False in another layout, and when nothing would change.
+    pub fn change_masters(&mut self, more: bool) -> bool {
+        self.here().0.change_masters(more)
+    }
+
+    /// Puts the large windows of the master layout there. False in another layout.
+    pub fn set_side(&mut self, side: Side) -> bool {
+        let here = self.here().0;
+        if here.layout == Layout::Master {
+            here.master.side = side;
+        }
+        here.layout == Layout::Master
+    }
+
     fn here(&mut self) -> (&mut Workspace, Room<'_>) {
         self.space(self.shown(self.current))
     }
@@ -1048,6 +1069,15 @@ pub(crate) fn own_screen(own: &Workspaces, name: &str) -> Option<usize> {
 
 pub(crate) fn first_layout(own: &Workspaces, everywhere: &LayoutConfig, name: &str) -> Layout {
     own.get(name).and_then(|own| own.layout).unwrap_or(everywhere.default)
+}
+
+pub(crate) fn first_master(own: &Workspaces, everywhere: &LayoutConfig, name: &str) -> Master {
+    let own = own.get(name);
+    Master {
+        share: everywhere.master.get_ref() / 100.0,
+        count: *own.and_then(|own| own.masters.as_ref()).unwrap_or(&everywhere.masters).get_ref(),
+        side: own.and_then(|own| own.side).unwrap_or(everywhere.side),
+    }
 }
 
 fn is_kept(own: &Workspaces, name: &str) -> bool {
@@ -1313,7 +1343,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(37);
+                let what = random.below(39);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -1414,6 +1444,12 @@ mod tests {
                             assert_eq!((w.is_covered(), w.focused()), (false, used), "{told}");
                         }
                     }
+                    37 => {
+                        const SIDES: [Side; 5] = [Side::Left, Side::Right, Side::Top, Side::Bottom, Side::Centre];
+                        w.set_layout(Layout::Master);
+                        assert!(w.set_side(SIDES[random.below(5)]));
+                    }
+                    38 => drop(w.change_masters(random.below(3) > 0)),
                     30 => {
                         let there = w.edge(some, dir);
                         assert_eq!(w.set_edge(some, dir, random.below(5000) as i32 - 1500), there.is_some(), "{told}");

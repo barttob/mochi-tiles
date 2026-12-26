@@ -10,11 +10,11 @@ use mochi_core::geometry::Rect;
 use crate::Id;
 use crate::command::is_workspace;
 use crate::config::{Config, Treat};
-use crate::layout::Layout;
+use crate::layout::{Layout, MASTERS, Side};
 use crate::tree::{Axis, Node, RATIO, Tree};
 use crate::why::Reason;
 use crate::workspace::{Away, Workspace};
-use crate::world::{Desk, Screen, World, first_layout, own_screen};
+use crate::world::{Desk, Screen, World, first_layout, first_master, own_screen};
 
 const HEADER: &str = "mochi-tiles-arrangement 2";
 /// No tree of windows is this deep, but a damaged file could be.
@@ -90,8 +90,15 @@ fn write_workspace(world: &World, workspace: &Workspace, text: &mut String) {
     if workspace.layout != first_layout(&world.own, &world.layout, &workspace.name) {
         let _ = write!(text, " layout={}", workspace.layout.name());
     }
-    if workspace.master != world.layout.master.get_ref() / 100.0 {
-        let _ = write!(text, " master={}", workspace.master);
+    let (master, first) = (workspace.master, first_master(&world.own, &world.layout, &workspace.name));
+    if master.share != first.share {
+        let _ = write!(text, " master={}", master.share);
+    }
+    if master.count != first.count {
+        let _ = write!(text, " masters={}", master.count);
+    }
+    if master.side != first.side {
+        let _ = write!(text, " side={}", master.side.name());
     }
     if let Some(screen) = own_screen(&world.own, &workspace.name) {
         let _ = write!(text, " screen={screen}");
@@ -263,7 +270,9 @@ fn begin(world: &mut World, mut words: SplitWhitespace) -> Option<Workspace> {
     for word in words {
         match word.split_once('=') {
             Some(("layout", name)) => workspace.layout = Layout::parse(name)?,
-            Some(("master", share)) => workspace.master = share.parse().ok()?,
+            Some(("master", share)) => workspace.master.share = share.parse().ok()?,
+            Some(("masters", count)) => workspace.master.count = count.parse().ok()?,
+            Some(("side", name)) => workspace.master.side = Side::parse(name)?,
             Some(("screen", number)) => screen = Some(number.parse().ok()?),
             None if word == "waits" => workspace.waits = true,
             None if word == "scratch" => workspace.scratch = true,
@@ -326,7 +335,8 @@ fn is_sound(world: &World) -> bool {
             recent.sort_unstable();
             is_workspace(&workspace.name)
                 && names.insert(&workspace.name)
-                && RATIO.contains(&workspace.master)
+                && RATIO.contains(&workspace.master.share)
+                && (1..=MASTERS).contains(&workspace.master.count)
                 && placed == recent
                 && workspace.all().all(|id| ids.insert(id))
                 && workspace.fullscreen.is_none_or(|id| recent.binary_search(&id).is_ok())
@@ -361,6 +371,7 @@ mod tests {
         w.open(7, "B", tile, false);
         w.set_layout(Layout::Master);
         w.grow(Axis::Across, 0.1);
+        assert!(w.set_side(Side::Bottom) && w.change_masters(true));
         w.toggle_fullscreen();
         w.show("2");
         w
@@ -450,6 +461,8 @@ mod tests {
             ("tiles ", "tiles across NaN "),
             ("minimised 5", "minimised 6"),
             ("tile\n", "tile by-magic\n"),
+            ("masters=2", "masters=0"),
+            ("side=bottom", "side=under"),
         ] {
             assert!(text.contains(from), "{from} in {text}");
             assert!(read(&text.replacen(from, to, 1), &config).is_none(), "{to}");
