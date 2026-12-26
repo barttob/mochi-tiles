@@ -3,7 +3,7 @@
 use mochi_core::geometry::Rect;
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::toplevel::{self, AppWindow, WindowId};
-use mochi_windows::{process, tasks, tiles};
+use mochi_windows::{process, tasks};
 use tiles_core::way_back::Was;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
@@ -192,11 +192,6 @@ fn hidden_by_tiles(id: WindowId, was: &Was) -> bool {
     was.visible && tasks::workspace(id).is_some()
 }
 
-/// Takes Mochi Tiles' mark off, once the window is in sight again.
-pub fn unmark(was: &Was) {
-    tiles::unmark(window(was));
-}
-
 /// Whether a maximised window is as large as it was, or as its screen allows now. One that was moved while maximised
 /// stays maximised for Windows, but has the size of a tile.
 fn fills(now: &Now, was: &Was, screens: &[Monitor]) -> bool {
@@ -281,7 +276,8 @@ mod tests {
     use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
 
     use super::*;
-    use crate::hiding::{Hiding, is_cloaked};
+    use crate::hiding::{Hiding, is_cloaked, unmark};
+    use mochi_windows::tiles;
 
     const RECT: Rect = Rect::new(60, 70, 520, 360);
     const ELSEWHERE: Rect = Rect::new(200, 180, 700, 300);
@@ -388,7 +384,7 @@ mod tests {
                     tiles::mark(id, "2").unwrap();
                     hide(id);
                 } else {
-                    hiding.hide(id, "2").unwrap();
+                    hiding.hide(id, "2", false).unwrap();
                 }
                 until(|| tasks::workspace(id).is_some_and(|name| name == "2"));
                 until(|| look(id).unwrap().rect != was.rect);
@@ -396,7 +392,7 @@ mod tests {
                 put_back(&was, &screens);
                 hiding.put_back(id);
                 until(|| is_back(&was, &screens));
-                unmark(&was);
+                unmark(WindowId::from_raw(was.id));
                 assert!(read(id).unwrap() == was && !is_cloaked(id));
             }
             drop(window);

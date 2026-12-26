@@ -5,6 +5,7 @@ use mochi_windows::paint::render_png;
 use tiles_core::Id;
 use tiles_core::config::{Config, Treat};
 use tiles_core::why::Reason;
+use tiles_windows::desktops::Desktops;
 
 use crate::args::Plan;
 use crate::found::{self, Found, name};
@@ -23,7 +24,7 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
     }
     // Another layout is asked for to see it, and not what was there before.
     let last = if options.layout.is_none() { memory::read(None) } else { None };
-    let (world, found) = found::as_if_started(&screens, &config, last.as_deref())?;
+    let (world, found) = found::as_if_started(&screens, &config, last.as_deref(), &Desktops::new())?;
     let places = world.places();
     for (number, (screen, windows)) in screens.iter().zip(&found).enumerate() {
         let focused = world.desks()[number].workspace.focused();

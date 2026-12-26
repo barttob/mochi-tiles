@@ -1,6 +1,6 @@
 //! What Windows has: its screens as the world knows them, and what a window is and the settings say to do with it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use mochi_core::geometry::Rect;
 use mochi_windows::monitors::{self, Monitor};
@@ -11,6 +11,7 @@ use tiles_core::arrangement::{self, Kept};
 use tiles_core::config::{Config, Traits, Treat, program};
 use tiles_core::why::Reason;
 use tiles_core::world::{Screen, World};
+use tiles_windows::desktops::{Desktops, On};
 use tiles_windows::screens::key;
 use tiles_windows::{limits, state};
 
@@ -39,7 +40,7 @@ pub struct Found {
 
 /// Looks at a window; None for those that are not windows of a program, are out of sight or have no title yet, and with
 /// `only` for those of other programs.
-pub fn examine(id: WindowId, config: &Config, only: Option<&str>) -> Option<Found> {
+pub fn examine(id: WindowId, config: &Config, only: Option<&str>, desktops: &Desktops) -> Option<Found> {
     if !tasks::is_app(id) {
         return None;
     }
@@ -54,7 +55,9 @@ pub fn examine(id: WindowId, config: &Config, only: Option<&str>) -> Option<Foun
         return None;
     }
     let fixed = !limits::is_resizable(id);
-    let (treat, reason) = config.treat(Traits { exe: &exe, title: &title, class: &class, topmost: now.topmost, fixed });
+    let traits = Traits { exe: &exe, title: &title, class: &class, topmost: now.topmost, fixed };
+    let (treat, reason) =
+        if desktops.of(id) == On::All { (Treat::Ignore, Reason::Everywhere) } else { config.treat(traits) };
     Some(Found { id, treat, reason, place: placement::frame(id)?, exe, title })
 }
 
@@ -74,7 +77,8 @@ pub fn owner(id: WindowId) -> Option<(u32, u64)> {
 
 /// What the last run left.
 pub struct Before {
-    pub world: World,
+    /// By the id of their virtual desktop. Any of them may be missing.
+    pub worlds: HashMap<String, World>,
     pub kept: HashMap<Id, Kept>,
     /// Why the windows are tiled or float.
     pub reasons: HashMap<Id, Reason>,
@@ -82,47 +86,76 @@ pub struct Before {
 
 /// Goes on with the arrangement of the last run: with the windows that are still there, unless the settings now say to
 /// leave them alone. None when it cannot be read.
-pub fn go_on(text: &str, config: &Config, only: Option<&str>, monitors: &[Monitor]) -> Option<Before> {
-    let Some((mut world, windows)) = arrangement::read(text, config) else {
+pub fn go_on(
+    text: &str,
+    config: &Config,
+    only: Option<&str>,
+    monitors: &[Monitor],
+    desktops: &Desktops,
+) -> Option<Before> {
+    let Some((worlds, windows)) = arrangement::read(text, config) else {
         eprintln!("mochi-tiles: the arrangement of the last run cannot be read; starting without it");
         return None;
     };
-    let (mut kept, mut reasons, mut minimised) = (HashMap::new(), HashMap::new(), HashSet::new());
+    let mut before = Before { worlds: HashMap::new(), kept: HashMap::new(), reasons: HashMap::new() };
+    for (desktop, world) in worlds {
+        let desktop = desktops.known_as(&desktop);
+        if desktops.has(desktop) {
+            let world = go_on_with(world, desktop, &windows, &mut before, (config, only, monitors, desktops));
+            before.worlds.insert(desktop.into(), world);
+        }
+    }
+    Some(before)
+}
+
+/// Goes on with the world of one virtual desktop, and notes in `before` what is known of its windows.
+fn go_on_with(
+    mut world: World,
+    desktop: &str,
+    windows: &[Kept],
+    before: &mut Before,
+    (config, only, monitors, desktops): (&Config, Option<&str>, &[Monitor], &Desktops),
+) -> World {
+    let mut minimised = HashMap::new();
     let mut anew = Vec::new();
-    for mut old in windows {
+    for mut old in windows.iter().copied() {
         let window = WindowId::from_raw(old.id);
-        if owner(window) != Some((old.pid, old.started)) || !world.holds(old.id) {
+        if !world.holds(old.id) || owner(window) != Some((old.pid, old.started)) {
             continue;
         }
         let Ok(now) = state::look(window) else { continue };
+        let is_in_sight = match desktops.of(window) {
+            On::Shown if desktop == desktops.shown() => tasks::is_app(window),
+            // Windows covers it with its desktop.
+            On::Other(on) if desktop == on => now.visible,
+            _ => continue,
+        };
         let Some([(treat, reason), _]) = compare(window, config, config) else { continue };
-        if treat == Treat::Ignore || !is_asked(window, only) || !now.minimised && !tasks::is_app(window) {
+        if treat == Treat::Ignore || !is_asked(window, only) || !now.minimised && !is_in_sight {
             continue;
         }
         if treat != old.said {
             anew.push((old.id, treat));
             (old.said, old.since) = (treat, None);
         }
-        if now.minimised {
-            minimised.insert(old.id);
-        }
+        minimised.insert(old.id, now.minimised);
         world.set_smallest(old.id, limits::smallest(window).unwrap_or_default());
-        reasons.insert(old.id, old.since.unwrap_or(reason));
-        kept.insert(old.id, old);
+        before.reasons.insert(old.id, old.since.unwrap_or(reason));
+        before.kept.insert(old.id, old);
     }
-    world.keep(|id| kept.contains_key(&id).then(|| minimised.contains(&id)));
+    world.keep(|id| minimised.get(&id).copied());
     world.set_screens(screens(monitors));
     for (id, treat) in anew {
         match placement::frame(WindowId::from_raw(id)) {
             Some(place) if treat == Treat::Float => world.float(id, place),
             _ => {
                 if !world.tile(id) {
-                    reasons.insert(id, Reason::NoRoom);
+                    before.reasons.insert(id, Reason::NoRoom);
                 }
             }
         }
     }
-    Some(Before { world, kept, reasons })
+    world
 }
 
 /// Whether the window is of the program that `only` names, if it names any.
@@ -138,10 +171,14 @@ pub fn as_if_started(
     monitors: &[Monitor],
     config: &Config,
     last: Option<&str>,
+    desktops: &Desktops,
 ) -> Result<(World, Vec<Vec<Found>>), String> {
     let new = World::new(screens(monitors), config).ok_or("there is no screen")?;
-    let before = last.and_then(|last| go_on(last, config, None, monitors));
-    let (mut world, reasons) = before.map_or((new, HashMap::new()), |before| (before.world, before.reasons));
+    let before = last.and_then(|last| go_on(last, config, None, monitors, desktops));
+    let (mut world, reasons) = match before {
+        Some(Before { mut worlds, reasons, .. }) => (worlds.remove(desktops.shown()).unwrap_or(new), reasons),
+        None => (new, HashMap::new()),
+    };
     // From the back, so that the windows open as if one after another.
     let mut windows = tasks::switch_windows(None);
     windows.reverse();
@@ -149,7 +186,7 @@ pub fn as_if_started(
     for window in windows.into_iter().filter(|window| !window.minimised) {
         let Some(on) = monitors::of_window(window.id) else { continue };
         let Some(at) = monitors.iter().position(|screen| screen.name == on.name) else { continue };
-        let Some(mut window) = examine(window.id, config, None) else { continue };
+        let Some(mut window) = examine(window.id, config, None, desktops) else { continue };
         let id = window.id.raw();
         if world.holds(id) {
             window.reason = reasons.get(&id).copied().unwrap_or(window.reason);

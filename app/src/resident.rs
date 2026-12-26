@@ -20,7 +20,7 @@ use mochi_windows::placement::{self, MoveNews, MoveWatch};
 use mochi_windows::tasks::{self, TaskWatcher, WatchNews};
 use mochi_windows::toplevel::{self, AppWindow, WindowId};
 use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
-use mochi_windows::{appbar, system, tiles};
+use mochi_windows::{appbar, desktops, system, tiles};
 use tiles_core::Id;
 use tiles_core::arrangement::{self, Kept};
 use tiles_core::command::Command;
@@ -28,12 +28,14 @@ use tiles_core::config::{Config, Treat, is_news};
 use tiles_core::tree::Axis;
 use tiles_core::why::Reason;
 use tiles_core::world::{Screen, World};
+use tiles_windows::desktops::{Desktops, On};
+use tiles_windows::hiding::{is_in_sight, is_marked};
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
-use crate::mover::{Colour, Front, Mover, MoverNews, Place, Wanted};
+use crate::mover::{Colour, Front, Hide, Mover, MoverNews, Place, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
 use crate::why::{self, Known};
 use crate::{found, settings, way_back};
@@ -45,6 +47,11 @@ const STILL: Duration = Duration::from_millis(150);
 /// Looks at the screens, once Windows has been quiet about them: it tells several times and moves windows meanwhile.
 const SCREENS: usize = 2;
 const SCREENS_MS: u32 = 500;
+/// Looks again at windows that were covered without a reason to be seen, once Windows had time to say that it shows another
+/// virtual desktop.
+const COVERED: usize = 4;
+const COVERED_MS: u32 = 100;
+const COVERED_FOR: Duration = Duration::from_millis(80);
 /// How long Windows goes on moving windows after that.
 const UNSETTLED: Duration = Duration::from_secs(3);
 /// How often a program may move its window out of its tile within `STRAY` before the window floats.
@@ -114,16 +121,20 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         waker.wake();
     };
     let (config, _file) = settings::follow(settings, on_change)?;
+    let waker = window.waker();
+    let _shown = desktops::watch(move || waker.wake()).map_err(|error| error.to_string())?;
+    let desktops = Desktops::new();
     let monitors = found::monitors();
-    let world = World::new(screens(&monitors), &config).ok_or("there is no screen")?;
+    let new = World::new(screens(&monitors), &config).ok_or("there is no screen")?;
     let (mover, news) = Mover::start(way_back::default_state()?, window.waker())?;
     // Now that what a run that died had hidden is in sight again.
     let (memory, text) = Memory::start(only.as_deref());
-    let last = text.and_then(|text| found::go_on(&text, &config, only.as_deref(), &monitors));
-    let (world, kept, reasons) = match last {
-        Some(Before { world, kept, reasons }) => (world, kept, reasons),
-        None => (world, HashMap::new(), HashMap::new()),
+    let last = text.and_then(|text| found::go_on(&text, &config, only.as_deref(), &monitors, &desktops));
+    let (mut others, kept, reasons) = match last {
+        Some(Before { worlds, kept, reasons }) => (worlds, kept, reasons),
+        None => (HashMap::new(), HashMap::new(), HashMap::new()),
     };
+    let world = others.remove(desktops.shown()).unwrap_or(new);
     // Whoever looks at a window goes on doing so, also when its workspace was not the one shown.
     heard.activated.set(toplevel::foreground().map(|front| toplevel::root_owner(front).raw()));
     let strays = HashMap::new();
@@ -141,6 +152,9 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         mistake: None,
         only,
         world,
+        others,
+        desktops,
+        covered: HashMap::new(),
         monitors,
         mover,
         news,
@@ -321,7 +335,13 @@ struct Run {
     /// What is wrong with it now. Until it is right the settings before that stay.
     mistake: Option<String>,
     only: Option<String>,
+    /// Of the virtual desktop shown.
     world: World,
+    /// Those of the other ones that were shown before, by the id of the desktop.
+    others: HashMap<String, World>,
+    desktops: Desktops,
+    /// Windows that something covered while their desktop was shown, or so it seemed, and since when.
+    covered: HashMap<Id, Instant>,
     monitors: Vec<Monitor>,
     mover: Mover,
     news: Receiver<MoverNews>,
@@ -369,6 +389,11 @@ impl Run {
                     self.catch_up(window);
                 }
             }
+            WindowEvent::Timer(COVERED) => {
+                window.kill_timer(COVERED);
+                self.heard.changed.borrow_mut().extend(self.covered.keys().map(|id| WindowId::from_raw(*id)));
+                self.catch_up(window);
+            }
             WindowEvent::DisplayChanged => self.screens_change(window),
             // After sleep everything is looked at again as well.
             WindowEvent::SettingChanged | WindowEvent::TimeChanged => {
@@ -387,7 +412,8 @@ impl Run {
                     }
                     self.monitors = monitors;
                     let floating = self.floating();
-                    self.world.set_screens(screens(&self.monitors));
+                    let now = screens(&self.monitors);
+                    self.worlds().for_each(|world| world.set_screens(now.clone()));
                     self.note_floats(&floating, None);
                     self.look_at_all();
                 }
@@ -411,12 +437,11 @@ impl Run {
             || !is_same(&found::monitors(), &self.monitors)
     }
 
-    /// Whether Windows minimised the window because its screen went away, as it does unless it is told not to.
-    fn is_swept(&self, id: Id) -> bool {
+    /// Whether Windows minimised the window, which is of this world, because its screen went away, as it does unless it is
+    /// told not to.
+    fn is_swept(&self, world: &World, id: Id) -> bool {
         let is_gone = |screen: &Screen| !screens(&found::monitors()).iter().any(|other| other.key == screen.key);
-        self.swept.contains(&id)
-            || self.world.screen_of(id).is_some_and(is_gone)
-            || self.is_unsettled() && self.world.is_away(id)
+        self.swept.contains(&id) || world.screen_of(id).is_some_and(is_gone) || self.is_unsettled() && world.is_away(id)
     }
 
     /// Does what a shortcut asks for. What is done to a window is done to the one in front, and only if it is one of the
@@ -439,7 +464,7 @@ impl Run {
                 }
                 self.bring_focused_to_front();
             }
-            Command::FocusUrgent => match self.world.urgent().last() {
+            Command::FocusUrgent => match self.all_urgent().last() {
                 Some(id) => drop(self.bring(*id)),
                 None => show("No window asks for attention"),
             },
@@ -526,8 +551,51 @@ impl Run {
         show(if paused { "Mochi Tiles is paused" } else { "Mochi Tiles goes on" });
     }
 
-    fn hidden(&self) -> Vec<(Id, String)> {
-        self.world.hidden().map(|(id, name)| (id, name.to_string())).collect()
+    /// The windows of hidden workspaces, also of the virtual desktops that are not shown: covered with those already, they
+    /// would all be in sight for a moment when theirs is.
+    fn hidden(&self) -> Vec<Hide> {
+        let of = |world: &World, away: bool| -> Vec<Hide> {
+            world.hidden().map(|(id, name)| Hide { id, name: name.into(), away }).collect()
+        };
+        let others = self.others.values().flat_map(|world| of(world, true));
+        of(&self.world, false).into_iter().chain(others).collect()
+    }
+
+    /// The world of every virtual desktop.
+    fn worlds(&mut self) -> impl Iterator<Item = &mut World> {
+        std::iter::once(&mut self.world).chain(self.others.values_mut())
+    }
+
+    /// The windows that ask for attention, those of the desktop shown last.
+    fn all_urgent(&self) -> Vec<Id> {
+        let others = self.others.values().flat_map(World::urgent);
+        others.chain(self.world.urgent()).copied().collect()
+    }
+
+    /// Turns to the world of the virtual desktop that Windows shows now, and forgets those that were closed.
+    fn follow_desktop(&mut self) {
+        let old = self.desktops.shown().to_string();
+        if !self.desktops.refresh() {
+            return;
+        }
+        let shown = self.desktops.shown().to_string();
+        let old = self.desktops.known_as(&old).to_string();
+        if shown != old {
+            let next = self.others.remove(&shown).or_else(|| World::new(screens(&self.monitors), &self.config));
+            let Some(next) = next else { return };
+            self.others.insert(old, std::mem::replace(&mut self.world, next));
+            // It may be a window of a hidden workspace that led here, by Flip or the taskbar.
+            self.heard.activated.set(toplevel::foreground().map(|front| toplevel::root_owner(front).raw()));
+            // What was to come to the front is on the desktop before.
+            (self.turned, self.turning) = (false, false);
+        }
+        // Their windows went to the desktop beside, and are new there.
+        let closed: Vec<World> =
+            self.others.extract_if(|id, _| !self.desktops.has(id)).map(|(_, world)| world).collect();
+        for id in closed.iter().flat_map(World::all) {
+            self.forget(id);
+        }
+        self.look_at_all();
     }
 
     fn bring_focused_to_front(&self) {
@@ -547,6 +615,7 @@ impl Run {
 
     /// Takes in all that was heard, and arranges the windows once for it.
     fn catch_up(&mut self, window: Window) {
+        self.follow_desktop();
         loop {
             let changed = std::mem::take(&mut *self.heard.changed.borrow_mut());
             let news: Vec<MoverNews> = self.news.try_iter().collect();
@@ -560,7 +629,7 @@ impl Run {
             if let Some(settings) = settings {
                 self.follow(settings);
             }
-            changed.into_iter().for_each(|id| self.look_at(id));
+            changed.into_iter().for_each(|id| self.look_at(id, window));
             for news in news {
                 match news {
                     MoverNews::Settled { id, asked, got } => {
@@ -615,15 +684,17 @@ impl Run {
     /// A program asks for attention. The one in front has it, and one in sight can be seen to ask.
     fn hear_call(&mut self, id: Id) {
         let window = WindowId::from_raw(id);
-        if toplevel::foreground().map(toplevel::root_owner) == Some(window) || !self.world.call(id) {
+        let is_front = toplevel::foreground().map(toplevel::root_owner) == Some(window);
+        if is_front || !self.worlds().any(|world| world.call(id)) || self.paused {
             return;
         }
-        let Some(workspace) = self.world.workspace_of(id) else { return };
-        let is_shown = self.world.desks().iter().any(|desk| desk.workspace.name == workspace.name);
-        if !is_shown && !self.paused {
-            let exe = tasks::identity(window).map(|identity| identity.exe).unwrap_or_default();
-            show(&format!("{} asks for attention on workspace {}", found::name(&exe), workspace.name));
-        }
+        let on = match self.world.workspace_of(id) {
+            Some(own) if self.world.desks().iter().any(|desk| desk.workspace.name == own.name) => return,
+            Some(own) => format!("workspace {}", own.name),
+            None => "another desktop".into(),
+        };
+        let exe = tasks::identity(window).map(|identity| identity.exe).unwrap_or_default();
+        show(&format!("{} asks for attention on {on}", found::name(&exe)));
     }
 
     /// Goes to a window, wherever it is.
@@ -633,8 +704,8 @@ impl Run {
         } else if self.world.in_sight(id) {
             self.world.focus(id);
             self.bring_focused_to_front();
-        } else if self.world.holds(id) {
-            // Minimised. Once it is restored its workspace is shown.
+        } else if self.world.holds(id) || self.others.values().any(|world| world.holds(id)) {
+            // Minimised, or on another virtual desktop, which Windows shows then. Its workspace follows.
             toplevel::force_to_front(WindowId::from_raw(id));
         } else {
             return Err("that window is on no workspace".into());
@@ -647,16 +718,20 @@ impl Run {
         let since = |id| self.reasons.get(id).copied();
         let mut kept: Vec<Kept> = self.kept.iter().map(|(id, kept)| Kept { since: since(id), ..*kept }).collect();
         kept.sort_by_key(|kept| kept.id);
-        arrangement::write(&self.world, &kept)
+        let mut worlds: Vec<(&str, &World)> = self.others.iter().map(|(id, world)| (id.as_str(), world)).collect();
+        worlds.push((self.desktops.shown(), &self.world));
+        worlds.sort_by_key(|(id, _)| *id);
+        arrangement::write(&worlds, &kept)
     }
 
     fn forget(&mut self, id: Id) {
         self.kept.remove(&id);
-        self.world.close(id);
+        self.worlds().for_each(|world| world.close(id));
         self.settled.remove(&id);
         self.strays.remove(&id);
         self.reasons.remove(&id);
         self.swept.remove(&id);
+        self.covered.remove(&id);
     }
 
     /// Goes by other settings. Windows for which they say the same as before stay as they are, whatever became of them.
@@ -677,9 +752,9 @@ impl Run {
             return;
         }
         self.shortcuts.replace(new.shortcuts());
-        self.world.follow(&new);
+        self.worlds().for_each(|world| world.follow(&new));
         let old = std::mem::replace(&mut self.config, new);
-        let all: Vec<Id> = self.world.all().collect();
+        let all: Vec<Id> = self.worlds().flat_map(|world| world.all().collect::<Vec<_>>()).collect();
         let mut released = Vec::new();
         for id in all {
             let window = WindowId::from_raw(id);
@@ -691,8 +766,8 @@ impl Run {
                 }
                 continue;
             }
-            // A minimised one is new when it comes back.
-            if now.0 == Treat::Ignore || self.world.is_minimised(id) {
+            // One that is minimised or on another desktop is new when it is seen again.
+            if now.0 == Treat::Ignore || !self.world.holds(id) || self.world.is_minimised(id) {
                 self.forget(id);
                 if now.0 == Treat::Ignore {
                     released.push(id);
@@ -723,6 +798,7 @@ impl Run {
             config: &self.config,
             only: self.only.as_deref(),
             world: &self.world,
+            desktops: &self.desktops,
             reasons: &self.reasons,
             got: &|id| self.settled.get(&id).map(|(_, got)| *got).filter(|_| !self.paused),
             covers_a_screen: &|id| {
@@ -735,23 +811,51 @@ impl Run {
         why::answer(&known, (!note.is_empty()).then(|| note.join("\n")).as_deref())
     }
 
+    /// Has only the world of the virtual desktop that a window is on know it. True when that is not the one shown, or all
+    /// are.
+    fn is_elsewhere(&mut self, window: WindowId) -> bool {
+        let id = window.raw();
+        let on = self.desktops.of(window);
+        if let On::Other(desktop) = &on
+            && let Some(world) = self.others.get(desktop).filter(|world| world.holds(id))
+        {
+            let minimised = state::look(window).is_ok_and(|now| now.minimised) && !world.is_minimised(id);
+            if minimised && self.is_swept(world, id) {
+                self.swept.insert(id);
+            }
+            return true;
+        }
+        if self.others.values().any(|world| world.holds(id)) || on != On::Shown && self.world.holds(id) {
+            // Moved to another desktop. There it is new.
+            self.forget(id);
+            if on == On::All {
+                self.mover.release(vec![id]);
+            }
+        }
+        matches!(on, On::Other(_))
+    }
+
     /// Tells the world what is true of a window now.
-    fn look_at(&mut self, window: WindowId) {
+    fn look_at(&mut self, window: WindowId, own: Window) {
         let id = window.raw();
         if !AppWindow::of(window).title.is_empty() {
             self.heard.named.borrow_mut().insert(id);
         }
         let now = state::look(window);
+        if now.is_ok() && self.is_elsewhere(window) {
+            return;
+        }
+        let covered = self.covered.remove(&id);
         if self.world.holds(id) {
             match now {
                 Ok(now) if now.minimised => {
-                    if !self.world.is_minimised(id) && self.is_swept(id) {
+                    if !self.world.is_minimised(id) && self.is_swept(&self.world, id) {
                         self.swept.insert(id);
                     } else {
                         self.world.minimise(id);
                     }
                 }
-                Ok(_) if tasks::is_app(window) || tasks::workspace(window).is_some() => {
+                Ok(_) if tasks::is_app(window) || is_marked(window) => {
                     self.swept.remove(&id);
                     // Programs say something else while they start than later on.
                     self.ask_smallest(id, false);
@@ -767,6 +871,15 @@ impl Run {
                         }
                     }
                 }
+                // Its desktop is about to go, or its program put it to sleep.
+                Ok(now)
+                    if now.visible
+                        && !is_in_sight(window)
+                        && covered.is_none_or(|since| since.elapsed() < COVERED_FOR) =>
+                {
+                    self.covered.insert(id, covered.unwrap_or_else(Instant::now));
+                    own.set_timer(COVERED, COVERED_MS);
+                }
                 _ => {
                     self.forget(id);
                     self.heard.named.borrow_mut().remove(&id);
@@ -775,10 +888,11 @@ impl Run {
             return;
         }
         if now.is_err() {
+            self.forget(id);
             self.heard.named.borrow_mut().remove(&id);
             return;
         }
-        let Some(found) = examine(window, &self.config, self.only.as_deref()) else { return };
+        let Some(found) = examine(window, &self.config, self.only.as_deref(), &self.desktops) else { return };
         if found.treat == Treat::Ignore {
             return;
         }
@@ -932,7 +1046,7 @@ impl Run {
         if let Some(front) = front {
             self.world.focus(front.raw());
         }
-        *self.heard.urgent.borrow_mut() = self.world.urgent().to_vec();
+        *self.heard.urgent.borrow_mut() = self.all_urgent();
         let mut places = self.world.places();
         *self.heard.known.borrow_mut() = places.iter().map(|(id, _)| *id).collect();
 
@@ -968,7 +1082,10 @@ impl Run {
         let places = places.collect();
         let own = front.map(WindowId::raw);
         let colour = |id: Id, borders: Borders| (id, if own == Some(id) { borders.in_use } else { borders.other });
-        let borders = |borders| self.heard.known.borrow().iter().map(|id| colour(*id, borders)).collect();
+        // Those of other desktops too, or they would change colour when theirs is shown.
+        let others = || self.others.values().flat_map(|world| world.places()).map(|(id, _)| id);
+        let known = self.heard.known.borrow();
+        let borders = |borders| known.iter().copied().chain(others()).map(|id| colour(id, borders)).collect();
         let borders = self.borders.map(borders).unwrap_or_default();
         self.mover.arrange(Wanted { places, borders, hidden, front: to_front });
     }

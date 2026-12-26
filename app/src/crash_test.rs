@@ -187,7 +187,7 @@ pub fn shuffle(state: PathBuf, windows: &[isize]) -> Result<(), String> {
                 let _ = placement::place(id, Rect::new(work.x + width / 3, work.y + height / 3, width, height));
             }
             2 => {
-                let _ = hiding.hide(id, "2");
+                let _ = hiding.hide(id, "2", random.below(3) == 0);
             }
             // As it is hidden where Windows does not let it be cloaked.
             3 => {

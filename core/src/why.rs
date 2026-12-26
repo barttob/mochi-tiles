@@ -15,6 +15,8 @@ pub enum Reason {
     OnTop,
     /// Its size cannot be changed.
     Fixed,
+    /// Its user has it shown on every virtual desktop.
+    Everywhere,
     /// The user asked for it.
     ByHand,
     NoRoom,
@@ -87,6 +89,7 @@ fn because(reason: Reason, comma: &str) -> String {
         Reason::Rule(line) => format!("line {line} of tiles.toml says so"),
         Reason::OnTop => "it stays above other windows".into(),
         Reason::Fixed => "its size cannot be changed".into(),
+        Reason::Everywhere => "it is shown on all desktops, and no workspace may hide it".into(),
         Reason::ByHand => "you asked for it with window.float".into(),
         Reason::NoRoom => "there was no tile large enough for it; window.float tries again".into(),
         Reason::Strayed => "its program, or another one such as Snap, kept moving it out of its tile".into(),

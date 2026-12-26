@@ -1010,8 +1010,8 @@ mod tests {
                     _ => {}
                 }
                 if next % 10 == 0 {
-                    let text = crate::arrangement::write(&w, &[]);
-                    let (mut again, _) = crate::arrangement::read(&text, &settings[0]).expect(&text);
+                    let text = crate::arrangement::write(&[("", &w)], &[]);
+                    let mut again = crate::arrangement::read(&text, &settings[0]).expect(&text).0.remove(0).1;
                     again.set_screens(w.desks.iter().map(|desk| desk.screen.clone()).collect());
                     check(&again, &open, &minimised, &told);
                 }

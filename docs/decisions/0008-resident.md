@@ -42,7 +42,7 @@ other programs' windows were compared before and after each run; none was moved.
 ## Limits
 
 - Tiles could be smaller than their windows, and nine test windows on one screen overlapped. Solved in 0011.
-- A window that goes to another virtual desktop is forgotten and gets a new tile when it is back.
+- A window that goes to another virtual desktop is new there (0019).
 - A window whose title comes late is tiled when it has one.
 - Not tried: programs run as administrator, real games and videos, screens coming and going, sleep, screens with different scales, and a
   day of use on all programs.

@@ -95,11 +95,11 @@ These are certain to come up. Solve each in the phase the ROADMAP names, and wri
    snapped again and again. Over the edge of a screen it is tiled on the next one. Windows' own snapping is treated the same. The
    shell's profiles can put saved windows in place too (`snap.open`): tiles go back from that as well.
 2. **Hidden workspaces would disappear from Flip and Tasks**, which leave out windows that are cloaked or not visible. The
-   shell lists them when this program marks them, and asks this program to show one that is chosen. Done (0014) but for virtual desktops
+   shell lists them when this program marks them, and asks this program to show one that is chosen. Done (0014, 0019)
    (`reference/docs/decisions/0042-tiles-workspaces.md`, `mochi_windows::tiles`). This program's part:
    - `tiles::mark(id, workspace)` before hiding a window, `tiles::unmark(id)` after showing it, in that order, or its
      taskbar button goes and comes back.
-   - Mark only windows of the virtual desktop shown; take the marks off when another is shown.
+   - Mark only windows of the virtual desktop shown. Those of others have `MochiTiles.Away` instead, which is not for the shell.
    - Unmark every window on quitting. The watching process and `restore` do it too.
    - Serve `tiles::pipe_name()` and answer `run window.focus <id>` within half a second: show the workspace, unmark the
      window, then `toplevel::force_to_front`. Never `tiles::switch_to` or `tiles::show` here: they ask this program.
@@ -115,8 +115,8 @@ These are certain to come up. Solve each in the phase the ROADMAP names, and wri
    Win+Alt+O and Win+Ctrl+Alt+arrows by default. `RegisterHotKey` fails for one that is taken: name it, and go on. The
    other way round, **Pop uses Alt+1 to Alt+9 for its rows while it is open** and would not get them any more
    (`docs/decisions/0006-shortcuts.md`): solved in 0014: they are let go of while Pop is open.
-5. **Virtual desktops.** Spread shows Windows' desktops; workspaces are not those. Tile only windows of the desktop shown,
-   and keep a set of workspaces for each desktop (`mochi_windows::desktops::read` and `watch`).
+5. **Virtual desktops.** Spread shows Windows' desktops; workspaces are not those. Only windows of the desktop shown
+   are tiled, and each desktop has its own workspaces (`docs/decisions/0019-virtual-desktops.md`).
 6. **The shell's own windows.** Its Bar, Blob, Pop and the like are tool windows and are never offered to this program.
    Mochi Tune and Mochi Files are ordinary windows and tile like any other. Tune should float by default.
 7. **The Bar comes and goes** (fullscreen programs, `reserve = false`, a restart). The work area changes and

@@ -1,6 +1,7 @@
 //! The Windows calls Mochi Tiles needs and Mochi's shared crates lack, wrapped in safe functions.
 
 pub mod cloak;
+pub mod desktops;
 pub mod hiding;
 pub mod limits;
 pub mod moves;

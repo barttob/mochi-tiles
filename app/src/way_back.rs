@@ -16,7 +16,7 @@ use mochi_core::taskbar::Owner;
 use mochi_windows::toplevel::WindowId;
 use mochi_windows::{monitors, process};
 use tiles_core::way_back::{Saved, Was};
-use tiles_windows::hiding::Hiding;
+use tiles_windows::hiding::{self, Hiding};
 use tiles_windows::state;
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -225,9 +225,10 @@ fn put_back(mut windows: Vec<Was>) -> Vec<Was> {
             if !state::is_there(was) {
                 return false;
             }
-            let back = state::is_back(was, &screens);
+            let id = WindowId::from_raw(was.id);
+            let back = state::is_back(was, &screens) && hiding.is_back(id);
             if back {
-                state::unmark(was);
+                hiding::unmark(id);
             }
             !back
         });

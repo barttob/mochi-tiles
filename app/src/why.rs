@@ -13,6 +13,7 @@ use tiles_core::Id;
 use tiles_core::config::{Config, Treat, program};
 use tiles_core::why::{Facts, Reason};
 use tiles_core::world::World;
+use tiles_windows::desktops::Desktops;
 use tiles_windows::state;
 
 use crate::found::{self, as_if_started, examine, name};
@@ -26,6 +27,7 @@ pub struct Known<'a> {
     pub config: &'a Config,
     pub only: Option<&'a str>,
     pub world: &'a World,
+    pub desktops: &'a Desktops,
     pub reasons: &'a HashMap<Id, Reason>,
     /// What a tiled window got when it was asked to fill its tile.
     pub got: &'a dyn Fn(Id) -> Option<Rect>,
@@ -67,15 +69,23 @@ pub fn run(wanted: Option<&str>, config: impl FnOnce() -> Result<Config, String>
 
 fn would(config: &Config) -> Result<Fields, String> {
     let monitors = found::monitors();
-    let (world, found) = as_if_started(&monitors, config, memory::read(None).as_deref())?;
+    let desktops = Desktops::new();
+    let (world, found) = as_if_started(&monitors, config, memory::read(None).as_deref(), &desktops)?;
     let reasons = found.iter().flatten().map(|window| (window.id.raw(), window.reason)).collect();
     let covers = |id| {
         let window = WindowId::from_raw(id);
         let maximised = state::look(window).is_ok_and(|now| now.maximised);
         !maximised && mochi_windows::placement::frame(window).is_some_and(|place| covers_a_screen(&monitors, &place))
     };
-    let known =
-        Known { config, only: None, world: &world, reasons: &reasons, got: &|_| None, covers_a_screen: &covers };
+    let known = Known {
+        config,
+        only: None,
+        world: &world,
+        desktops: &desktops,
+        reasons: &reasons,
+        got: &|_| None,
+        covers_a_screen: &covers,
+    };
     Ok(answer(&known, None))
 }
 
@@ -116,7 +126,7 @@ pub fn answer(known: &Known, note: Option<&str>) -> Fields {
 }
 
 fn facts(known: &Known, window: WindowId) -> Facts {
-    let Known { config, only, world, reasons, .. } = *known;
+    let Known { config, only, world, desktops, reasons, .. } = *known;
     let id = window.raw();
     if state::look(window).is_ok_and(|now| now.minimised) {
         return Facts::Minimised;
@@ -125,7 +135,7 @@ fn facts(known: &Known, window: WindowId) -> Facts {
         return Facts::Hidden(workspace.name.clone());
     }
     if !world.in_sight(id) {
-        return match (examine(window, config, None), examine(window, config, only)) {
+        return match (examine(window, config, None, desktops), examine(window, config, only, desktops)) {
             (Some(_), None) => Facts::NotAsked,
             (_, Some(found)) if found.treat == Treat::Ignore => Facts::Ignored(found.reason),
             _ => Facts::NotOne,

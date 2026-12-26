@@ -49,6 +49,8 @@ Without `--only`, `start` tiles the windows of every program.
 A workspace belongs to a screen. There is one as soon as you go to it, and it is gone once you leave it empty. Alt+Tab and Mochi's taskbar find
 the windows of all of them, and go there. When a screen is unplugged its workspaces wait on the main one, and they go back with it. Quit and start again, and every window that is still open is in its place.
 
+Each virtual desktop of Windows has its own workspaces. A window that you show on all desktops is left alone.
+
 Snapping, by Windows or by Mochi's Snap, is for floating windows: a tile goes back to its place. Taken to another screen, it stays there.
 
 Should a window ever get lost, `mochi-tiles restore` puts back every one that Mochi Tiles has changed.

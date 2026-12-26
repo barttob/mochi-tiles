@@ -61,7 +61,8 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
 - Programs do not notice being cloaked, so they go on drawing: Edge at 180 frames a second.
 - **Never believe that a cloak is off without looking** (`is_cloaked`), above all of a window that was hidden with `SW_HIDE` too (0004).
 - A window's dialogs are cloaked with it. `SW_HIDE` leaves them standing.
-- `DWMWA_CLOAKED` is 2 for our cloak and for the one of another virtual desktop alike. Only the mark tells them apart.
+- `DWMWA_CLOAKED` is 2 for our cloak and for the one of another virtual desktop alike. Only the marks tell them apart
+  (`hiding::is_marked`). They are apart all the same: ours can be put on and taken off while another desktop is shown.
 
 ## Focus
 

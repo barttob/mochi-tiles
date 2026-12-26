@@ -49,10 +49,19 @@ pub type Colour = [u8; 3];
 pub struct Wanted {
     pub places: Vec<Place>,
     pub borders: Vec<(Id, Colour)>,
-    /// To be hidden, with the name of their workspace.
-    pub hidden: Vec<(Id, String)>,
+    pub hidden: Vec<Hide>,
     /// To come to the front once all that is done, for one that is hidden cannot; `Desktop` when there is no window.
     pub front: Option<Front>,
+}
+
+/// A window to be hidden.
+#[derive(Clone, Debug)]
+pub struct Hide {
+    pub id: Id,
+    /// The name of its workspace.
+    pub name: String,
+    /// It is on a virtual desktop that is not shown.
+    pub away: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,7 +105,7 @@ impl Mover {
             let _ = ready.send(Ok(()));
             // Dropping the way back at the end puts every window back.
             let (asked, coloured, showing) = (HashMap::new(), HashMap::new(), HashMap::new());
-            let (hiding, hidden, stubborn) = (Hiding::new(), HashSet::new(), HashSet::new());
+            let (hiding, hidden, stubborn) = (Hiding::new(), HashMap::new(), HashSet::new());
             Run { way_back, asked, coloured, hiding, hidden, showing, stubborn, news: tell, waker }.run(&jobs);
         };
         let thread = thread::Builder::new().name("tiles-mover".into()).spawn(run).map_err(|error| error.to_string())?;
@@ -148,8 +157,8 @@ struct Run {
     /// The windows whose border has a colour of ours.
     coloured: HashMap<Id, Colour>,
     hiding: Hiding,
-    /// The windows hidden here, also those that are on their way back.
-    hidden: HashSet<Id>,
+    /// The windows hidden here, also those that are on their way back, and whether their virtual desktop was not shown.
+    hidden: HashMap<Id, bool>,
     /// Those that did not come back at once: how often they are asked still, and when next.
     showing: HashMap<Id, (u8, Instant)>,
     /// Those that cannot be hidden.
@@ -213,11 +222,11 @@ impl Run {
     }
 
     /// Shows the windows that are hidden and not to be any more.
-    fn uncover(&mut self, hidden: &[(Id, String)]) {
-        let stays = |id: &Id| hidden.iter().any(|(other, _)| other == id);
+    fn uncover(&mut self, hidden: &[Hide]) {
+        let stays = |id: &Id| hidden.iter().any(|hide| hide.id == *id);
         self.stubborn.retain(stays);
         self.showing.retain(|id, _| !stays(id));
-        let back: Vec<Id> = self.hidden.iter().copied().filter(|id| !stays(id)).collect();
+        let back: Vec<Id> = self.hidden.keys().copied().filter(|id| !stays(id)).collect();
         back.into_iter().for_each(|id| self.show(id, SHOWS));
     }
 
@@ -238,23 +247,31 @@ impl Run {
         due.into_iter().for_each(|(id, tries)| self.show(id, tries));
     }
 
-    fn hide(&mut self, mut windows: Vec<(Id, String)>) {
-        windows.retain(|(id, _)| {
-            let is_done = self.hidden.contains(id) && !is_in_sight(WindowId::from_raw(*id));
-            !is_done && !self.stubborn.contains(id)
+    fn hide(&mut self, mut windows: Vec<Hide>) {
+        windows.retain(|Hide { id, name, away }| {
+            let window = WindowId::from_raw(*id);
+            let was_away = self.hidden.get_mut(id).filter(|_| !is_in_sight(window));
+            if let Some(was_away) = was_away {
+                // Hidden already, but its desktop came or went.
+                if was_away != away && self.hiding.mark(window, name, *away).is_ok() {
+                    *was_away = *away;
+                }
+                return false;
+            }
+            !self.stubborn.contains(id)
         });
         if windows.is_empty() {
             return;
         }
-        let ids: Vec<WindowId> = windows.iter().map(|(id, _)| WindowId::from_raw(*id)).collect();
+        let ids: Vec<WindowId> = windows.iter().map(|hide| WindowId::from_raw(hide.id)).collect();
         let taken = match self.way_back.take(&ids, Change::Any) {
             Ok(taken) => taken,
             Err(error) => return eprintln!("mochi-tiles: no window is hidden: {error}"),
         };
-        for (id, name) in windows {
+        for Hide { id, name, away } in windows {
             let window = WindowId::from_raw(id);
-            if taken.contains(&window) && self.hiding.hide(window, &name).is_ok() {
-                self.hidden.insert(id);
+            if taken.contains(&window) && self.hiding.hide(window, &name, away).is_ok() {
+                self.hidden.insert(id, away);
             } else {
                 self.stubborn.insert(id);
             }
