@@ -23,5 +23,8 @@ something is not listed here, Mochi Tiles does not do it.
 | `keeper.log` beside it: a line for each crash, with how many windows came back | to find out what went wrong |
 | `windows.broken` beside it, if `windows.state` was damaged | the same |
 
+`install` keeps the program in `%LOCALAPPDATA%\Programs\MochiTiles`, and tells Windows about it: the Start menu, the list of apps, your PATH, and what starts at sign-in if you want
+that. `uninstall` takes all of it back; with `--everything` also your settings and what is in the table above.
+
 Only `start` changes windows, and so writes these. The first one also writes `tiles.toml`, with every option in it and all switched off. `crash-test` keeps its own in the temporary folder and deletes them. Beyond that
 it writes only the pictures you ask for.

@@ -10,6 +10,7 @@ mod bar;
 mod crash_test;
 mod drag;
 mod found;
+mod install;
 mod memory;
 mod mover;
 mod overlay;
@@ -27,15 +28,32 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use args::Role;
+use install::Places;
+use tiles_windows::dialog;
 
 fn main() -> ExitCode {
     mochi_windows::system::attach_parent_console();
+    if is_setup() {
+        return match install::set_up() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                dialog::complain(&error);
+                ExitCode::FAILURE
+            }
+        };
+    }
     let role = match args::parse(std::env::args().skip(1)) {
         Ok(role) => role,
         Err(error) => {
             eprintln!("mochi-tiles: {error}\n\n{}", args::USAGE);
             return ExitCode::from(2);
         }
+    };
+    // From the Start menu, at sign-in and from Windows' list of apps there is nobody to read what is written.
+    let in_a_box = match role {
+        Role::Start { .. } => !dialog::has_output(),
+        Role::Uninstall { ask, .. } => ask,
+        _ => false,
     };
     let done = match role {
         Role::Plan(options) => settings::read(options.config.clone()).and_then(|config| plan::run(&options, &config)),
@@ -55,6 +73,22 @@ fn main() -> ExitCode {
             resident::quit().map(|ran| println!("{}", if ran { "every window is back" } else { "it does not run" }))
         }
         Role::Restore { state } => restore(state),
+        Role::Install { sign_in, place } => Places::new(place).and_then(|places| {
+            let ran = install::install(&places, sign_in)?;
+            println!(
+                "Mochi Tiles is installed{}",
+                if ran { ", and runs again" } else { "; `mochi-tiles start` starts it" }
+            );
+            Ok(())
+        }),
+        Role::Uninstall { ask: true, place, .. } => {
+            Places::new(place).and_then(|places| install::uninstall_asking(&places))
+        }
+        Role::Uninstall { everything, place, .. } => Places::new(place).and_then(|places| {
+            install::uninstall(&places, everything)?;
+            println!("Mochi Tiles is removed");
+            Ok(())
+        }),
         Role::CrashTest { runs } => crash_test::run(runs),
         Role::Keeper { watch, state } => way_back::keep(watch, &state),
         Role::Overlay => overlay::role(),
@@ -69,9 +103,18 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("mochi-tiles: {error}");
+            if in_a_box {
+                dialog::complain(&error);
+            }
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether this is the setup program, started with a double click. Browsers add a number to the name of a second one.
+fn is_setup() -> bool {
+    let name = std::env::current_exe().ok().and_then(|exe| Some(exe.file_stem()?.to_string_lossy().to_lowercase()));
+    std::env::args_os().len() == 1 && name.is_some_and(|name| name.starts_with("mochitilessetup"))
 }
 
 fn restore(state: Option<PathBuf>) -> Result<(), String> {

@@ -16,7 +16,7 @@ rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windo
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
 `quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`,
 and it follows `tiles.toml` while it runs;
-`why`, which says what decided about each window; workspaces, whose windows `mover.rs` hides; `run`, which has it do any command; `state` and `watch`; modes; dragging with Alt held; a scratchpad.
+`why`, which says what decided about each window; workspaces, whose windows `mover.rs` hides; `run`, which has it do any command; `state` and `watch`; modes; dragging with Alt held; a scratchpad; `install` and `uninstall`.
 Everything else is in the ROADMAP.
 
 ## Always give the windows back
@@ -103,6 +103,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p tiles-core -p tiles-windows -p mochi-tiles -p mochi-look
 cargo run --release -- crash-test                          # 100 ends by force, on windows it opens itself; one minute
+cargo run -- install --in <folder>                         # tries installing out, away from the real places; `uninstall` too
 scripts/sync-mochi.ps1 -From <checkout of Mochi>           # the shared code
 ```
 

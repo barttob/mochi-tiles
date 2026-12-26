@@ -27,6 +27,10 @@ Usage:
   mochi-tiles restore                      the same, also when it crashed or hangs
   mochi-tiles render                       draw every layout as PNG files, with sample windows
       --light  --scale <percent>  --out <folder>
+  mochi-tiles install                      install for this user, or update, and go on if it ran
+      --sign-in <on|off>                   whether it starts when you sign in; without it as before
+  mochi-tiles uninstall                    put every window back and remove it, but keep the settings
+      --everything                         the settings and what it remembers too
   mochi-tiles crash-test                   prove that windows come back, on windows it opens itself
       --runs <number>                      100 unless given
   mochi-tiles help";
@@ -61,6 +65,17 @@ pub enum Role {
     /// `state` is for the crash test, whose windows are written down in a file of its own.
     Restore {
         state: Option<PathBuf>,
+    },
+    /// `place` is for trying it out, with a folder for everything.
+    Install {
+        sign_in: Option<bool>,
+        place: Option<PathBuf>,
+    },
+    Uninstall {
+        everything: bool,
+        /// In a box, as from Windows' list of apps.
+        ask: bool,
+        place: Option<PathBuf>,
     },
     CrashTest {
         runs: u32,
@@ -109,6 +124,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
         "render" => Role::Render(Render { light: false, scale: 1.0, out: r"target\render".into() }),
         "check" => Role::Check { config: None },
         "restore" => Role::Restore { state: None },
+        "install" => Role::Install { sign_in: None, place: None },
+        "uninstall" => Role::Uninstall { everything: false, ask: false, place: None },
         "crash-test" => Role::CrashTest { runs: 100 },
         "keeper" => Role::Keeper { watch: 0, state: PathBuf::new() },
         "dummies" => Role::Dummies,
@@ -143,6 +160,16 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
                 render.scale = f32::from(percent.ok_or("--scale must be from 50 to 400")?) / 100.0;
             }
             (Role::Check { config: config @ None }, path) if !path.starts_with("--") => *config = Some(path.into()),
+            (Role::Install { sign_in, .. }, "--sign-in") => {
+                *sign_in = Some(match value()?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err("--sign-in is on or off".into()),
+                });
+            }
+            (Role::Install { place, .. } | Role::Uninstall { place, .. }, "--in") => *place = Some(value()?.into()),
+            (Role::Uninstall { everything, .. }, "--everything") => *everything = true,
+            (Role::Uninstall { ask, .. }, "--ask") => *ask = true,
             (Role::Restore { state }, "--state") => *state = Some(value()?.into()),
             (Role::CrashTest { runs }, "--runs") => {
                 *runs = value()?.parse().ok().filter(|runs| *runs > 0).ok_or("--runs must be a number from 1")?;
@@ -189,6 +216,8 @@ mod tests {
         let run = Role::Run { command: "window.focus left".into(), json: true };
         assert_eq!((read("run window.focus left --json"), read("run --json").is_err()), (Ok(run), true));
         assert_eq!((read("state --json"), read("watch --json").is_err()), (Ok(Role::State { json: true }), true));
+        let install = Role::Install { sign_in: Some(false), place: None };
+        assert_eq!((read("install --sign-in off"), read("install --sign-in").is_err()), (Ok(install), true));
         assert_eq!(read("restore"), Ok(Role::Restore { state: None }));
         assert_eq!(read("crash-test --runs 8"), Ok(Role::CrashTest { runs: 8 }));
         let keeper = Role::Keeper { watch: 42, state: "a.state".into() };

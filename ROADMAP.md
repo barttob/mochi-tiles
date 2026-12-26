@@ -114,9 +114,11 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] A list of rules for known troublemakers, in the program, that the user's rules come before
 
 ### Before others get it
-- [ ] Installer and uninstaller for one user, start at sign-in, signed updates after a click, local crash reports (from
-      `reference/tools/fresh/`, with this program's own names and **its own signing key**)
-- [ ] Uninstalling and updating put every window back first
+- [x] Installer and uninstaller for one user ([0029](docs/decisions/0029-install.md)); not in the real places yet
+- [ ] Start at sign-in: written, to be tried
+- [ ] Signed updates after a click, and local crash reports (from `reference/tools/fresh/`, with this program's own names and **its own
+      signing key**)
+- [x] Uninstalling and updating put every window back first
 - [ ] README with real pictures, and what to do when something goes wrong, `restore` first
 
 ## Phase 5: layouts

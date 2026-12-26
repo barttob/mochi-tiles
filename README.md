@@ -25,6 +25,18 @@ cargo run --release -- quit                                   # put every window
 
 Without `--only`, `start` tiles the windows of every program.
 
+### Install it
+
+```powershell
+cargo build --release
+target\release\mochi-tiles.exe install --sign-in on            # or off
+```
+
+It goes into your account only, without administrator rights: the Start menu has it then, and terminals and Mochi's Pop find `mochi-tiles`. Do the same again for a newer version. A copy of the program
+named `MochiTilesSetup.exe` installs with a double click.
+
+`mochi-tiles uninstall`, or Windows' list of apps, puts every window back and removes it. Your settings stay, unless you say `--everything`.
+
 | Shortcut | What it does |
 | --- | --- |
 | Alt+H, J, K, L | go to the window at the left, below, above, at the right, or on to the next screen |
