@@ -46,8 +46,9 @@ use crate::drag::{Drag, Hold};
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Front, Hide, Mover, MoverNews, Place, Wanted};
-use crate::overlay::{Bar as TabsBar, Overlay, Press};
+use crate::overlay::Overlay;
 use crate::shortcuts::{HELD, MODE, Shortcuts};
+use crate::tabs::{self, Press, Tabs};
 use crate::watch::Watcher;
 use crate::why::{self, Known};
 use crate::{crash, found, settings, view, way_back};
@@ -440,8 +441,8 @@ struct Run {
     hold: Option<Hold>,
     /// Shows where a tile would land, and what it shows; None while none is moved.
     landing: Option<(Overlay, Option<Rect>)>,
-    /// The tabs of groups, the theme they are drawn in, and what they showed last with the window in front.
-    tabs: Option<(Overlay, Theme, Vec<TabsBar>, Option<Id>)>,
+    /// The tabs of groups. None while there is no group.
+    tabs: Option<Tabs>,
     /// What is pressed on them.
     press: Sender<Press>,
     presses: Receiver<Press>,
@@ -1063,44 +1064,36 @@ impl Run {
         }
     }
 
-    /// Shows the tabs of the groups in sight. Without any there is no process that draws them.
+    /// Shows the tabs of the groups in sight.
     fn show_tabs(&mut self, window: Window) {
         let mut bars = if self.paused { Vec::new() } else { self.world.tabs() };
         let dragged = self.drag.as_ref().map(|drag| drag.id).or(self.heard.held.get());
         // What is dragged is not under its tabs.
         bars.retain(|bar| dragged != Some(bar.shown));
         *self.heard.tabbed.borrow_mut() = bars.iter().flat_map(|bar| bar.windows.iter().copied()).collect();
-        if bars.is_empty() {
+        // Kept while they are only out of sight: what draws them takes longer to make than they do.
+        if !self.world.has_groups() || bars.is_empty() && self.tabs.is_none() {
             self.tabs = None;
             return;
         }
         let tab = |id: Id| (id, (AppWindow::of(WindowId::from_raw(id)).title, self.world.is_urgent(id)));
-        let bar = |bar: tiles_core::world::Tabs| TabsBar {
+        let bar = |bar: tiles_core::world::Tabs| tabs::Bar {
             place: bar.place,
             scale: bar.scale,
             shown: bar.shown,
             tabs: bar.windows.into_iter().map(tab).collect(),
         };
-        let bars: Vec<TabsBar> = bars.into_iter().map(bar).collect();
+        let bars = bars.into_iter().map(bar).collect();
         let theme = self.theme.clone().unwrap_or_else(mochi_look::quick);
-        // One that comes to the front leaves its tabs where they were, so they are told of that too.
+        self.tabs = self.tabs.take().filter(|tabs| *tabs.theme() == theme);
+        let tabs = match self.tabs.take() {
+            Some(tabs) => Ok(tabs),
+            None => Tabs::new(theme, self.press.clone(), window.waker()),
+        };
         let front = toplevel::foreground().map(WindowId::raw);
-        match &mut self.tabs {
-            Some((_, old, shown, before)) if *old == theme && *shown == bars && *before == front => {}
-            Some((overlay, old, shown, before)) if *old == theme => {
-                overlay.bars(&bars);
-                (*shown, *before) = (bars, front);
-            }
-            tabs => {
-                let (press, waker) = (self.press.clone(), window.waker());
-                let pressed = move |what| {
-                    let _ = press.send(what);
-                    waker.wake();
-                };
-                let overlay = Overlay::tabs(&theme, pressed);
-                overlay.bars(&bars);
-                *tabs = Some((overlay, theme, bars, front));
-            }
+        match tabs.and_then(|mut tabs| tabs.show(bars, front).map(|()| tabs)) {
+            Ok(tabs) => self.tabs = Some(tabs),
+            Err(error) => eprintln!("mochi-tiles: showing the tabs of a group: {error}"),
         }
     }
 

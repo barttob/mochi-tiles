@@ -20,6 +20,7 @@ mod render;
 mod resident;
 mod settings;
 mod shortcuts;
+mod tabs;
 mod view;
 mod watch;
 mod way_back;

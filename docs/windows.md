@@ -127,7 +127,10 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
   graphics device leaves 20 MB behind (0023).
 - **Moving a window smoothly means asking its program to draw itself anew for each step**, and many cannot at 60 a second. Two ways to try
   in phase 6: `SetWindowPos` for each frame, only the place and not the size; or a live preview (`thumbnails`) that glides in an overlay
-  while the window itself jumps underneath. Off when `theme.motion` is false. If neither is good, no animation is better than a poor one.
+  while the window itself jumps underneath. **Measured** for the first, for 160 ms at 30 frames, with Paint, a page in Edge and windows of this program's own: moved without
+  changing size, every window was where it should be in every frame, and no program fell behind. Resized for each frame, a page in Edge kept up too; Paint was late in 2 to 17 of the 30 frames, and windows that had not been resized
+  before in nearly all of the first time. Whether what is in them looks right while they change was not measured: that takes eyes.
+  Off when `theme.motion` is false. If neither is good, no animation is better than a poor one.
 
 ## Testing
 

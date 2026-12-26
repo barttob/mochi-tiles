@@ -174,10 +174,13 @@ name = "tiles-windows"
 version = "0.1.0"
 dependencies = [
  "mochi-core",
+ "mochi-glaze",
+ "mochi-ui",
  "mochi-windows",
  "tiles-core",
  "windows",
  "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]

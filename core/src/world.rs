@@ -529,6 +529,11 @@ impl World {
         shown.flat_map(of).collect()
     }
 
+    /// Whether there is any group, in sight or not.
+    pub fn has_groups(&self) -> bool {
+        self.workspaces().any(|workspace| !workspace.groups.is_empty())
+    }
+
     /// The windows that share a tile with this one, itself among them.
     pub fn group_of(&self, id: Id) -> Option<&[Id]> {
         self.workspace_of(id)?.group_of(id)

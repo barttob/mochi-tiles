@@ -8,6 +8,7 @@ pub mod hiding;
 pub mod limits;
 pub mod mouse;
 pub mod moves;
+pub mod paint;
 pub mod screens;
 pub mod state;
 

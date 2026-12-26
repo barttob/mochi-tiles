@@ -11,7 +11,7 @@
 - A window too large for the tile of the group gets its own. One that floats, is sent elsewhere or is minimised leaves the group.
 - **The tabs are 28 DIP above the window**, in a window of their own behind it: whatever covers the window covers them, unlike the other overlays, which are above everything. They never take the keyboard. A click goes to a window, the
   wheel goes through them, a dot marks one that asks for attention.
-- **Another process draws them** (0023, 0025), and only while a group is in sight. It is told places and titles over its input, says on its output what was pressed, and keeps nothing.
+- (Until 0036) **Another process draws them** (0023, 0025), and only while a group is in sight. It is told places and titles over its input, says on its output what was pressed, and keeps nothing.
 
 ## Checked
 
@@ -20,6 +20,6 @@ restart, an end by force, another program opening windows into a group. The clic
 
 ## Limits
 
-- **The process that draws takes 51 to 58 MB** on the PC it was measured on, which is the graphics driver's, and no processor time at rest. With a group in sight that is more than the budget for memory at rest.
+- (Until 0036) **The process that draws takes 51 to 58 MB** on the PC it was measured on, which is the graphics driver's, and no processor time at rest. With a group in sight that is more than the budget for memory at rest.
 - A window that was minimised comes back into a tile of its own.
 - Tabs cannot be moved, and have no icons and no button to close.
