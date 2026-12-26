@@ -55,6 +55,8 @@ the windows of all of them, and go there. When a screen is unplugged its workspa
 
 Each virtual desktop of Windows has its own workspaces. A window that you show on all desktops is left alone.
 
+Drag a tile by its title and the place it would get lights up. Drag the edge between two tiles and both change.
+
 Snapping, by Windows or by Mochi's Snap, is for floating windows: a tile goes back to its place. Taken to another screen, it stays there.
 
 ### On Mochi's Bar

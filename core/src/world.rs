@@ -590,6 +590,13 @@ impl World {
         true
     }
 
+    /// Where a tiled window would be if it were let go at that point; None when it would go back.
+    pub fn landing(&self, id: Id, at: (i32, i32)) -> Option<Rect> {
+        let mut then = self.clone();
+        let lands = then.drop_at(id, at);
+        then.places().into_iter().find(|(other, _)| lands && *other == id).map(|(_, place)| place)
+    }
+
     /// Goes to the window in direction `dir`, or at the edge to the next screen that way. False when there is neither.
     pub fn focus_toward(&mut self, dir: Dir) -> bool {
         let (here, room) = self.here();
@@ -1118,6 +1125,8 @@ mod tests {
         let (one, two) = (at(&w, 1), at(&w, 2));
         let middle = |place: Rect| (place.x + place.width / 2, place.y + place.height / 2);
         assert!(!w.drop_at(1, middle(one)) && !w.drop_at(1, (9999, 0)), "its own tile, and no screen");
+        assert_eq!((w.landing(1, middle(two)), w.landing(1, middle(one))), (Some(two), None));
+        assert_eq!(at(&w, 1), one, "it is only asked");
         assert!(w.drop_at(1, middle(two)));
         assert_eq!((at(&w, 1), at(&w, 2)), (two, one));
         assert!(w.drop_at(1, (one.x + one.width / 2, one.bottom() - 5)));

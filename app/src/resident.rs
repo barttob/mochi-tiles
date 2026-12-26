@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use mochi_core::geometry::Rect;
 use mochi_core::json::Json;
+use mochi_core::keys::vk;
 use mochi_core::poke::{self, Answer, Fields};
 use mochi_core::snap::Dir;
 use mochi_glaze::{Palette, Theme};
@@ -39,7 +40,7 @@ use tiles_windows::{limits, state};
 
 use crate::ask::ask;
 use crate::bar::Bar;
-use crate::drag::Drag;
+use crate::drag::{Drag, Hold};
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Colour, Front, Hide, Mover, MoverNews, Place, Wanted};
@@ -66,6 +67,8 @@ const UNSETTLED: Duration = Duration::from_secs(3);
 /// How often a program may move its window out of its tile within `STRAY` before the window floats.
 const STRAYS: u8 = 2;
 const STRAY: Duration = Duration::from_secs(5);
+/// How often a window that the user drags is looked at on its way.
+const STEP: Duration = Duration::from_millis(15);
 /// How long after a window was snapped the windows to pick from may come.
 const PICKER: Duration = Duration::from_millis(700);
 /// How much one press makes a window larger, as a share of what it divides with the one beside it.
@@ -176,6 +179,8 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         mode: None,
         mouse: None,
         drag: None,
+        hold: None,
+        landing: None,
         look,
         looks,
         turned: false,
@@ -259,6 +264,10 @@ struct Heard {
     /// The window the user holds, or let go a moment ago.
     held: Cell<Option<Id>>,
     let_go: Cell<bool>,
+    /// This drag was not looked at yet.
+    just_held: Cell<bool>,
+    /// When it was last looked at on its way.
+    stepped: Cell<Option<Instant>>,
     /// Where the pointer was then.
     let_go_at: Cell<Option<(i32, i32)>>,
     /// Windows whose programs asked for attention, and those of the world that did so before: some ask twice a second.
@@ -310,10 +319,14 @@ impl Heard {
             MoveNews::Start(id) => {
                 heard.held.set(Some(id.raw()));
                 heard.let_go.set(false);
+                heard.just_held.set(true);
+                window.waker().wake();
             }
             MoveNews::End(id) => {
                 heard.let_go.set(true);
-                heard.let_go_at.set(placement::pointer());
+                // With Shift it goes to one of Snap's zones.
+                heard.let_go_at.set(placement::pointer().filter(|_| !window::key_down(vk::SHIFT)));
+                window.waker().wake();
                 heard.note_moved(window, id.raw());
             }
         });
@@ -321,6 +334,11 @@ impl Heard {
         let moves = LocationWatch::start(move |id| {
             if heard.known.borrow().contains(&id.raw()) {
                 heard.note_moved(window, id.raw());
+                let is_held = heard.held.get() == Some(id.raw()) && !heard.let_go.get();
+                if is_held && heard.stepped.get().is_none_or(|last| last.elapsed() >= STEP) {
+                    heard.stepped.set(Some(Instant::now()));
+                    window.waker().wake();
+                }
             }
         });
         Ok((tasks.map_err(|error| error.to_string())?, drags, moves))
@@ -374,6 +392,10 @@ struct Run {
     mouse: Option<Mouse>,
     /// The window that is.
     drag: Option<Drag>,
+    /// The tile that Windows moves or resizes for the user.
+    hold: Option<Hold>,
+    /// Shows where a tile would land, and what it shows; None while none is moved.
+    landing: Option<(Overlay, Option<Rect>)>,
     look: LookWatch,
     looks: Receiver<Theme>,
     /// The world's window in use is to come to the front with the next arrangement.
@@ -607,7 +629,7 @@ impl Run {
     }
 
     fn show_mode(&self, words: &[String; 3], screen: &Screen) -> Overlay {
-        Overlay::show(words, screen, &self.theme.clone().unwrap_or_else(mochi_look::quick))
+        Overlay::words(words, screen, &self.theme.clone().unwrap_or_else(mochi_look::quick))
     }
 
     /// Returns the name of the one that was on.
@@ -776,10 +798,67 @@ impl Run {
         ended
     }
 
+    /// Has the tiles beside a tile follow its edges while Windows resizes it for the user.
+    fn follow_hold(&mut self) {
+        if self.heard.just_held.take() {
+            self.hold = None;
+        }
+        let held = self.heard.held.get().filter(|id| self.world.in_sight(*id) && !self.world.is_floating(*id));
+        let held = held.filter(|id| !self.paused && !self.is_unsettled() && !self.world.is_fullscreen(*id));
+        let Some(id) = held else {
+            self.hold = None;
+            return;
+        };
+        let window = WindowId::from_raw(id);
+        let Some(now) = placement::frame(window) else { return };
+        // Taken to an edge of the screen, or by the button that maximises. That does not count for a tile.
+        if state::look(window).is_ok_and(|now| now.snapped || now.maximised) {
+            return;
+        }
+        if self.hold.as_ref().is_none_or(|hold| hold.id != id) {
+            let start = self.settled.get(&id).map_or(now, |(_, got)| *got);
+            self.hold = Some(Hold::new(id, start));
+        }
+        let pointer = placement::pointer().filter(|_| !window::key_down(vk::SHIFT));
+        // Once a window that was moved is let go, another size is not the user's: Snap put it into a zone.
+        let let_go = self.heard.let_go.get();
+        if let Some(hold) = self.hold.as_mut().filter(|hold| !let_go || !hold.moves()) {
+            hold.follow(&mut self.world, now, pointer);
+        }
+    }
+
+    /// Lights up where the tile that is moved would land.
+    fn show_landing(&mut self) {
+        let dragged = self.drag.as_ref().filter(|drag| drag.place.is_some()).map(|drag| drag.landing);
+        let held = self.hold.as_ref().filter(|hold| hold.moves() && !self.heard.let_go.get()).map(|hold| hold.landing);
+        let Some(place) = dragged.or(held) else {
+            self.landing = None;
+            return;
+        };
+        if self.landing.is_none() {
+            let screens = self.monitors.iter().map(|monitor| monitor.rect).reduce(|a, b| {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+            });
+            let theme = self.theme.clone().unwrap_or_else(mochi_look::quick);
+            self.landing = screens.map(|screens| (Overlay::landing(screens, &theme), None));
+        }
+        let scale = |place: &Rect| {
+            let on = self.monitors.iter().find(|monitor| monitor.rect.overlaps(place));
+            on.map_or(1.0, |monitor| monitor.scale())
+        };
+        if let Some((overlay, shown)) = self.landing.as_mut().filter(|(_, shown)| *shown != place) {
+            overlay.land(place.map(|place| (place, scale(&place))));
+            *shown = place;
+        }
+    }
+
     /// Takes in all that was heard, and arranges the windows once for it.
     fn catch_up(&mut self, window: Window) {
         self.follow_desktop();
         let let_go = self.follow_mouse();
+        self.follow_hold();
+        self.show_landing();
         loop {
             let changed = std::mem::take(&mut *self.heard.changed.borrow_mut());
             let news: Vec<MoverNews> = self.news.try_iter().collect();

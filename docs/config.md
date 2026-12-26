@@ -152,7 +152,8 @@ mochi-tiles watch | ForEach-Object {
 | `drag` | `true` | with `Mod` held, anywhere in a window: the left button moves it, the right one resizes it |
 
 Let go of a tile in the middle of another one and they change places; near one of its sides, and it gets that half. On another screen it is
-tiled there. Dragging a tile by its title does the same. Resizing moves the edges nearest to the pointer.
+tiled there. The place it would get lights up. Dragging a tile by its title does the same, and dragging an edge between two tiles resizes both, whatever `drag`
+is. Resizing moves the edges nearest to the pointer.
 
 A click with `Mod` held still goes to the program, but a drag does not. Set `drag = false` if you need that, for painting for example.
 

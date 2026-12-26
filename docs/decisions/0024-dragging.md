@@ -33,6 +33,6 @@ the hook sends goes through its thread's message loop now.
 ## Limits
 
 - What a program does with Alt and a drag is lost on tiled windows, such as picking a colour while painting.
-- Where a tile will land is not shown yet (ROADMAP), and nor is an arrow for resizing.
+- No arrow is shown for resizing.
 - Not tried: a person at a real mouse, swapped buttons, a touchpad, games in a window, programs that run as administrator in front.
 - Windows drops a hook that is too slow without saying so. This one does next to nothing, and starts anew with every pause.

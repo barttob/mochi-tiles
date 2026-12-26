@@ -13,6 +13,8 @@ pub struct Drag {
     pub id: Id,
     /// Where a tile is while it is moved: wherever the pointer takes it. None for any other window, whose place the world knows.
     pub place: Option<Rect>,
+    /// Where it would land if it were let go now.
+    pub landing: Option<Rect>,
     resizes: bool,
     from: At,
     /// Where the window was.
@@ -35,7 +37,7 @@ impl Drag {
             sides.into_iter().find_map(|side| Some((side, world.edge(id, side)?)))
         };
         let edges = if resizes { [across, down].into_iter().filter_map(edge).collect() } else { Vec::new() };
-        Self { id, place: None, resizes, from, start, edges }
+        Self { id, place: None, landing: None, resizes, from, start, edges }
     }
 
     /// The pointer is there now.
@@ -45,7 +47,10 @@ impl Drag {
         let floats = world.is_floating(self.id);
         match (self.resizes, floats) {
             (false, true) => drop(world.moved(self.id, moved)),
-            (false, false) => self.place = Some(moved),
+            (false, false) => {
+                self.place = Some(moved);
+                self.landing = world.landing(self.id, at);
+            }
             (true, true) => {
                 let smallest = world.smallest(self.id);
                 let least = (smallest.0.max(LEAST.0), smallest.1.max(LEAST.1));
@@ -63,9 +68,48 @@ impl Drag {
     /// The button is up. A tile goes to what it was let go over, or back.
     pub fn end(&mut self, world: &mut World, at: At) {
         self.follow(world, at);
+        self.landing = None;
         if self.place.take().is_some() {
             world.drop_at(self.id, at);
         }
+    }
+}
+
+/// A tile that the user drags by its title or by an edge, which Windows moves.
+pub struct Hold {
+    pub id: Id,
+    start: Rect,
+    /// The edges that were moved. They stay so in the world until the end, also when they go back.
+    edges: Vec<Dir>,
+    pub landing: Option<Rect>,
+}
+
+impl Hold {
+    /// `start` is where it was before.
+    pub fn new(id: Id, start: Rect) -> Self {
+        Self { id, start, edges: Vec::new(), landing: None }
+    }
+
+    /// True while it is moved, not resized.
+    pub fn moves(&self) -> bool {
+        self.edges.is_empty()
+    }
+
+    /// The window is at `now`. The tiles beside it follow its edges; without any, it would land at the pointer, if that is given.
+    pub fn follow(&mut self, world: &mut World, now: Rect, pointer: Option<At>) {
+        let differs = |a: i32, b: i32| (a - b).abs() > 2;
+        let resized = differs(now.width, self.start.width) || differs(now.height, self.start.height);
+        if resized {
+            for edge in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
+                if differs(side(&now, edge), side(&self.start, edge)) && !self.edges.contains(&edge) {
+                    self.edges.push(edge);
+                }
+            }
+        }
+        for edge in &self.edges {
+            world.set_edge(self.id, *edge, side(&now, *edge));
+        }
+        self.landing = pointer.filter(|_| self.moves()).and_then(|at| world.landing(self.id, at));
     }
 }
 
@@ -151,8 +195,27 @@ mod tests {
         assert_eq!((at(&world, 1).width, at(&world, 2).x), (1200, 1208));
         let mut drag = Drag::new(&world, 1, false, (100, 100), at(&world, 1));
         drag.follow(&mut world, (1600, 500));
+        assert_eq!(drag.landing, Some(at(&world, 2)));
         assert_eq!((drag.place, at(&world, 1).x), (Some(Rect::new(1500, 400, 1200, 1008)), 0), "its tile is kept");
         drag.end(&mut world, (1600, 500));
         assert_eq!((drag.place, at(&world, 1).x, at(&world, 2).x), (None, 1208, 0));
+    }
+
+    #[test]
+    fn tiles_follow_an_edge_that_windows_moves_and_go_back_with_it() {
+        let mut world = world();
+        world.open(1, "A", Rect::default(), false);
+        world.open(2, "A", Rect::default(), false);
+        let (one, two) = (at(&world, 1), at(&world, 2));
+        let mut hold = Hold::new(1, one);
+        hold.follow(&mut world, Rect { width: 700, ..one }, Some((700, 500)));
+        assert_eq!((hold.moves(), hold.landing, at(&world, 2).x), (false, None, 708));
+        hold.follow(&mut world, one, None);
+        assert_eq!((at(&world, 1), at(&world, 2)), (one, two), "Escape");
+        let mut hold = Hold::new(1, one);
+        hold.follow(&mut world, Rect { x: 900, y: 50, ..one }, Some((1500, 500)));
+        assert_eq!((hold.moves(), hold.landing, at(&world, 1)), (true, Some(two), one));
+        hold.follow(&mut world, Rect { x: 900, y: 50, ..one }, None);
+        assert_eq!(hold.landing, None);
     }
 }
