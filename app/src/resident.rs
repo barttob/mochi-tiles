@@ -621,8 +621,14 @@ impl Run {
             Command::Focus(dir) => {
                 // From another program's window, back to the tiles first.
                 let go_on = own.is_some() || front == state::desktop() || self.world.focused().is_none();
+                let hidden: Vec<Id> = self.world.hidden().map(|(id, _)| id).collect();
                 let went = !go_on || self.world.focus_toward(*dir);
-                self.bring_focused_to_front();
+                if self.world.focused().is_some_and(|id| hidden.contains(&id)) {
+                    // Once it is in view.
+                    self.turned = true;
+                } else {
+                    self.bring_focused_to_front();
+                }
                 if !went {
                     return Err("there is no window or screen that way".into());
                 }
@@ -642,6 +648,15 @@ impl Run {
                         Layout::Master if *more => "every window is a large one already".into(),
                         Layout::Master => "one large window is the least".into(),
                         _ => NO_MASTER.into(),
+                    });
+                }
+            }
+            Command::Columns(more) => {
+                if !self.world.change_columns(*more) {
+                    return Err(match self.world.current().workspace.layout {
+                        Layout::Scrolling if *more => "every column is in view already".into(),
+                        Layout::Scrolling => "one column is the least".into(),
+                        _ => "only the scrolling layout has columns; `layout.use scrolling` changes to it".into(),
                     });
                 }
             }
@@ -1052,9 +1067,8 @@ impl Run {
             && !self.turning
             && !self.is_unsettled()
             && toplevel::foreground().map(toplevel::root_owner) == Some(WindowId::from_raw(id))
-            && self.world.show_window(id)
         {
-            self.turn();
+            self.go_to_hidden(id);
         }
         let calling = std::mem::take(&mut *self.heard.calling.borrow_mut());
         calling.into_iter().for_each(|id| self.hear_call(id));
@@ -1088,7 +1102,7 @@ impl Run {
             return;
         }
         let on = match self.world.workspace_of(id) {
-            Some(_) if self.world.desks().iter().any(|desk| desk.shows(id)) => return,
+            Some(_) if !self.world.is_out_of_view(id) && self.world.desks().iter().any(|desk| desk.shows(id)) => return,
             Some(own) => format!("workspace {}", own.name),
             None => "another desktop".into(),
         };
@@ -1096,10 +1110,20 @@ impl Run {
         show(&format!("{} asks for attention on {on}", found::name(&exe)));
     }
 
+    /// Shows a window that is hidden with its workspace or out of view, and brings it to the front. False when it is neither.
+    fn go_to_hidden(&mut self, id: Id) -> bool {
+        let shown = self.world.current().workspace.name.clone();
+        let went = self.world.show_window(id);
+        if went && self.world.current().workspace.name != shown {
+            self.turn();
+        }
+        self.turned |= went;
+        went
+    }
+
     /// Goes to a window, wherever it is.
     fn bring(&mut self, id: Id) -> Result<(), String> {
-        if self.world.show_window(id) {
-            self.turn();
+        if self.go_to_hidden(id) {
         } else if self.world.in_sight(id) {
             self.world.focus(id);
             self.bring_focused_to_front();

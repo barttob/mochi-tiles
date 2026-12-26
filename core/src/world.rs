@@ -8,7 +8,7 @@ use mochi_core::snap::Dir;
 
 use crate::Id;
 use crate::config::{Anchor, Config, Gaps, LayoutConfig, Opening, Workspaces};
-use crate::layout::{Layout, Master, Room, Side, Smallest, beside};
+use crate::layout::{Layout, Master, Room, Side, Smallest, Strip, beside};
 use crate::tree::Axis;
 use crate::workspace::Workspace;
 
@@ -202,6 +202,10 @@ impl World {
             if was.side != master.side {
                 workspace.master.side = master.side;
             }
+            let columns = first_columns(&self.own, &self.layout, name);
+            if first_columns(&own, &old, name) != columns {
+                workspace.strip.columns = columns;
+            }
         }
         // Those that belong to another screen now go there.
         self.set_screens(self.desks.iter().map(|desk| desk.screen.clone()).collect());
@@ -231,9 +235,24 @@ impl World {
         self.workspace_of(id).is_some()
     }
 
-    /// Whether the window is on a workspace that is shown, and not minimised.
+    /// Whether the window can be seen: it is on a workspace that is shown, not minimised, and not in a column out of view.
     pub fn in_sight(&self, id: Id) -> bool {
         self.desks.iter().flat_map(Desk::in_sight).any(|workspace| workspace.recent().contains(&id))
+            && !self.is_out_of_view(id)
+    }
+
+    /// Whether the window is in a column of a shown workspace that is out of view.
+    pub fn is_out_of_view(&self, id: Id) -> bool {
+        self.out_of_view().any(|(other, _)| other == id)
+    }
+
+    fn out_of_view(&self) -> impl Iterator<Item = (Id, &str)> {
+        let shown = self.desks.iter().flat_map(|desk| desk.in_sight().map(move |workspace| (&desk.screen, workspace)));
+        shown.flat_map(|(screen, workspace)| {
+            let gaps = gaps_of(&self.own, &self.gaps, &workspace.name);
+            let out = workspace.out_of_view(&screen.room(workspace, gaps, &self.smallest));
+            out.into_iter().map(|id| (id, workspace.name.as_str()))
+        })
     }
 
     pub fn is_minimised(&self, id: Id) -> bool {
@@ -253,10 +272,12 @@ impl World {
         self.workspaces().find(|workspace| workspace.holds(id))
     }
 
-    /// The windows to be hidden with their workspace, by its name. Not the minimised ones, which are out of sight already.
+    /// The windows to be hidden, with their workspace or in a column out of view, and the name of their workspace. Not the minimised ones, which
+    /// are out of sight already.
     pub fn hidden(&self) -> impl Iterator<Item = (Id, &str)> {
         let hidden = self.desks.iter().flat_map(|desk| &desk.hidden);
-        hidden.flat_map(|workspace| workspace.recent().iter().map(|id| (*id, workspace.name.as_str())))
+        let hidden = hidden.flat_map(|workspace| workspace.recent().iter().map(|id| (*id, workspace.name.as_str())));
+        hidden.chain(self.out_of_view())
     }
 
     pub(crate) fn workspaces(&self) -> impl Iterator<Item = &Workspace> {
@@ -346,13 +367,17 @@ impl World {
         self.gather_pinned();
     }
 
-    /// Shows the workspace of a window that is on a hidden one. False when it is on none.
+    /// Shows a window that is on a hidden workspace or in a column out of view, and goes there. False when it is neither.
     pub fn show_window(&mut self, id: Id) -> bool {
+        if self.is_out_of_view(id) {
+            self.go_to(id);
+            return true;
+        }
         let hidden = |workspace: &&Workspace| workspace.recent().contains(&id);
         let name = self.desks.iter().flat_map(|desk| &desk.hidden).find(hidden).map(|workspace| workspace.name.clone());
         let Some(name) = name else { return false };
         self.bring(&name);
-        self.focus(id);
+        self.go_to(id);
         true
     }
 
@@ -421,7 +446,8 @@ impl World {
     pub(crate) fn new_workspace(&self, name: String, screens: usize) -> Workspace {
         let layout = first_layout(&self.own, &self.layout, &name);
         let master = first_master(&self.own, &self.layout, &name);
-        let mut made = Workspace::new(name, layout, master);
+        let strip = Strip::new(first_columns(&self.own, &self.layout, &name));
+        let mut made = Workspace::new(name, layout, master, strip);
         made.kept = is_kept(&self.own, &made.name);
         made.scratch = self.scratchpads.contains(&made.name);
         made.waits = own_screen(&self.own, &made.name).is_some_and(|at| at >= screens);
@@ -471,12 +497,14 @@ impl World {
 
     /// The tiled windows in sight that have neither gaps nor a border, since nothing beside them has to be told apart.
     pub fn bare(&self) -> Vec<Id> {
-        let of = |workspace: &Workspace| {
-            let bare = !workspace.scratch && !gaps_of(&self.own, &self.gaps, &workspace.name).alone;
-            let windows = (bare && workspace.layout.shows_one(&workspace.tiled)).then(|| workspace.tiled.windows());
-            windows.unwrap_or_default()
+        let of = |(screen, workspace): (&Screen, &Workspace)| {
+            let room = screen.room(workspace, gaps_of(&self.own, &self.gaps, &workspace.name), &self.smallest);
+            let places = workspace.places(&room);
+            let bare = room.alone.is_some() && workspace.layout.shows_one(&places);
+            places.into_iter().filter(|_| bare).map(|(id, _)| id).collect::<Vec<_>>()
         };
-        self.desks.iter().flat_map(Desk::in_sight).flat_map(of).collect()
+        let shown = self.desks.iter().flat_map(|desk| desk.in_sight().map(move |workspace| (&desk.screen, workspace)));
+        shown.flat_map(of).collect()
     }
 
     /// The screens Windows has now, in the order of their numbers. The workspaces of one that is gone go to the main one and come back
@@ -753,9 +781,13 @@ impl World {
 
     /// Windows says that `id` has the keyboard. Unknown, minimised and hidden windows change nothing.
     pub fn focus(&mut self, id: Id) {
-        if !self.in_sight(id) {
-            return;
+        if self.in_sight(id) {
+            self.go_to(id);
         }
+    }
+
+    /// Goes to a window of a workspace that is shown.
+    fn go_to(&mut self, id: Id) {
         if let Some(at) = self.desks.iter().position(|desk| desk.shows(id)) {
             self.current = at;
             if !self.desks[at].workspace.holds(id) {
@@ -990,6 +1022,11 @@ impl World {
         self.here().0.change_masters(more)
     }
 
+    /// Shows one more column of the scrolling layout, or one less. False in another layout, and when nothing would change.
+    pub fn change_columns(&mut self, more: bool) -> bool {
+        self.here().0.change_columns(more)
+    }
+
     /// Puts the large windows of the master layout there. False in another layout.
     pub fn set_side(&mut self, side: Side) -> bool {
         let here = self.here().0;
@@ -1078,6 +1115,10 @@ pub(crate) fn first_master(own: &Workspaces, everywhere: &LayoutConfig, name: &s
         count: *own.and_then(|own| own.masters.as_ref()).unwrap_or(&everywhere.masters).get_ref(),
         side: own.and_then(|own| own.side).unwrap_or(everywhere.side),
     }
+}
+
+pub(crate) fn first_columns(own: &Workspaces, everywhere: &LayoutConfig, name: &str) -> usize {
+    *own.get(name).and_then(|own| own.columns.as_ref()).unwrap_or(&everywhere.columns).get_ref()
 }
 
 fn is_kept(own: &Workspaces, name: &str) -> bool {
@@ -1343,7 +1384,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(39);
+                let what = random.below(41);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -1390,7 +1431,7 @@ mod tests {
                     12 => w.toggle_fullscreen(),
                     13 => drop(w.grow([Axis::Across, Axis::Down][random.below(2)], 0.05)),
                     14 => drop(w.turn()),
-                    15 => w.set_layout(Layout::ALL[random.below(3)]),
+                    15 => w.set_layout(Layout::ALL[random.below(4)]),
                     16 => drop(w.moved(some, Rect::new(random.below(5000) as i32 - 1400, 300, 500, 400))),
                     18 => w.set_fullscreen(some, random.below(2) == 0),
                     19 => w.float(some, Rect::new(300, 300, 500, 400)),
@@ -1450,6 +1491,15 @@ mod tests {
                         assert!(w.set_side(SIDES[random.below(5)]));
                     }
                     38 => drop(w.change_masters(random.below(3) > 0)),
+                    39 => {
+                        w.set_layout(Layout::Scrolling);
+                        w.change_columns(random.below(3) > 0);
+                    }
+                    40 => {
+                        let hidden: Vec<Id> = w.hidden().map(|(id, _)| id).collect();
+                        assert_eq!(w.show_window(some), hidden.contains(&some), "{told}");
+                        assert!(!hidden.contains(&some) || w.in_sight(some) && w.focused() == Some(some), "{told}");
+                    }
                     30 => {
                         let there = w.edge(some, dir);
                         assert_eq!(w.set_edge(some, dir, random.below(5000) as i32 - 1500), there.is_some(), "{told}");

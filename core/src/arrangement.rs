@@ -14,7 +14,7 @@ use crate::layout::{Layout, MASTERS, Side};
 use crate::tree::{Axis, Node, RATIO, Tree};
 use crate::why::Reason;
 use crate::workspace::{Away, Workspace};
-use crate::world::{Desk, Screen, World, first_layout, first_master, own_screen};
+use crate::world::{Desk, Screen, World, first_columns, first_layout, first_master, own_screen};
 
 const HEADER: &str = "mochi-tiles-arrangement 2";
 /// No tree of windows is this deep, but a damaged file could be.
@@ -100,6 +100,9 @@ fn write_workspace(world: &World, workspace: &Workspace, text: &mut String) {
     if master.side != first.side {
         let _ = write!(text, " side={}", master.side.name());
     }
+    if workspace.strip.columns != first_columns(&world.own, &world.layout, &workspace.name) {
+        let _ = write!(text, " columns={}", workspace.strip.columns);
+    }
     if let Some(screen) = own_screen(&world.own, &workspace.name) {
         let _ = write!(text, " screen={screen}");
     }
@@ -114,6 +117,12 @@ fn write_workspace(world: &World, workspace: &Workspace, text: &mut String) {
         text.push_str("tiles");
         write_node(root, text);
         text.push('\n');
+    }
+    if workspace.strip.start > 0 {
+        let _ = writeln!(text, "scrolled {}", workspace.strip.start);
+    }
+    for (id, width) in &workspace.strip.widths {
+        let _ = writeln!(text, "wide {id} {width}");
     }
     for (id, place) in &workspace.floating {
         let _ = writeln!(text, "floats {id} {}", numbers(*place));
@@ -272,6 +281,7 @@ fn begin(world: &mut World, mut words: SplitWhitespace) -> Option<Workspace> {
             Some(("layout", name)) => workspace.layout = Layout::parse(name)?,
             Some(("master", share)) => workspace.master.share = share.parse().ok()?,
             Some(("masters", count)) => workspace.master.count = count.parse().ok()?,
+            Some(("columns", count)) => workspace.strip.columns = count.parse().ok()?,
             Some(("side", name)) => workspace.master.side = Side::parse(name)?,
             Some(("screen", number)) => screen = Some(number.parse().ok()?),
             None if word == "waits" => workspace.waits = true,
@@ -290,6 +300,8 @@ fn begin(world: &mut World, mut words: SplitWhitespace) -> Option<Workspace> {
 fn fill(workspace: &mut Workspace, what: &str, words: &mut SplitWhitespace) -> Option<()> {
     match what {
         "tiles" => workspace.tiled = Tree { root: Some(node(words, 0)?) },
+        "scrolled" => workspace.strip.start = number(words)?,
+        "wide" => workspace.strip.set_width(number(words)?, number(words)?),
         "floats" => workspace.floating.push((number(words)?, rect(words)?)),
         "minimised" => {
             let id = number(words)?;
@@ -337,6 +349,8 @@ fn is_sound(world: &World) -> bool {
                 && names.insert(&workspace.name)
                 && RATIO.contains(&workspace.master.share)
                 && (1..=MASTERS).contains(&workspace.master.count)
+                && (1..=MASTERS).contains(&workspace.strip.columns)
+                && workspace.strip.widths.iter().all(|(_, width)| (0.001..=1000.0).contains(width))
                 && placed == recent
                 && workspace.all().all(|id| ids.insert(id))
                 && workspace.fullscreen.is_none_or(|id| recent.binary_search(&id).is_ok())
@@ -373,6 +387,12 @@ mod tests {
         w.grow(Axis::Across, 0.1);
         assert!(w.set_side(Side::Bottom) && w.change_masters(true));
         w.toggle_fullscreen();
+        w.show("chat");
+        for id in 10..=13 {
+            w.open(id, "B", tile, false);
+        }
+        w.set_layout(Layout::Scrolling);
+        assert!(w.change_columns(true) && w.grow(Axis::Across, 0.1) && w.is_out_of_view(10));
         w.show("2");
         w
     }
@@ -429,7 +449,7 @@ mod tests {
         w.set_screens(two());
         // 1 and 7 are gone, 2 was minimised, 5 was restored.
         w.keep(|id| (id != 1 && id != 7).then_some(id == 2));
-        assert_eq!(w.all().collect::<HashSet<_>>(), HashSet::from([2, 3, 4, 5, 6]));
+        assert_eq!(w.all().collect::<HashSet<_>>(), HashSet::from([2, 3, 4, 5, 6, 10, 11, 12, 13]));
         assert!(w.is_minimised(2) && w.in_sight(5) && !w.in_sight(6));
         assert_eq!(w.places().iter().find(|(id, _)| *id == 3).unwrap().1.width, 3424, "it has the screen for itself");
         w.keep(|id| (id != 6).then_some(false));
@@ -462,6 +482,8 @@ mod tests {
             ("minimised 5", "minimised 6"),
             ("tile\n", "tile by-magic\n"),
             ("masters=2", "masters=0"),
+            ("columns=3", "columns=10"),
+            ("wide 13 ", "wide 13 -"),
             ("side=bottom", "side=under"),
         ] {
             assert!(text.contains(from), "{from} in {text}");

@@ -31,6 +31,7 @@ pub fn status(
                 ("floating", Json::Bool(workspace.is_floating(id))),
                 ("fullscreen", Json::Bool(workspace.fullscreen() == Some(id))),
                 ("minimised", Json::Bool(workspace.is_minimised(id))),
+                ("scrolled", Json::Bool(world.is_out_of_view(id))),
                 ("pinned", Json::Bool(world.is_pinned(id))),
                 ("urgent", Json::Bool(world.is_urgent(id))),
             ])
@@ -90,6 +91,7 @@ pub fn plain(fields: &Fields) -> String {
                 ("floating", "floats"),
                 ("fullscreen", "has the whole screen"),
                 ("minimised", "minimised"),
+                ("scrolled", "scrolled out of view"),
                 ("pinned", "pinned"),
                 ("urgent", "asks for attention"),
             ];

@@ -11,7 +11,7 @@ What a change does to the windows that are open:
 - A window is tiled, floats or is let go only if the rules now say something else about it than before. One that you made float stays so
   when you change something else.
 - One that is to be ignored goes back to where it was before it was tiled.
-- Another `default` layout, `master`, `masters` or `side` is for every screen. What you chose with a shortcut stays while the settings say the same.
+- Another `default` layout, `master`, `masters`, `side` or `columns` is for every screen. What you chose with a shortcut stays while the settings say the same.
 - A workspace whose `screen` you change goes there, and you go along if it is the one in use.
 
 Colours, corners and motion are not here: they are Mochi Shell's `[glaze]`, in `%APPDATA%\MochiShell\mochi.toml` or Mochi Tune.
@@ -37,8 +37,9 @@ command is taken from the default that had it. Several for one command have comm
 | `window.fullscreen` | Mod+F | the whole screen but for the taskbar and Mochi's Bar, or back |
 | `window.close` | Mod+Q | closes it, as its own button does |
 | `layout.turn` | Mod+T | the window and the one beside it go above each other, or back |
-| `layout.next` | Mod+M | the next layout: dwindle, master, monocle |
-| `layout.use dwindle` (`master`, `monocle`) | none | that layout |
+| `layout.next` | Mod+M | the next layout: dwindle, master, monocle, scrolling |
+| `layout.use dwindle` (`master`, `monocle`, `scrolling`) | none | that layout |
+| `layout.columns more` (`fewer`) | none | one more column of the scrolling layout in view, or one less |
 | `layout.masters more` (`fewer`) | none | one more large window in the master layout, or one less |
 | `layout.side centre` (`left`, `right`, `top`, `bottom`) | none | where the large windows of the master layout are |
 | `workspace.show 1` (or any name) | Mod+1 to 9 | goes to that workspace, on the screen it belongs to; there is one as soon as you go to it, and it is gone once you leave it empty |
@@ -137,16 +138,20 @@ mochi-tiles watch | ForEach-Object {
 | `shown`, `in_use` | each screen shows one, and one of those is in use |
 | `scratchpad` | it drops in over others |
 | `urgent` | one of its windows asks for attention |
-| `windows` | the one used last first, minimised ones at the end; each with `id`, `program`, `floating`, `fullscreen`, `minimised`, `pinned` and `urgent` |
+| `windows` | the one used last first, minimised ones at the end; each with `id`, `program`, `floating`, `fullscreen`, `minimised`, `scrolled` (in a column out of view), `pinned` and `urgent` |
 
 ## [layout]
 
 | Option | Default | Values |
 | --- | --- | --- |
-| `default` | `"dwindle"` | `dwindle`, `master` or `monocle` |
+| `default` | `"dwindle"` | `dwindle`, `master`, `monocle` or `scrolling` |
 | `master` | `55` | 10 to 90: the large windows' share of the width in the master layout, percent; at the top or the bottom, of the height |
 | `masters` | `1` | 1 to 9: how many of the first windows are large in the master layout |
 | `side` | `"left"` | where they are: `left`, `right`, `top`, `bottom` or `centre`, with the others at both sides |
+| `columns` | `2` | 1 to 9: how many columns of the scrolling layout are in view |
+
+In the scrolling layout each window has a column, and those that do not fit are hidden at the left and the right. Go there with `window.focus left` and `right`, or by Alt+Tab. A window opens at the right of the one
+used last.
 
 For a very wide screen, with an upright one beside it:
 
@@ -191,8 +196,9 @@ everywhere.
 | Option | Default | What it does |
 | --- | --- | --- |
 | `screen` | the one in use | the screen it belongs to: 1 is the main one, the others follow from left to right. `mochi-tiles plan` shows the numbers |
-| `layout` | `default` of `[layout]` | the layout it begins with: `dwindle`, `master` or `monocle` |
+| `layout` | `default` of `[layout]` | the layout it begins with: `dwindle`, `master`, `monocle` or `scrolling` |
 | `masters`, `side` | those of `[layout]` | the large windows of its master layout |
+| `columns` | that of `[layout]` | the columns in view of its scrolling layout |
 | `gaps` | `[gaps]` | `{ inner = 0, outer = 0, alone = false }`, or only some of them |
 | `keep` | `false` | `true`: it is there from the start and stays without a window, on the main screen if `screen` is not given |
 

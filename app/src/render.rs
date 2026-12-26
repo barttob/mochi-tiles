@@ -6,7 +6,7 @@ use mochi_ui::{DrawOp, RectF};
 use mochi_windows::paint::{TextMeasurer, render_png};
 use tiles_core::Id;
 use tiles_core::config::Config;
-use tiles_core::layout::{Layout, Master, Room, Side, Smallest};
+use tiles_core::layout::{Layout, Master, Room, Side, Smallest, Strip};
 use tiles_core::workspace::Workspace;
 
 use crate::args::Render;
@@ -26,7 +26,7 @@ pub fn run(options: &Render) -> Result<(), String> {
     let smallest = Smallest::new();
     let room = Room { area, alone: None, gap: GAP, floor: (0, 0), smallest: &smallest };
     let draw = |name: String, layout: Layout, master: Master, count: usize| -> Result<(), String> {
-        let mut workspace = Workspace::new("1", layout, master);
+        let mut workspace = Workspace::new("1", layout, master, Strip::default());
         (0..count).for_each(|id| workspace.open(id as Id, None));
         let mut tiles: Vec<Tile> = Vec::new();
         for (id, rect) in workspace.places(&room) {

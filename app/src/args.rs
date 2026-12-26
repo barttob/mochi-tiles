@@ -11,7 +11,7 @@ Usage:
       --config <file>                      settings other than %APPDATA%\\MochiTiles\\tiles.toml
   mochi-tiles quit                         put every window back and end
   mochi-tiles plan                         say where the open windows would go; moves nothing
-      --layout <dwindle|master|monocle>    another layout than the settings'
+      --layout <name>                      dwindle, master, monocle or scrolling, not the settings'
       --picture <file.png>                 draw the main screen's plan too
       --config <file>                      settings other than %APPDATA%\\MochiTiles\\tiles.toml
   mochi-tiles why [program]                say what decided about each open window, the one in front first

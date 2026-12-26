@@ -4,7 +4,7 @@ use mochi_core::geometry::Rect;
 use mochi_core::snap::Dir;
 
 use crate::Id;
-use crate::layout::{Layout, MASTERS, Master, Room, beside};
+use crate::layout::{Layout, MASTERS, Master, Room, Strip, beside};
 use crate::tree::{Axis, RATIO, Tree};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -12,6 +12,7 @@ pub struct Workspace {
     pub name: String,
     pub layout: Layout,
     pub master: Master,
+    pub strip: Strip,
     /// It is there also without a window.
     pub kept: bool,
     /// The screen its settings want was not there yet; it goes there as soon as it is.
@@ -41,11 +42,12 @@ pub(crate) struct Away {
 }
 
 impl Workspace {
-    pub fn new(name: impl Into<String>, layout: Layout, master: Master) -> Self {
+    pub fn new(name: impl Into<String>, layout: Layout, master: Master, strip: Strip) -> Self {
         Self {
             name: name.into(),
             layout,
             master,
+            strip,
             kept: false,
             waits: false,
             scratch: false,
@@ -127,10 +129,15 @@ impl Workspace {
     /// in use then.
     pub fn close(&mut self, id: Id) -> Option<Rect> {
         let float = self.floats(id).or_else(|| self.minimised.iter().find(|(other, _)| *other == id)?.1);
+        if self.tiled.windows().iter().take(self.strip.start).any(|other| *other == id) {
+            // The columns in view stay there.
+            self.strip.start -= 1;
+        }
         self.tiled.remove(id);
         self.floating.retain(|(other, _)| *other != id);
         self.minimised.retain(|(other, _)| *other != id);
         self.recent.retain(|other| *other != id);
+        self.strip.widths.retain(|(other, _)| *other != id);
         self.fullscreen = self.fullscreen.filter(|other| *other != id);
         self.keep_in_sight();
         float
@@ -152,10 +159,12 @@ impl Workspace {
         }
     }
 
-    /// A tiled window in use would be behind another one that has the whole screen, so that one gives it up.
+    /// Has the scrolling layout come to the tiled window used last. And a tiled window in use would be behind another one that has the whole
+    /// screen, so that one gives it up.
     pub(crate) fn keep_in_sight(&mut self) {
         let hidden = |other: &Id| self.focused().is_some_and(|own| own != *other && self.tiled.contains(own));
         self.fullscreen = self.fullscreen.filter(|other| !hidden(other));
+        self.strip.follow(&self.tiled.windows(), self.last_tiled());
     }
 
     /// Whether every tiled window gets the size it needs.
@@ -192,8 +201,8 @@ impl Workspace {
         } else if self.floats(id).is_some() {
             self.floating.retain(|(other, _)| *other != id);
             self.tiled.insert(id, self.last_tiled());
-            self.keep_in_sight();
         }
+        self.keep_in_sight();
     }
 
     /// Gives a window in sight the whole screen, or takes it back. One that would hide the tiled window in use does not get
@@ -210,6 +219,7 @@ impl Workspace {
         if self.tiled.contains(id) {
             self.tiled.remove(id);
             self.floating.push((id, place));
+            self.keep_in_sight();
         }
         self.moved(id, place);
     }
@@ -223,7 +233,7 @@ impl Workspace {
 
     /// Where the tiled windows go, pixels.
     pub fn places(&self, room: &Room) -> Vec<(Id, Rect)> {
-        self.layout.places(&self.tiled, room, &self.master)
+        self.layout.places(&self.tiled, room, &self.master, &self.strip)
     }
 
     /// Where every window in sight goes: the tiled ones in `room`, the one with the whole screen in `whole`, and the
@@ -245,8 +255,11 @@ impl Workspace {
         if !self.tiled.contains(own) {
             return self.last_tiled();
         }
-        if self.layout != Layout::Monocle {
-            return beside(&self.places(room), own, dir, &self.recent);
+        match self.layout {
+            Layout::Monocle => {}
+            // The next column may be out of view. There is nothing above or below.
+            Layout::Scrolling if matches!(dir, Dir::Left | Dir::Right) => {}
+            _ => return beside(&self.places(room), own, dir, &self.recent),
         }
         let order = self.tiled.windows();
         let at = order.iter().position(|id| *id == own)?;
@@ -259,6 +272,7 @@ impl Workspace {
         let own = self.focused().filter(|own| self.tiled.contains(*own));
         let (Some(own), Some(other)) = (own, self.toward(dir, room)) else { return false };
         self.tiled.swap(own, other);
+        self.keep_in_sight();
         true
     }
 
@@ -277,6 +291,7 @@ impl Workspace {
                 self.set_share(self.true_share(free, room) + if is_large { by } else { -by }, room);
                 true
             }
+            Layout::Scrolling => axis == Axis::Across && self.strip.grow(own, by, &self.tiled.windows(), room),
             Layout::Monocle => false,
         }
     }
@@ -309,6 +324,28 @@ impl Workspace {
         may
     }
 
+    /// Shows one more column of the scrolling layout, or one less. False when nothing would change.
+    pub fn change_columns(&mut self, more: bool) -> bool {
+        let count = self.tiled.windows().len();
+        let is = self.strip.columns.min(count.max(1));
+        let new = if more { is + 1 } else { is - 1 };
+        let may = self.layout == Layout::Scrolling && (1..=count.min(MASTERS)).contains(&new);
+        if may {
+            self.strip.columns = new;
+            self.keep_in_sight();
+        }
+        may
+    }
+
+    /// The tiled windows that the scrolling layout has no place for now.
+    pub fn out_of_view(&self, room: &Room) -> Vec<Id> {
+        if self.layout != Layout::Scrolling {
+            return Vec::new();
+        }
+        let seen = self.places(room);
+        self.tiled.windows().into_iter().filter(|id| !seen.iter().any(|(other, _)| other == id)).collect()
+    }
+
     /// Has the edge of a tiled window on that side be at `at`, pixels, as far as the others can get smaller. False when nothing
     /// is beyond that edge to share with.
     pub fn set_edge(&mut self, id: Id, side: Dir, at: i32, room: &Room) -> bool {
@@ -320,6 +357,7 @@ impl Workspace {
                 let share = nth.and_then(|nth| self.master.share_at(nth, order.len(), side, at, room));
                 share.inspect(|share| self.set_share(*share, room)).is_some()
             }
+            Layout::Scrolling => self.strip.set_edge(id, side, at, &self.tiled.windows(), room),
             Layout::Monocle => false,
         }
     }
@@ -335,6 +373,7 @@ impl Workspace {
         let Some((other, place)) = other.filter(|_| self.tiled.contains(id) && !on_own) else { return false };
         if self.layout != Layout::Dwindle || side_of(*place, (x, y)).is_none() {
             self.tiled.swap(id, *other);
+            self.keep_in_sight();
             return true;
         }
         self.put_beside(id, *other, *place, (x, y), room)
@@ -437,7 +476,7 @@ mod tests {
     }
 
     fn with(count: Id) -> Workspace {
-        let mut workspace = Workspace::new("1", Layout::Dwindle, Master::default());
+        let mut workspace = Workspace::new("1", Layout::Dwindle, Master::default(), Strip::default());
         (1..=count).for_each(|id| workspace.open(id, None));
         workspace
     }
@@ -543,6 +582,35 @@ mod tests {
         assert!(w.change_masters(false) && !w.change_masters(false), "of two windows only one can be less");
         w.layout = Layout::Dwindle;
         assert!(!w.change_masters(true));
+    }
+
+    #[test]
+    fn scrolling_goes_through_columns_that_are_out_of_view() {
+        let none = Smallest::new();
+        let room = room(&none);
+        let mut w = with(5);
+        w.layout = Layout::Scrolling;
+        let seen = |w: &Workspace| w.places(&room).iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!((seen(&w), w.out_of_view(&room)), (vec![4, 5], vec![1, 2, 3]));
+        assert_eq!((w.toward(Dir::Right, &room), w.toward(Dir::Up, &room)), (None, None), "the next screen's turn");
+        for id in [4, 3, 2] {
+            assert_eq!(w.toward(Dir::Left, &room), Some(id));
+            w.focus(id);
+        }
+        assert_eq!(seen(&w), [2, 3]);
+        assert!(w.shift(Dir::Left, &room) && seen(&w) == [2, 1], "it goes along with its window");
+        assert!(w.change_columns(true) && seen(&w) == [2, 1, 3]);
+        w.focus(5);
+        assert_eq!(seen(&w), [3, 4, 5]);
+        w.close(1);
+        assert_eq!(seen(&w), [3, 4, 5], "one that closes out of view moves nothing");
+        w.open(6, Some(Rect::new(0, 0, 300, 200)));
+        w.toggle_floating(6, &room);
+        assert_eq!(seen(&w), [4, 5, 6], "it opens beside the one used last");
+        w.minimise(6);
+        assert_eq!((seen(&w), w.focused()), (vec![3, 4, 5], Some(5)));
+        assert!(w.fits(&room) && w.change_columns(false) && w.change_columns(false) && !w.change_columns(false));
+        assert_eq!(w.places(&room), [(5, AREA)]);
     }
 
     #[test]

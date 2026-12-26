@@ -7,7 +7,7 @@ use mochi_core::snap::Dir;
 use serde::Deserialize;
 
 use crate::Id;
-use crate::tree::{Axis, Tree, share};
+use crate::tree::{Axis, RATIO, Tree, share};
 
 /// The smallest width and height windows take, pixels. Those that are not in it take any.
 pub type Smallest = HashMap<Id, (i32, i32)>;
@@ -43,16 +43,19 @@ pub enum Layout {
     Master,
     /// Every window as large as the screen, the one in use in front.
     Monocle,
+    /// Columns beside each other, more than the screen shows, as `Strip` says.
+    Scrolling,
 }
 
 impl Layout {
-    pub const ALL: [Self; 3] = [Self::Dwindle, Self::Master, Self::Monocle];
+    pub const ALL: [Self; 4] = [Self::Dwindle, Self::Master, Self::Monocle, Self::Scrolling];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Dwindle => "dwindle",
             Self::Master => "master",
             Self::Monocle => "monocle",
+            Self::Scrolling => "scrolling",
         }
     }
 
@@ -60,26 +63,149 @@ impl Layout {
         Self::ALL.into_iter().find(|layout| layout.name() == name)
     }
 
-    /// Whether no more than one of the tree's windows can be seen at a time.
-    pub fn shows_one(self, tree: &Tree) -> bool {
-        self == Self::Monocle || tree.windows().len() == 1
+    /// Whether no more than one of the windows that have these places can be seen at a time.
+    pub fn shows_one(self, places: &[(Id, Rect)]) -> bool {
+        self == Self::Monocle || places.len() == 1
     }
 
-    /// Where the tree's windows go.
-    pub fn places(self, tree: &Tree, room: &Room, master: &Master) -> Vec<(Id, Rect)> {
-        if let Some(alone) = room.alone.filter(|_| self.shows_one(tree)) {
-            return tree.windows().into_iter().map(|id| (id, alone)).collect();
-        }
-        match self {
+    /// Where the tree's windows go. Those that are not there are out of view.
+    pub fn places(self, tree: &Tree, room: &Room, master: &Master, strip: &Strip) -> Vec<(Id, Rect)> {
+        let mut places = match self {
             Self::Dwindle => tree.places(room),
             Self::Master => stack(&tree.windows(), room, master),
             Self::Monocle => tree.windows().into_iter().map(|id| (id, room.area)).collect(),
+            Self::Scrolling => strip.places(&tree.windows(), room),
+        };
+        if let Some(alone) = room.alone.filter(|_| self.shows_one(&places)) {
+            places.iter_mut().for_each(|(_, place)| *place = alone);
         }
+        places
     }
 }
 
-/// The most large windows the master layout can be asked for.
+/// The most large windows the master layout can be asked for, and columns the scrolling one.
 pub const MASTERS: usize = 9;
+
+/// How the scrolling layout goes over its columns, one for each window. It shows whole ones only: Windows cannot cut a window off at the
+/// edge of its screen, and what sticks out would be seen on the next one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Strip {
+    /// How many are in view, if there are so many and they have room, from 1 to `MASTERS`.
+    pub columns: usize,
+    /// The first that is.
+    pub(crate) start: usize,
+    /// The window that is always in view.
+    pub(crate) at: Option<Id>,
+    /// How wide columns are beside others, which have 1.0.
+    pub(crate) widths: Vec<(Id, f32)>,
+}
+
+impl Default for Strip {
+    fn default() -> Self {
+        Self::new(2)
+    }
+}
+
+impl Strip {
+    pub fn new(columns: usize) -> Self {
+        Self { columns, start: 0, at: None, widths: Vec::new() }
+    }
+
+    fn width(&self, id: Id) -> f32 {
+        self.widths.iter().find(|(other, _)| *other == id).map_or(1.0, |(_, width)| *width)
+    }
+
+    pub(crate) fn set_width(&mut self, id: Id, width: f32) {
+        self.widths.retain(|(other, _)| *other != id);
+        self.widths.push((id, width));
+    }
+
+    /// Goes no further than it has to for `at` to be in view.
+    pub(crate) fn follow(&mut self, windows: &[Id], at: Option<Id>) {
+        self.at = at;
+        self.start = self.first(windows);
+    }
+
+    fn first(&self, windows: &[Id]) -> usize {
+        let seen = self.columns.min(windows.len());
+        let start = self.start.min(windows.len() - seen);
+        let at = self.at.and_then(|at| windows.iter().position(|id| *id == at));
+        at.map_or(start, |at| start.clamp((at + 1).saturating_sub(seen), at))
+    }
+
+    /// Those in view: fewer when they need more room than there is.
+    fn seen<'a>(&self, windows: &'a [Id], room: &Room) -> &'a [Id] {
+        let start = self.first(windows);
+        let mut seen = &windows[start..start + self.columns.min(windows.len())];
+        let fits = |seen: &[Id]| {
+            let gaps = room.gap * (seen.len() as i32 - 1);
+            seen.iter().map(|id| room.least(*id).0).sum::<i32>() + gaps <= room.area.width
+        };
+        while seen.len() > 1 && !fits(seen) {
+            let at = self.at.and_then(|at| seen.iter().position(|id| *id == at)).unwrap_or(0);
+            // The one further away goes.
+            seen = if at > seen.len() - 1 - at { &seen[1..] } else { &seen[..seen.len() - 1] };
+        }
+        seen
+    }
+
+    fn places(&self, windows: &[Id], room: &Room) -> Vec<(Id, Rect)> {
+        let seen = self.seen(windows, room);
+        let count = seen.len() as i32;
+        let free = (room.area.width - room.gap * (count - 1)).max(count);
+        let mut x = room.area.x;
+        let widths = shares(free, seen.iter().map(|id| (self.width(*id), room.least(*id).0)));
+        let place = |(id, width): (&Id, i32)| {
+            let place = Rect { x, width, ..room.area };
+            x += width + room.gap;
+            (*id, place)
+        };
+        seen.iter().zip(widths).map(place).collect()
+    }
+
+    /// Notes the columns in view as wide as they are, and returns the pixels they share.
+    fn settle(&mut self, places: &[(Id, Rect)]) -> f32 {
+        let free = places.iter().map(|(_, place)| place.width).sum::<i32>() as f32;
+        for (id, place) in places {
+            self.set_width(*id, place.width as f32 / free * places.len() as f32);
+        }
+        free
+    }
+
+    /// Gives a column a share of what is in view that is larger by `by`; the others keep their widths to each other. False when it is
+    /// alone there.
+    pub(crate) fn grow(&mut self, id: Id, by: f32, windows: &[Id], room: &Room) -> bool {
+        let places = self.places(windows, room);
+        if places.len() < 2 || !places.iter().any(|(other, _)| *other == id) {
+            return false;
+        }
+        self.settle(&places);
+        let count = places.len() as f32;
+        let share = (self.width(id) / count + by).clamp(*RATIO.start(), *RATIO.end());
+        self.set_width(id, (count - self.width(id)) * share / (1.0 - share));
+        true
+    }
+
+    /// Has the edge of a column on that side be at `at`, pixels, as far as it and the one beyond can get smaller. False when none in
+    /// view is beyond it.
+    pub(crate) fn set_edge(&mut self, id: Id, side: Dir, at: i32, windows: &[Id], room: &Room) -> bool {
+        let places = self.places(windows, room);
+        let Some(own) = places.iter().position(|(other, _)| *other == id) else { return false };
+        let (first, end) = match side {
+            Dir::Left if own > 0 => (own - 1, at - room.gap),
+            Dir::Right if own + 1 < places.len() => (own, at),
+            _ => return false,
+        };
+        let free = self.settle(&places);
+        let [(left, a), (right, b)] = [places[first], places[first + 1]];
+        let both = a.width + b.width;
+        let wide = share(both, (end - a.x) as f32 / both as f32, (room.least(left).0, room.least(right).0));
+        let width = |pixels: i32| pixels as f32 / free * places.len() as f32;
+        self.set_width(left, width(wide));
+        self.set_width(right, width(both - wide));
+        true
+    }
+}
 
 /// How the master layout divides the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,7 +326,7 @@ fn stack(windows: &[Id], room: &Room, master: &Master) -> Vec<(Id, Rect)> {
         let count = ids.len() as i32;
         let free = (area.height - gap * (count - 1)).max(count);
         let mut y = area.y;
-        let heights = heights(free, ids.iter().map(|id| least(id).1));
+        let heights = shares(free, ids.iter().map(|id| (1.0, least(id).1)));
         let place = |(id, height): (&Id, i32)| {
             let place = Rect::new(x, y, width.max(1), height);
             y += height + gap;
@@ -238,25 +364,28 @@ fn stack(windows: &[Id], room: &Room, master: &Master) -> Vec<(Id, Rect)> {
     places
 }
 
-/// Shares `free` pixels evenly, but for those that need more than that. All get the same when there is not enough.
-fn heights(free: i32, needs: impl Iterator<Item = i32>) -> Vec<i32> {
-    let needs: Vec<i32> = needs.collect();
-    let enough = needs.iter().sum::<i32>() <= free;
-    let (mut left, mut even) = (free, needs.len() as i32);
-    let mut own = vec![None; needs.len()];
+/// Shares `free` pixels by weight, but for those that need more than that. The needs do not count when there is not enough for all.
+fn shares(free: i32, wanted: impl Iterator<Item = (f32, i32)>) -> Vec<i32> {
+    let wanted: Vec<(f64, i32)> = wanted.map(|(weight, need)| (f64::from(weight), need)).collect();
+    let enough = wanted.iter().map(|(_, need)| need).sum::<i32>() <= free;
+    let (mut left, mut all) = (free, wanted.iter().map(|(weight, _)| weight).sum::<f64>());
+    let mut own = vec![None; wanted.len()];
     // One that needs more leaves less for the others, of which another may need more then.
-    while enough && let Some(at) = (0..needs.len()).find(|at| own[*at].is_none() && needs[*at] * even > left) {
-        own[at] = Some(needs[at]);
-        left -= needs[at];
-        even -= 1;
+    let lacks =
+        |(weight, need): (f64, i32), left: i32, all: f64| f64::from(need) * all > f64::from(left) * weight + 1e-3;
+    while enough && let Some(at) = (0..wanted.len()).find(|at| own[*at].is_none() && lacks(wanted[*at], left, all)) {
+        own[at] = Some(wanted[at].1);
+        left -= wanted[at].1;
+        all -= wanted[at].0;
     }
-    let mut nth = 0;
-    let shared = own.into_iter().map(|own| {
+    let mut before = 0.0;
+    let shared = own.into_iter().zip(&wanted).map(|(own, (weight, _))| {
         own.unwrap_or_else(|| {
             // Each edge is rounded from the whole, so what is left over is spread and the last ends where the area does.
-            let edge = |nth: i32| (i64::from(left) * i64::from(nth) / i64::from(even)) as i32;
-            nth += 1;
-            edge(nth) - edge(nth - 1)
+            let edge = |before: f64| (f64::from(left) * before / all + 1e-3).floor() as i32;
+            let start = edge(before);
+            before += weight;
+            edge(before) - start
         })
     });
     shared.collect()
@@ -318,19 +447,72 @@ mod tests {
 
     #[test]
     fn the_stack_shares_the_height_to_the_last_pixel() {
-        let places = Layout::Master.places(&tree(4), &room(7, &Smallest::new()), &of(0.6));
+        let places = Layout::Master.places(&tree(4), &room(7, &Smallest::new()), &of(0.6), &Strip::default());
         assert_eq!(places[0].1, Rect::new(-1920, 40, 1148, 1000));
         let stack: Vec<Rect> = places[1..].iter().map(|(_, r)| *r).collect();
         assert!(stack.windows(2).all(|pair| pair[1].y - pair[0].bottom() == 7));
         assert_eq!((stack[0].y, stack[2].bottom(), stack[2].right()), (40, 1040, 0));
-        assert_eq!(Layout::Master.places(&tree(1), &room(7, &Smallest::new()), &of(0.6)), [(1, AREA)]);
+        assert_eq!(
+            Layout::Master.places(&tree(1), &room(7, &Smallest::new()), &of(0.6), &Strip::default()),
+            [(1, AREA)]
+        );
+    }
+
+    #[test]
+    fn the_strip_shows_whole_columns_and_goes_no_further_than_it_must() {
+        let (none, windows) = (Smallest::new(), [1, 2, 3, 4, 5]);
+        let room = room(10, &none);
+        let mut strip = Strip::new(2);
+        let mut seen = |at: Id| {
+            strip.follow(&windows, Some(at));
+            strip.places(&windows, &room).iter().map(|(id, _)| *id).collect::<Vec<_>>()
+        };
+        assert_eq!((seen(1), seen(2), seen(3)), (vec![1, 2], vec![1, 2], vec![2, 3]));
+        assert_eq!((seen(2), seen(5), seen(4), seen(1)), (vec![2, 3], vec![4, 5], vec![4, 5], vec![1, 2]));
+        assert_eq!(strip.places(&windows, &room)[1].1, Rect::new(-955, 40, 955, 1000));
+        assert_eq!(strip.places(&[7], &room), [(7, AREA)], "fewer than there could be share all of it");
+        assert_eq!(strip.places(&[], &room), []);
+
+        let wide = Smallest::from([(4, (1200, 0)), (5, (900, 0))]);
+        let narrow = Room { smallest: &wide, ..room };
+        strip.follow(&windows, Some(5));
+        assert_eq!(strip.places(&windows, &narrow), [(5, AREA)], "no room for both");
+        strip.follow(&windows, Some(4));
+        assert_eq!(strip.places(&windows, &narrow), [(4, AREA)]);
+    }
+
+    #[test]
+    fn columns_in_view_share_their_widths() {
+        let (none, windows) = (Smallest::from([(2, (300, 0))]), [1, 2, 3, 4]);
+        let room = room(10, &none);
+        let mut strip = Strip::new(3);
+        strip.follow(&windows, Some(1));
+        let widths = |strip: &Strip| strip.places(&windows, &room).iter().map(|(_, r)| r.width).collect::<Vec<_>>();
+        assert_eq!(widths(&strip), [633, 633, 634]);
+        assert!(strip.grow(1, 0.1, &windows, &room));
+        let grown = widths(&strip);
+        assert!((grown[0] - 823).abs() <= 1 && (grown[1] - grown[2]).abs() <= 1, "{grown:?}");
+        assert!(strip.set_edge(2, Dir::Left, -1020, &windows, &room));
+        let places = strip.places(&windows, &room);
+        assert!((places[1].1.x + 1020).abs() <= 1 && (places[2].1.width - grown[2]).abs() <= 1, "{places:?}");
+        assert!(strip.set_edge(1, Dir::Right, 5000, &windows, &room));
+        assert_eq!(widths(&strip)[1], 300, "as narrow as it gets");
+        assert!(
+            !strip.set_edge(1, Dir::Left, 0, &windows, &room) && !strip.set_edge(3, Dir::Right, 0, &windows, &room)
+        );
+        assert!(
+            !strip.set_edge(4, Dir::Left, 0, &windows, &room) && !strip.grow(4, 0.1, &windows, &room),
+            "out of view"
+        );
+        assert_eq!(widths(&strip).iter().sum::<i32>(), 1900);
     }
 
     #[test]
     fn whatever_is_opened_windows_never_overlap_or_leave_the_screen() {
         for layout in [Layout::Dwindle, Layout::Master] {
             for (count, gap) in [(1, 0), (2, 8), (5, 8), (9, 20), (12, 3)] {
-                let places = layout.places(&tree(count), &room(gap, &Smallest::new()), &Master::default());
+                let places =
+                    layout.places(&tree(count), &room(gap, &Smallest::new()), &Master::default(), &Strip::default());
                 assert_eq!(places.len(), count as usize);
                 for (i, (_, a)) in places.iter().enumerate() {
                     let inside = a.x >= AREA.x && a.y >= AREA.y && a.right() <= AREA.right();
@@ -345,7 +527,12 @@ mod tests {
     fn the_large_windows_are_where_they_are_wanted() {
         let none = Smallest::new();
         let places = |side, count, windows| {
-            let places = Layout::Master.places(&tree(windows), &room(10, &none), &Master { share: 0.5, count, side });
+            let places = Layout::Master.places(
+                &tree(windows),
+                &room(10, &none),
+                &Master { share: 0.5, count, side },
+                &Strip::default(),
+            );
             let of = |id: Id| places.iter().find(|(other, _)| *other == id).unwrap().1;
             (1..=windows).map(of).collect::<Vec<_>>()
         };
@@ -381,7 +568,7 @@ mod tests {
         for side in Side::ALL {
             for (count, windows) in [(1, 2), (1, 5), (2, 3), (2, 6)] {
                 let master = Master { share: 0.5, count, side };
-                let places = |master| Layout::Master.places(&tree(windows as Id), &room, &master);
+                let places = |master| Layout::Master.places(&tree(windows as Id), &room, &master, &Strip::default());
                 let before = places(master);
                 let mut moved = 0;
                 for dir in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
@@ -402,7 +589,7 @@ mod tests {
 
     #[test]
     fn focus_goes_to_the_neighbour_last_used() {
-        let places = Layout::Master.places(&tree(4), &room(8, &Smallest::new()), &of(0.5));
+        let places = Layout::Master.places(&tree(4), &room(8, &Smallest::new()), &of(0.5), &Strip::default());
         assert_eq!(beside(&places, 1, Dir::Right, &[3, 1, 2]), Some(3));
         assert_eq!(beside(&places, 1, Dir::Right, &[]), Some(2));
         assert_eq!(beside(&places, 3, Dir::Up, &[]), Some(2));
@@ -414,12 +601,12 @@ mod tests {
     #[test]
     fn the_stack_gives_each_window_what_it_needs() {
         let smallest = Smallest::from([(1, (300, 300)), (2, (900, 100)), (3, (200, 500)), (4, (0, 260))]);
-        let places = Layout::Master.places(&tree(4), &room(10, &smallest), &of(0.6));
+        let places = Layout::Master.places(&tree(4), &room(10, &smallest), &of(0.6), &Strip::default());
         let sizes: Vec<(i32, i32)> = places.iter().map(|(_, r)| (r.width, r.height)).collect();
         assert_eq!(sizes, [(1010, 1000), (900, 220), (900, 500), (900, 260)]);
         assert_eq!(places[3].1.bottom(), AREA.bottom());
         let too_much = Smallest::from([(2, (0, 400)), (3, (0, 400)), (4, (0, 400))]);
-        let places = Layout::Master.places(&tree(4), &room(10, &too_much), &of(0.6));
+        let places = Layout::Master.places(&tree(4), &room(10, &too_much), &of(0.6), &Strip::default());
         assert!(places[1..].iter().all(|(_, r)| (326..=327).contains(&r.height)), "{places:?}");
     }
 

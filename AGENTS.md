@@ -11,7 +11,7 @@ Read before working: this file, then `docs/windows.md` before touching anyone's 
 `docs/mochi.md` for the shared code and for where this program and the shell get in each other's way. `ROADMAP.md` says what comes
 next and `docs/decisions/` why things are as they are.
 
-**What works now:** the rules (dwindle, master and monocle layouts, workspaces, floating windows, focus by direction, gaps, window
+**What works now:** the rules (dwindle, master, monocle and scrolling layouts, workspaces, floating windows, focus by direction, gaps, window
 rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windows that are open; `render`, which draws the
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
 `quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`,
