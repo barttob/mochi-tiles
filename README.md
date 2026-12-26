@@ -78,7 +78,8 @@ Mochi Tiles drew these itself, with `mochi-tiles render`. The window in use has 
 ### Workspaces
 
 A workspace belongs to a screen. There is one as soon as you go to it, and it is gone once you leave it empty. Alt+Tab and Mochi's taskbar find
-the windows of all of them, and go there. When a screen is unplugged its workspaces wait on the main one, and they go back with it. Quit and start again, and every window that is still open is in its place.
+the windows of all of them, and go there. With Mochi Shell that takes a build from after 25 December 2026; an older one leaves them out, and
+Alt+W and the shortcuts still find them. When a screen is unplugged its workspaces wait on the main one, and they go back with it. Quit and start again, and every window that is still open is in its place.
 
 Each virtual desktop of Windows has its own workspaces. A window that you show on all desktops is left alone.
 

@@ -382,10 +382,14 @@ fn stack(windows: &[Id], room: &Room, master: &Master) -> Vec<(Id, Rect)> {
     places
 }
 
-/// Shares `free` pixels by weight, but for those that need more than that. The needs do not count when there is not enough for all.
+/// Shares `free` pixels by weight, but for those that need more than that. When there is not enough for all, by need.
 fn shares(free: i32, wanted: impl Iterator<Item = (f32, i32)>) -> Vec<i32> {
-    let wanted: Vec<(f64, i32)> = wanted.map(|(weight, need)| (f64::from(weight), need)).collect();
+    let mut wanted: Vec<(f64, i32)> = wanted.map(|(weight, need)| (f64::from(weight), need)).collect();
     let enough = wanted.iter().map(|(_, need)| need).sum::<i32>() <= free;
+    if !enough {
+        // All lack as much for their size, so that windows overlap as little as can be.
+        wanted.iter_mut().for_each(|(weight, need)| *weight = f64::from(*need));
+    }
     let (mut left, mut all) = (free, wanted.iter().map(|(weight, _)| weight).sum::<f64>());
     let mut own = vec![None; wanted.len()];
     // One that needs more leaves less for the others, of which another may need more then.
@@ -626,6 +630,10 @@ mod tests {
         let too_much = Smallest::from([(2, (0, 400)), (3, (0, 400)), (4, (0, 400))]);
         let places = Layout::Master.places(&tree(4), &room(10, &too_much), &of(0.6), &Strip::default());
         assert!(places[1..].iter().all(|(_, r)| (326..=327).contains(&r.height)), "{places:?}");
+        let one_tall = Smallest::from([(2, (0, 600)), (3, (0, 200)), (4, (0, 200))]);
+        let places = Layout::Master.places(&tree(4), &room(10, &one_tall), &of(0.6), &Strip::default());
+        let heights: Vec<i32> = places[1..].iter().map(|(_, r)| r.height).collect();
+        assert_eq!(heights, [588, 196, 196], "each lacks a little, not one of them half");
     }
 
     #[test]

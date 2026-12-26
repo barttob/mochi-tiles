@@ -24,7 +24,7 @@ Usage:
       --json
   mochi-tiles watch                        the same as a line of JSON, now and after each change
   mochi-tiles check [file]                 say what is wrong with the settings
-  mochi-tiles restore                      the same, also when it crashed or hangs
+  mochi-tiles restore                      put every window back, also when Mochi Tiles crashed or hangs
   mochi-tiles crashes                      list the reports of crashes; they stay on this PC
   mochi-tiles render                       draw every layout as PNG files, with sample windows
       --light  --scale <percent>  --out <folder>

@@ -120,7 +120,7 @@ impl Tree {
     pub fn resize(&mut self, id: Id, axis: Axis, by: f32, room: &Room) -> bool {
         let Some(root) = self.root.as_mut().filter(|root| root.holds(id)) else { return false };
         root.keep_ways(room.area, room);
-        root.resize(id, axis, by, room.area, room.area, room)
+        root.resize(id, axis, by, room.area, room.area, room).is_some()
     }
 
     /// Has the edge of `id` on that side be at `at`, pixels, as far as every window gets what it needs. False when that is an edge of
@@ -150,10 +150,15 @@ impl Tree {
     }
 }
 
-/// The first part's share of `free` pixels, by `ratio` as far as both parts get what they need.
+/// The first part's share of `free` pixels, by `ratio` as far as both parts get what they need. When there is too little for that, both
+/// lack as much for their size, so that windows overlap as little as can be.
 pub(crate) fn share(free: i32, ratio: f32, needs: (i32, i32)) -> i32 {
-    let first = ((free as f32 * ratio).round() as i32).clamp(1, (free - 1).max(1));
-    if needs.0 + needs.1 > free { first } else { first.clamp(needs.0, free - needs.1) }
+    let most = (free - 1).max(1);
+    let all = needs.0 + needs.1;
+    if all > free {
+        return ((f64::from(free) * f64::from(needs.0) / f64::from(all)).round() as i32).clamp(1, most);
+    }
+    ((free as f32 * ratio).round() as i32).clamp(1, most).clamp(needs.0, free - needs.1)
 }
 
 /// `ratio` as far as windows can get smaller, so that the way back starts at once.
@@ -295,16 +300,17 @@ impl Node {
         nodes.iter_mut().zip(halves).for_each(|(node, even)| node.keep_ways(even, room));
     }
 
-    fn resize(&mut self, id: Id, wanted: Axis, by: f32, even: Rect, area: Rect, room: &Room) -> bool {
-        let Self::Split { axis, ratio, halves: nodes } = self else { return false };
+    /// Whether anything moved; None when no split goes that way.
+    fn resize(&mut self, id: Id, wanted: Axis, by: f32, even: Rect, area: Rect, room: &Room) -> Option<bool> {
+        let Self::Split { axis, ratio, halves: nodes } = self else { return None };
         let along = axis.unwrap_or(Axis::of(even));
         let Divided { needs, even, areas } = divide(nodes, even, area, along, *ratio, room);
         let half = usize::from(!nodes[0].holds(id));
-        if nodes[half].resize(id, wanted, by, even[half], areas[half], room) {
-            return true;
-        }
-        if along != wanted {
-            return false;
+        let inside = nodes[half].resize(id, wanted, by, even[half], areas[half], room);
+        // Where the nearest neighbour cannot get smaller, one further out may. A window that cannot get smaller itself would only
+        // have others do so.
+        if along != wanted || inside == Some(true) || (inside.is_some() && by < 0.0) {
+            return inside;
         }
         let by = if half == 0 { by } else { -by };
         let (first, whole, needs) = lengths(along, areas[0], area, needs);
@@ -312,8 +318,12 @@ impl Node {
         let free = free(whole, room.gap);
         let is = |first: i32| first as f32 / free as f32;
         let from = if (is(first) - *ratio).abs() * free as f32 > 1.0 { is(first) } else { *ratio };
-        *ratio = possible(from + by, free, needs);
-        true
+        let new = possible(from + by, free, needs);
+        let moves = share(free, new, needs) != first;
+        if moves {
+            *ratio = new;
+        }
+        Some(moves)
     }
 
     fn set_edge(&mut self, id: Id, side: Dir, at: i32, even: Rect, area: Rect, room: &Room) -> bool {
@@ -463,8 +473,8 @@ mod tests {
         assert_eq!((at(&tree, 1).width, at(&tree, 2).width), (300, 700));
         assert_eq!(
             (at(&tree, 2).height, at(&tree, 3).height),
-            (295, 295),
-            "600 are too few for both, so they share evenly"
+            (197, 393),
+            "600 are too few for both, so both lack a little"
         );
         tree.remove(3);
         for _ in 0..9 {
@@ -473,5 +483,22 @@ mod tests {
         assert_eq!(at(&tree, 1).width, 300, "the other cannot get smaller");
         tree.resize(1, Axis::Across, -0.05, &room(&smallest));
         assert_eq!(at(&tree, 1).width, 250, "and one step back is one step");
+    }
+
+    #[test]
+    fn growing_goes_on_with_a_neighbour_further_out() {
+        // 1 | (2 over (3 | 4)), and 4 is as narrow as it gets.
+        let tree_of_4 = || tree(4);
+        let smallest = Smallest::from([(4, (245, 0))]);
+        let width =
+            |tree: &Tree, id: Id| tree.places(&room(&smallest)).into_iter().find(|(o, _)| *o == id).unwrap().1.width;
+        let mut tree = tree_of_4();
+        let (first, last) = (width(&tree, 1), width(&tree, 4));
+        assert_eq!(last, 245);
+        assert!(tree.resize(3, Axis::Across, 0.05, &room(&smallest)));
+        assert!(width(&tree, 1) < first && width(&tree, 3) > 245, "1 gives way, as 4 cannot");
+        let mut tree = tree_of_4();
+        assert!(tree.resize(4, Axis::Across, -0.05, &room(&smallest)));
+        assert_eq!((width(&tree, 1), width(&tree, 4)), (first, last), "4 stays, and nobody else moves for it");
     }
 }
