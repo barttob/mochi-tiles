@@ -154,6 +154,8 @@ mochi-tiles watch | ForEach-Object {
 | Option | Default | What it does |
 | --- | --- | --- |
 | `drag` | `true` | with `Mod` held, anywhere in a window: the left button moves it, the right one resizes it |
+| `focus` | `false` | `true`: the window that the pointer comes to gets the keyboard, without a click |
+| `follow` | `false` | `true`: the pointer goes along when a shortcut goes to another window, workspace or screen |
 
 Let go of a tile in the middle of another one and they change places; near one of its sides, and it gets that half. On another screen it is
 tiled there. The place it would get lights up. Dragging a tile by its title does the same, and dragging an edge between two tiles resizes both, whatever `drag`

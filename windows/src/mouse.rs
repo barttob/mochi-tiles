@@ -1,4 +1,4 @@
-//! Dragging windows by any part of them, with a modifier held. It takes a hook, since the press must not reach the program under
+//! Dragging windows by any part of them with a modifier held, and hearing which one the pointer comes to. It takes a hook, since the press must not reach the program under
 //! the pointer. The hook hears the mouse only, never the keyboard, and lives on a thread that never waits: every movement of the
 //! pointer waits for it.
 
@@ -17,12 +17,13 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN,
-    MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput,
+    MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GA_ROOT, GetAncestor, GetMessageW, GetSystemMetrics, HC_ACTION, MSG, MSLLHOOKSTRUCT,
-    PostThreadMessageW, SM_CXDRAG, SM_SWAPBUTTON, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WM_APP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WindowFromPoint,
+    CallNextHookEx, GA_ROOT, GUI_INMENUMODE, GUITHREADINFO, GetAncestor, GetGUIThreadInfo, GetMessageW,
+    GetSystemMetrics, HC_ACTION, MSG, MSLLHOOKSTRUCT, PostThreadMessageW, SM_CXDRAG, SM_SWAPBUTTON, SetCursorPos,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WindowFromPoint,
 };
 
 /// Marks the clicks sent on from here.
@@ -36,7 +37,7 @@ const MASK: u32 = WM_APP + 1;
 pub type At = (i32, i32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DragNews {
+pub enum MouseNews {
     /// The user took hold of a window at that point, with the left button to move it, with the right one to resize it.
     Start {
         id: WindowId,
@@ -45,30 +46,34 @@ pub enum DragNews {
     },
     Move(At),
     End(At),
+    /// The pointer came to this window from another one, without a button held.
+    Over(WindowId),
 }
 
-/// The windows that can be dragged so. Clicks on others are left alone.
-pub type Draggable = Arc<Mutex<HashSet<isize>>>;
+/// The windows that can be dragged so, and whose program is told of. Clicks on others are left alone.
+pub type OwnWindows = Arc<Mutex<HashSet<isize>>>;
 
-/// Hears drags while it lives. Without it there is no hook.
-pub struct DragWatch {
+/// Hears the mouse while it lives. Without it there is no hook.
+pub struct MouseWatch {
     thread_id: u32,
     thread: Option<JoinHandle<()>>,
 }
 
-impl DragWatch {
+impl MouseWatch {
     /// Tells `on_news`, on the hook's thread, which therefore must not wait. `modifiers` are those of a `Hotkey`; only when
-    /// exactly these are held is a press taken from the program. A click without a movement is sent on to it.
+    /// exactly these are held is a press taken from the program, and never without any. A click without a movement is sent on to
+    /// it. With `hovers` the windows that the pointer comes to are told too.
     pub fn start(
-        modifiers: u32,
-        windows: Draggable,
-        on_news: impl Fn(DragNews) + Send + 'static,
+        modifiers: Option<u32>,
+        hovers: bool,
+        windows: OwnWindows,
+        on_news: impl Fn(MouseNews) + Send + 'static,
     ) -> Result<Self, String> {
         let (ready, started) = mpsc::channel();
         let run = move || {
             // Not of this process's work, but of every program's mouse.
             let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
-            HOOK.set(Some(Hook { modifiers, windows, on_news: Box::new(on_news), held: None }));
+            HOOK.set(Some(Hook { modifiers, hovers, windows, on_news: Box::new(on_news), held: None, last: None }));
             let hook = unsafe { GetModuleHandleW(None) }
                 .and_then(|module| unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), Some(module.into()), 0) });
             let hook = match hook {
@@ -85,7 +90,7 @@ impl DragWatch {
     }
 }
 
-impl Drop for DragWatch {
+impl Drop for MouseWatch {
     fn drop(&mut self) {
         window::quit_thread(self.thread_id);
         if let Some(thread) = self.thread.take() {
@@ -105,10 +110,13 @@ struct Held {
 }
 
 struct Hook {
-    modifiers: u32,
-    windows: Draggable,
-    on_news: Box<dyn Fn(DragNews)>,
+    modifiers: Option<u32>,
+    hovers: bool,
+    windows: OwnWindows,
+    on_news: Box<dyn Fn(MouseNews)>,
     held: Option<Held>,
+    /// Where the pointer was looked at last, and when.
+    last: Option<(At, Instant)>,
 }
 
 thread_local! {
@@ -142,7 +150,7 @@ impl Hook {
                 let right = message == WM_RBUTTONUP;
                 let Some(held) = self.held.take_if(|held| held.right == right) else { return false };
                 match held.told {
-                    Some(_) => (self.on_news)(DragNews::End(at)),
+                    Some(_) => (self.on_news)(MouseNews::End(at)),
                     // Not from in here: Windows would have the hook hear it, and wait for this call to end first.
                     None => later(CLICK, right),
                 }
@@ -150,6 +158,7 @@ impl Hook {
             }
             WM_MOUSEMOVE => {
                 self.step(at);
+                self.hover(at);
                 false
             }
             _ => false,
@@ -161,19 +170,38 @@ impl Hook {
         if let Some(held) = self.held.take_if(|held| held.right == right) {
             // It was let go where nobody heard it, as on the screen that asks for a password.
             if held.told.is_some() {
-                (self.on_news)(DragNews::End(at));
+                (self.on_news)(MouseNews::End(at));
             }
         }
-        if self.held.is_some() || held_modifiers() != self.modifiers {
+        if self.held.is_some() || self.modifiers != Some(held_modifiers()) {
             return false;
         }
-        let under = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
-        let id = under.0 as isize;
-        if !self.windows.lock().unwrap_or_else(PoisonError::into_inner).contains(&id) {
+        let id = under(at);
+        if !self.is_own(id) {
             return false;
         }
-        self.held = Some(Held { id: WindowId::from_raw(id), right, at, told: None });
+        self.held = Some(Held { id, right, at, told: None });
         true
+    }
+
+    fn is_own(&self, id: WindowId) -> bool {
+        self.windows.lock().unwrap_or_else(PoisonError::into_inner).contains(&id.raw())
+    }
+
+    fn hover(&mut self, at: At) {
+        if !self.hovers || self.last.is_some_and(|(_, since)| since.elapsed() < STEP) {
+            return;
+        }
+        let Some((before, _)) = self.last.replace((at, Instant::now())) else { return };
+        // A button that is down is dragging something of the program's.
+        if self.held.is_some() || [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|key| window::key_down(key.0)) {
+            return;
+        }
+        // Both as they are now: that windows moved under a pointer that did not is no reason to go to another one.
+        let id = under(at);
+        if id != under(before) && self.is_own(id) {
+            (self.on_news)(MouseNews::Over(id));
+        }
     }
 
     fn step(&mut self, at: At) {
@@ -188,12 +216,30 @@ impl Hook {
                 }
                 // With only Alt seen, the program would open its menu when it is let go.
                 later(MASK, false);
-                (self.on_news)(DragNews::Start { id: held.id, resizes: held.right, at: held.at });
+                (self.on_news)(MouseNews::Start { id: held.id, resizes: held.right, at: held.at });
             }
         }
         held.told = Some(Instant::now());
-        (self.on_news)(DragNews::Move(at));
+        (self.on_news)(MouseNews::Move(at));
     }
+}
+
+/// The window at that point, whole and not a part of it.
+pub fn under((x, y): At) -> WindowId {
+    WindowId::from_raw(unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) }.0 as isize)
+}
+
+/// Puts the pointer there, pixels.
+pub fn put_pointer((x, y): At) {
+    let _ = unsafe { SetCursorPos(x, y) };
+}
+
+/// Whether the program in front has a menu open, which would close if it lost the keyboard. Some draw menus of their own, which
+/// Windows does not know of.
+pub fn is_in_menu() -> bool {
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    let known = unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok();
+    known && info.flags.contains(GUI_INMENUMODE)
 }
 
 /// Has this thread do it as soon as the hook has answered.

@@ -33,3 +33,4 @@ and hold here too unless one here says otherwise.
 | [0025](0025-landing.md) | The place a dragged tile would get lights up; an edge dragged by hand resizes the tiles on both sides | Accepted |
 | [0026](0026-scratchpad.md) | A scratchpad is a workspace that drops in over another one, and goes when any other window is used | Accepted |
 | [0027](0027-rules.md) | Rules also say on which workspace a window opens, how large, where, without the keyboard, or pinned; only as it opens | Accepted |
+| [0028](0028-pointer.md) | The keyboard may follow the pointer, and the pointer the keyboard; both off by default | Accepted |

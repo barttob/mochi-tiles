@@ -110,7 +110,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] Alt and the left button moves, Alt and the right one resizes, anywhere in a window ([0024](docs/decisions/0024-dragging.md))
 - [x] A scratchpad: a workspace that drops in over the one shown and goes again ([0026](docs/decisions/0026-scratchpad.md))
 - [x] Rules for the workspace, size and place of a window, without focus, pinned to every workspace ([0027](docs/decisions/0027-rules.md))
-- [ ] The focus follows the pointer, and the pointer the focus; both off by default
+- [x] The focus follows the pointer, and the pointer the focus; both off by default ([0028](docs/decisions/0028-pointer.md))
 - [ ] A list of rules for known troublemakers, in the program, that the user's rules come before
 
 ### Before others get it

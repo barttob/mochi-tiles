@@ -34,7 +34,7 @@ use tiles_core::why::Reason;
 use tiles_core::world::{Screen, World};
 use tiles_windows::desktops::{Desktops, On};
 use tiles_windows::hiding::{is_in_sight, is_marked};
-use tiles_windows::mouse::{DragNews, DragWatch, Draggable};
+use tiles_windows::mouse::{self, MouseNews, MouseWatch, OwnWindows};
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
@@ -67,6 +67,9 @@ const UNSETTLED: Duration = Duration::from_secs(3);
 /// How often a program may move its window out of its tile within `STRAY` before the window floats.
 const STRAYS: u8 = 2;
 const STRAY: Duration = Duration::from_secs(5);
+/// How long the pointer has to be on a window for that to get the keyboard: those that it only crosses are left out.
+const HOVER: usize = 6;
+const HOVER_MS: u32 = 40;
 /// For how long a window that opens without the keyboard is kept from taking it.
 const QUIET: Duration = Duration::from_secs(1);
 /// How often a window that the user drags is looked at on its way.
@@ -181,6 +184,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         mode: None,
         mouse: None,
         drag: None,
+        over: None,
         hold: None,
         landing: None,
         look,
@@ -398,6 +402,8 @@ struct Run {
     mouse: Option<Mouse>,
     /// The window that is.
     drag: Option<Drag>,
+    /// The window that the pointer came to a moment ago.
+    over: Option<WindowId>,
     /// The tile that Windows moves or resizes for the user.
     hold: Option<Hold>,
     /// Shows where a tile would land, and what it shows; None while none is moved.
@@ -428,10 +434,11 @@ struct Run {
 }
 
 struct Mouse {
-    modifiers: u32,
-    windows: Draggable,
-    news: Receiver<DragNews>,
-    _watch: DragWatch,
+    /// What it was started for.
+    wants: (Option<u32>, bool),
+    windows: OwnWindows,
+    news: Receiver<MouseNews>,
+    _watch: MouseWatch,
 }
 
 /// A mode that is on.
@@ -456,9 +463,13 @@ impl Run {
             WindowEvent::Hotkey(id) => {
                 if let Some(command) = self.shortcuts.pressed(id) {
                     // Whoever pressed it sees that nothing came of it.
-                    let _ = self.run(&command, toplevel::foreground());
+                    let _ = self.run_and_point(&command, toplevel::foreground());
                     self.catch_up(window);
                 }
+            }
+            WindowEvent::Timer(HOVER) => {
+                window.kill_timer(HOVER);
+                self.go_to_hovered();
             }
             WindowEvent::Timer(COVERED) => {
                 window.kill_timer(COVERED);
@@ -522,7 +533,55 @@ impl Run {
         }
         // Pop, which a command may come from, is in front until it has closed. Then nothing is for a moment.
         let front = toplevel::foreground().filter(|front| !is_pop(*front));
-        self.run(command, front.or(self.world.focused().map(WindowId::from_raw)))
+        self.run_and_point(command, front.or(self.world.focused().map(WindowId::from_raw)))
+    }
+
+    /// Has the pointer go along to where a command leads, if the settings want that.
+    fn run_and_point(&mut self, command: &Command, front: Option<WindowId>) -> Result<(), String> {
+        let at = |world: &World| (world.focused(), world.current().screen.key.clone());
+        let before = at(&self.world);
+        let done = self.run(command, front);
+        let moved = matches!(command, Command::Move(_) | Command::MoveWorkspace(_)) && done.is_ok();
+        if self.config.mouse.follow && (moved || at(&self.world) != before) {
+            let place = self.world.places().into_iter().find(|(id, _)| Some(*id) == self.world.focused());
+            let place = place.map_or(self.world.current().screen.work, |(_, place)| place);
+            let is_there = |(x, y)| place.overlaps(&Rect::new(x, y, 1, 1));
+            if !placement::pointer().is_some_and(is_there) {
+                mouse::put_pointer((place.x + place.width / 2, place.y + place.height / 2));
+            }
+        }
+        done
+    }
+
+    /// Gives the keyboard to the window that the pointer came to, if it is still there.
+    fn go_to_hovered(&mut self) {
+        let Some(id) = self.over.take().filter(|_| self.drag.is_none() && !self.paused && !self.turning) else {
+            return;
+        };
+        let is_there = placement::pointer().is_some_and(|at| mouse::under(at) == id);
+        // The one under a scratchpad would have it go. And what is typed into Pop or Start is not for a tile.
+        let wanted = self.world.current().under.as_ref().is_none_or(|under| !under.holds(id.raw()));
+        let front = toplevel::foreground().map(toplevel::root_owner);
+        let may = front.is_none_or(|front| front != id && (tasks::is_app(front) || Some(front) == state::desktop()));
+        if !is_there || !wanted || !may || !self.world.in_sight(id.raw()) || mouse::is_in_menu() {
+            return;
+        }
+        toplevel::force_to_front(id);
+        if self.world.is_floating(id.raw()) {
+            return;
+        }
+        // Windows puts it above all others, but floating ones are not to vanish behind what the pointer only passes.
+        // Those that stay on top do so by themselves.
+        let floats = |id: WindowId| {
+            self.world.in_sight(id.raw())
+                && self.world.is_floating(id.raw())
+                && state::look(id).is_ok_and(|now| !now.topmost)
+        };
+        if self.world.all().any(|id| self.world.is_floating(id))
+            && let Some(lowest) = tasks::switch_windows(None).into_iter().rfind(|window| floats(window.id))
+        {
+            state::put_behind(id, lowest.id);
+        }
     }
 
     /// Does a command, or says why nothing came of it. What is done to a window is done to the one in `front`, and only if
@@ -776,25 +835,25 @@ impl Run {
         }
     }
 
-    /// Hears the mouse as long as a window could be dragged. A press on one that is `None` here goes to its program.
+    /// Hears the mouse as long as a window could be dragged. With `None` no window is.
     fn listen_to_mouse(&mut self, windows: Option<HashSet<Id>>, waker: Waker) {
-        let modifiers = self.config.modifiers();
-        let Some(windows) = windows.filter(|_| self.config.mouse.drag) else {
+        let wants = (self.config.mouse.drag.then(|| self.config.modifiers()), self.config.mouse.focus);
+        let Some(windows) = windows.filter(|_| wants != (None, false)) else {
             self.mouse = None;
             self.drag = None;
             return;
         };
-        if self.mouse.as_ref().is_none_or(|mouse| mouse.modifiers != modifiers) {
+        if self.mouse.as_ref().is_none_or(|mouse| mouse.wants != wants) {
             self.mouse = None;
             let (tell, news) = mpsc::channel();
-            let shared = Draggable::default();
-            let watch = DragWatch::start(modifiers, shared.clone(), move |news| {
+            let shared = OwnWindows::default();
+            let watch = MouseWatch::start(wants.0, wants.1, shared.clone(), move |news| {
                 let _ = tell.send(news);
                 waker.wake();
             });
             match watch {
-                Ok(watch) => self.mouse = Some(Mouse { modifiers, windows: shared, news, _watch: watch }),
-                Err(error) => eprintln!("mochi-tiles: windows cannot be dragged with Mod held: {error}"),
+                Ok(watch) => self.mouse = Some(Mouse { wants, windows: shared, news, _watch: watch }),
+                Err(error) => eprintln!("mochi-tiles: the mouse is not heard: {error}"),
             }
         }
         if let Some(mouse) = &self.mouse {
@@ -803,12 +862,12 @@ impl Run {
     }
 
     /// Has the window that is dragged follow the pointer. True when it was let go, and is to get its last place.
-    fn follow_mouse(&mut self) -> bool {
-        let news: Vec<DragNews> = self.mouse.iter().flat_map(|mouse| mouse.news.try_iter()).collect();
+    fn follow_mouse(&mut self, window: Window) -> bool {
+        let news: Vec<MouseNews> = self.mouse.iter().flat_map(|mouse| mouse.news.try_iter()).collect();
         let mut ended = false;
         for (nth, one) in news.iter().enumerate() {
             match *one {
-                DragNews::Start { id, resizes, at } => {
+                MouseNews::Start { id, resizes, at } => {
                     let start = placement::frame(id).filter(|_| self.world.in_sight(id.raw()));
                     let Some(start) = start.filter(|_| !self.world.is_fullscreen(id.raw())) else { continue };
                     self.world.focus(id.raw());
@@ -818,13 +877,17 @@ impl Run {
                     ended = false;
                 }
                 // Only where the pointer is now counts.
-                DragNews::Move(_) if matches!(news.get(nth + 1), Some(DragNews::Move(_))) => {}
-                DragNews::Move(at) => {
+                MouseNews::Move(_) if matches!(news.get(nth + 1), Some(MouseNews::Move(_))) => {}
+                MouseNews::Over(id) => {
+                    self.over = Some(id);
+                    window.set_timer(HOVER, HOVER_MS);
+                }
+                MouseNews::Move(at) => {
                     if let Some(drag) = &mut self.drag {
                         drag.follow(&mut self.world, at);
                     }
                 }
-                DragNews::End(at) => {
+                MouseNews::End(at) => {
                     let floating = self.floating();
                     if let Some(drag) = &mut self.drag {
                         drag.end(&mut self.world, at);
@@ -899,7 +962,7 @@ impl Run {
     /// Takes in all that was heard, and arranges the windows once for it.
     fn catch_up(&mut self, window: Window) {
         self.follow_desktop();
-        let let_go = self.follow_mouse();
+        let let_go = self.follow_mouse(window);
         self.follow_hold();
         self.show_landing();
         loop {

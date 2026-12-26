@@ -113,11 +113,15 @@ impl Default for Gaps {
 pub struct Mouse {
     /// With `Mod` held, the left button moves the window under the pointer and the right one resizes it.
     pub drag: bool,
+    /// The window that the pointer comes to gets the keyboard.
+    pub focus: bool,
+    /// The pointer goes to the window that a command gives the keyboard to.
+    pub follow: bool,
 }
 
 impl Default for Mouse {
     fn default() -> Self {
-        Self { drag: true }
+        Self { drag: true, focus: false, follow: false }
     }
 }
 
@@ -560,6 +564,8 @@ pub const TEMPLATE: &str = "\
 
 # [mouse]
 # drag = true                   # with Mod held, anywhere in a window: the left button moves it, the right one resizes it
+# focus = false                 # true: the window that the pointer comes to gets the keyboard
+# follow = false                # true: the pointer goes along when a shortcut goes to another window
 
 # What is different about one workspace; a table for each. What is not given is as everywhere.
 # [workspace.mail]
