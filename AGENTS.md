@@ -16,7 +16,7 @@ rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windo
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
 `quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`,
 and it follows `tiles.toml` while it runs;
-`why`, which says what decided about each window; workspaces, whose windows `mover.rs` hides.
+`why`, which says what decided about each window; workspaces, whose windows `mover.rs` hides; `run`, which has it do any command.
 Everything else is in the ROADMAP.
 
 ## Always give the windows back

@@ -95,8 +95,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 
 ## Phase 3: commands, modes, the Bar
 
-- [ ] Every action has a name; shortcuts, `mochi-tiles run` and scripts use the same ones, on a pipe of its own (the shell's Poke is the
-      model: same answers, `--json`, the signed-in user only)
+- [x] Every action has a name; shortcuts, `mochi-tiles run` and scripts use the same ones, on a pipe of its own (the shell's Poke is the
+      model: same answers, `--json`, the signed-in user only) ([0020](docs/decisions/0020-run.md))
 - [ ] `state --json`, and `watch`, which writes a line for each change
 - [ ] `status.json` for Mochi's custom Bit, and the settings for it in the README
 - [ ] Modes, shown while they last

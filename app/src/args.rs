@@ -16,6 +16,10 @@ Usage:
       --config <file>                      settings other than %APPDATA%\\MochiTiles\\tiles.toml
   mochi-tiles why [program]                say what decided about each open window, the one in front first
       --config <file>                      settings to go by when Mochi Tiles does not run
+  mochi-tiles run <command>                have the Mochi Tiles that runs do something, as a shortcut does
+      --json                               answer in JSON, also when it failed
+  mochi-tiles commands                     list every command
+      --json
   mochi-tiles check [file]                 say what is wrong with the settings
   mochi-tiles restore                      the same, also when it crashed or hangs
   mochi-tiles render                       draw every layout as PNG files, with sample windows
@@ -35,6 +39,13 @@ pub enum Role {
     Why {
         program: Option<String>,
         config: Option<PathBuf>,
+    },
+    Run {
+        command: String,
+        json: bool,
+    },
+    Commands {
+        json: bool,
     },
     Render(Render),
     Check {
@@ -82,6 +93,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
         "quit" => Role::Quit,
         "plan" => Role::Plan(Plan::default()),
         "why" => Role::Why { program: None, config: None },
+        "run" => Role::Run { command: String::new(), json: false },
+        "commands" => Role::Commands { json: false },
         "render" => Role::Render(Render { light: false, scale: 1.0, out: r"target\render".into() }),
         "check" => Role::Check { config: None },
         "restore" => Role::Restore { state: None },
@@ -106,6 +119,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
             (Role::Why { program: program @ None, .. }, name) if !name.starts_with("--") => {
                 *program = Some(name.into())
             }
+            (Role::Run { json, .. } | Role::Commands { json }, "--json") => *json = true,
+            (Role::Run { command, .. }, word) if !word.starts_with("--") => {
+                *command = format!("{command} {word}").trim_start().into();
+            }
             (Role::Plan(plan), "--config") => plan.config = Some(value()?.into()),
             (Role::Render(render), "--light") => render.light = true,
             (Role::Render(render), "--out") => render.out = value()?.into(),
@@ -127,6 +144,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
             }
             (_, other) => return Err(format!("{role} does not know {other}")),
         }
+    }
+    if matches!(&out, Role::Run { command, .. } if command.is_empty()) {
+        return Err("run needs a command; `mochi-tiles commands` lists them".into());
     }
     let whole = match &out {
         Role::Keeper { watch, state } => *watch != 0 && !state.as_os_str().is_empty(),
@@ -154,6 +174,8 @@ mod tests {
         assert_eq!((read("start --only notepad"), read("quit")), (Ok(start), Ok(Role::Quit)));
         let why = Role::Why { program: Some("notepad".into()), config: None };
         assert_eq!((read("why notepad"), read("why a b").is_err()), (Ok(why), true));
+        let run = Role::Run { command: "window.focus left".into(), json: true };
+        assert_eq!((read("run window.focus left --json"), read("run --json").is_err()), (Ok(run), true));
         assert_eq!(read("restore"), Ok(Role::Restore { state: None }));
         assert_eq!(read("crash-test --runs 8"), Ok(Role::CrashTest { runs: 8 }));
         let keeper = Role::Keeper { watch: 42, state: "a.state".into() };

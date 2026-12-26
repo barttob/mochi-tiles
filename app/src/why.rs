@@ -1,26 +1,24 @@
 //! The why role: what decided about each open window. The Mochi Tiles that runs knows; without one, what it would decide.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use mochi_core::geometry::Rect;
 use mochi_core::json::Json;
-use mochi_core::poke::{self, Fields};
+use mochi_core::poke::Fields;
 use mochi_windows::monitors::Monitor;
+use mochi_windows::tasks;
 use mochi_windows::toplevel::{self, WindowId};
-use mochi_windows::{pipe, tasks, tiles};
 use tiles_core::Id;
+use tiles_core::command::Request;
 use tiles_core::config::{Config, Treat, program};
 use tiles_core::why::{Facts, Reason};
 use tiles_core::world::World;
 use tiles_windows::desktops::Desktops;
 use tiles_windows::state;
 
+use crate::ask::ask;
 use crate::found::{self, as_if_started, examine, name};
 use crate::memory;
-
-/// How long to wait for the one that runs. It asks many programs for their names.
-const ANSWER: Duration = Duration::from_secs(3);
 
 /// What is known when somebody asks.
 pub struct Known<'a> {
@@ -35,15 +33,13 @@ pub struct Known<'a> {
 }
 
 pub fn run(wanted: Option<&str>, config: impl FnOnce() -> Result<Config, String>) -> Result<(), String> {
-    let fields = match pipe::send_to(&tiles::pipe_name(), "why", ANSWER) {
-        Ok(line) => poke::read_reply(&line)?,
-        // The shared crate's words for a pipe that is not there.
-        Err(error) if error == "Mochi is not running" => {
+    let fields = match ask(&Request::Why) {
+        Some(reply) => reply?,
+        None => {
             let fields = would(&config()?)?;
             println!("Mochi Tiles does not run. If it did:\n");
             fields
         }
-        Err(error) => return Err(error),
     };
     let mut any = false;
     for (key, value) in &fields {

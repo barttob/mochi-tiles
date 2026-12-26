@@ -281,11 +281,12 @@ impl Workspace {
         }
     }
 
-    /// Turns the split the window in use is in. Only the dwindle layout has any.
-    pub fn turn(&mut self, room: &Room) {
-        if let Some(own) = self.focused().filter(|_| self.layout == Layout::Dwindle) {
-            self.tiled.turn(own, room);
-        }
+    /// Turns the split the window in use is in. False when it is in none: only the dwindle layout has any.
+    pub fn turn(&mut self, room: &Room) -> bool {
+        let own = self.focused().filter(|own| self.layout == Layout::Dwindle && self.tiled.contains(*own));
+        let Some(own) = own.filter(|_| self.tiled.windows().len() > 1) else { return false };
+        self.tiled.turn(own, room);
+        true
     }
 
     /// Changes the place of every floating window, minimised ones too.

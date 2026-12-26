@@ -585,14 +585,15 @@ impl World {
         true
     }
 
-    pub fn toggle_floating(&mut self) {
-        let Some(id) = self.focused() else { return };
-        if !self.is_floating(id) {
-            let (here, room) = self.here();
-            here.toggle_floating(id, &room);
-        } else {
-            self.tile(id);
+    /// False when the window in use floats on, since there is no room for it.
+    pub fn toggle_floating(&mut self) -> bool {
+        let Some(id) = self.focused() else { return true };
+        if self.is_floating(id) {
+            return self.tile(id);
         }
+        let (here, room) = self.here();
+        here.toggle_floating(id, &room);
+        true
     }
 
     /// The user or its program took a window to another screen: it stays there, tiled or floating as it was. False when it
@@ -647,10 +648,10 @@ impl World {
         here.grow(axis, by, &room)
     }
 
-    /// Turns the split the window in use is in.
-    pub fn turn(&mut self) {
+    /// Turns the split the window in use is in. False when it is in none.
+    pub fn turn(&mut self) -> bool {
         let (here, room) = self.here();
-        here.turn(&room);
+        here.turn(&room)
     }
 
     pub fn next_layout(&mut self) {
@@ -966,10 +967,10 @@ mod tests {
                     6 => w.focus(some),
                     7 | 8 => drop(w.focus_toward(dir)),
                     9 | 10 => drop(w.shift(dir)),
-                    11 => w.toggle_floating(),
+                    11 => drop(w.toggle_floating()),
                     12 => w.toggle_fullscreen(),
                     13 => drop(w.grow([Axis::Across, Axis::Down][random.below(2)], 0.05)),
-                    14 => w.turn(),
+                    14 => drop(w.turn()),
                     15 => w.set_layout(Layout::ALL[random.below(3)]),
                     16 => drop(w.moved(some, Rect::new(random.below(5000) as i32 - 1400, 300, 500, 400))),
                     18 => w.set_fullscreen(some, random.below(2) == 0),

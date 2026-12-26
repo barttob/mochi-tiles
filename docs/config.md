@@ -62,6 +62,27 @@ browsers:
 
 **Do not use Ctrl+Alt with a letter** if your keyboard has AltGr: it is the same to Windows, and letters such as ą or € are lost.
 
+## Commands from scripts, Pop and the Bar
+
+`mochi-tiles run <command>` does what the shortcut of that command does, and `mochi-tiles commands` lists them all. When nothing came of it,
+it says why and ends with exit code 1. With `--json` it answers `{"ok":true}` or `{"ok":false,"error":"…"}`.
+
+```powershell
+mochi-tiles run workspace.show mail
+mochi-tiles run --json window.focus left
+```
+
+- It acts on the window in front. From a terminal that is the terminal itself.
+- PowerShell only waits for the exit code when the output goes somewhere: `mochi-tiles run layout.next | Out-Host`.
+- `window.focus` also takes the id of a window, a number.
+
+In Mochi's Pop, `tiles layout.next` with this in `mochi.toml` (with the full path if `mochi-tiles` is not on your PATH):
+
+```toml
+[pop.scripts]
+tiles = "mochi-tiles run {args}"
+```
+
 ## [layout]
 
 | Option | Default | Values |

@@ -8,7 +8,7 @@ A companion to [Mochi Shell](https://github.com/barttob/mochi). It works without
 </div>
 
 > [!NOTE]
-> This is the beginning: Mochi Tiles tiles your windows on one workspace for each screen, and puts them back.
+> This is the beginning: Mochi Tiles tiles your windows on workspaces, and puts them back.
 > [ROADMAP.md](ROADMAP.md) says what comes next.
 
 ## Try it
@@ -38,7 +38,8 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt+Shift+P | pause, for a game or a program that needs these keys; again to go on |
 | Alt+Shift+E | put every window back and quit |
 
-[docs/config.md](docs/config.md#mod-and-keys) says how to change them.
+[docs/config.md](docs/config.md#mod-and-keys) says how to change them. Scripts and Mochi's Pop can do the same with `mochi-tiles run workspace.show 2`;
+`mochi-tiles commands` lists what there is.
 
 | Layout | What it does |
 | --- | --- |

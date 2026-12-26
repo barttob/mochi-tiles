@@ -23,7 +23,7 @@ use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{appbar, desktops, system, tiles};
 use tiles_core::Id;
 use tiles_core::arrangement::{self, Kept};
-use tiles_core::command::Command;
+use tiles_core::command::{Command, Request};
 use tiles_core::config::{Config, Treat, is_news};
 use tiles_core::tree::Axis;
 use tiles_core::why::Reason;
@@ -33,6 +33,7 @@ use tiles_windows::hiding::{is_in_sight, is_marked};
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
+use crate::ask::ask;
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Colour, Front, Hide, Mover, MoverNews, Place, Wanted};
@@ -88,17 +89,13 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     let waker = window.waker();
     // The pipe has one owner in each session, and so has Mochi Tiles.
     let server = PipeServer::start_at(&tiles::pipe_name(), move |line| {
-        if line.trim() == "quit" {
-            window::quit_thread(main);
-            return "ok".into();
-        }
-        let ask = match line.trim() {
-            "why" => Ask::Why,
-            // How Mochi Shell has a window shown that is on a hidden workspace.
-            other => match other.strip_prefix("run window.focus ").map(|id| id.trim().parse()) {
-                Some(Ok(id)) => Ask::Focus(id),
-                _ => return "error: this Mochi Tiles knows only `quit`, `why` and `run window.focus <id>`".into(),
-            },
+        let ask = match Request::parse(&line) {
+            Ok(Request::Run(Command::Quit)) => {
+                window::quit_thread(main);
+                return "ok".into();
+            }
+            Ok(ask) => ask,
+            Err(error) => return poke::reply_line(&Err(error)),
         };
         let (answer, reply) = Answer::channel();
         let sent = asker.send((ask, answer)).is_ok();
@@ -192,13 +189,13 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
 
 /// Asks the Mochi Tiles that runs to quit, and waits until every window is back. False when none runs.
 pub fn quit() -> Result<bool, String> {
-    let ask = || pipe::send_to(&tiles::pipe_name(), "quit", ANSWER);
-    if let Err(error) = ask() {
-        // The shared crate's words for a pipe that is not there.
-        return if error == "Mochi is not running" { Ok(false) } else { Err(error) };
+    let asked = || ask(&Request::Run(Command::Quit));
+    match asked() {
+        None => return Ok(false),
+        Some(reply) => reply.map(drop)?,
     }
     let since = Instant::now();
-    while ask().is_ok() {
+    while asked().is_some_and(|reply| reply.is_ok()) {
         if since.elapsed() > BACK {
             return Err("Mochi Tiles does not end".into());
         }
@@ -322,12 +319,6 @@ impl Heard {
     }
 }
 
-/// What another process wants to know, or to have done.
-enum Ask {
-    Why,
-    Focus(Id),
-}
-
 struct Run {
     config: Config,
     /// The settings each time their file changed, or what is wrong with it.
@@ -354,7 +345,7 @@ struct Run {
     /// Whose each window of the world is, and what the settings said to do with it.
     kept: HashMap<Id, Kept>,
     memory: Memory,
-    asked: Receiver<(Ask, Answer)>,
+    asked: Receiver<(Request, Answer)>,
     shortcuts: Shortcuts,
     /// None until the look is read, a moment after the start.
     borders: Option<Borders>,
@@ -385,7 +376,8 @@ impl Run {
             WindowEvent::Timer(HELD) => self.shortcuts.look_at_held(),
             WindowEvent::Hotkey(id) => {
                 if let Some(command) = self.shortcuts.pressed(id) {
-                    self.run(&command);
+                    // Whoever pressed it sees that nothing came of it.
+                    let _ = self.run(&command, toplevel::foreground());
                     self.catch_up(window);
                 }
             }
@@ -444,10 +436,19 @@ impl Run {
         self.swept.contains(&id) || world.screen_of(id).is_some_and(is_gone) || self.is_unsettled() && world.is_away(id)
     }
 
-    /// Does what a shortcut asks for. What is done to a window is done to the one in front, and only if it is one of the
-    /// world's: another could not be meant.
-    fn run(&mut self, command: &Command) {
-        let mut front = toplevel::foreground();
+    /// Does what a script, Pop or the Bar asks for.
+    fn run_for_another(&mut self, command: &Command) -> Result<(), String> {
+        if self.paused && !command.works_paused() {
+            return Err("Mochi Tiles is paused; `tiles.pause` has it go on".into());
+        }
+        // Pop, which a command may come from, is in front until it has closed. Then nothing is for a moment.
+        let front = toplevel::foreground().filter(|front| !is_pop(*front));
+        self.run(command, front.or(self.world.focused().map(WindowId::from_raw)))
+    }
+
+    /// Does a command, or says why nothing came of it. What is done to a window is done to the one in `front`, and only if
+    /// it is one of the world's: another could not be meant.
+    fn run(&mut self, command: &Command, mut front: Option<WindowId>) -> Result<(), String> {
         if self.turned || self.turning {
             front = self.world.focused().map(WindowId::from_raw);
         }
@@ -456,17 +457,23 @@ impl Run {
             self.world.focus(own.raw());
         }
         let floating = self.floating();
+        let mut floats_on = false;
         match command {
             Command::Focus(dir) => {
                 // From another program's window, back to the tiles first.
-                if own.is_some() || front == state::desktop() || self.world.focused().is_none() {
-                    self.world.focus_toward(*dir);
-                }
+                let go_on = own.is_some() || front == state::desktop() || self.world.focused().is_none();
+                let went = !go_on || self.world.focus_toward(*dir);
                 self.bring_focused_to_front();
+                if !went {
+                    return Err("there is no window or screen that way".into());
+                }
             }
             Command::FocusUrgent => match self.all_urgent().last() {
-                Some(id) => drop(self.bring(*id)),
-                None => show("No window asks for attention"),
+                Some(id) => return self.bring(*id),
+                None => {
+                    show("No window asks for attention");
+                    return Err("no window asks for attention".into());
+                }
             },
             Command::Use(layout) => self.world.set_layout(*layout),
             Command::NextLayout => self.world.next_layout(),
@@ -475,20 +482,26 @@ impl Run {
                 self.turn();
             }
             Command::NextWorkspace | Command::PreviousWorkspace => {
-                self.world.show_next(*command == Command::NextWorkspace);
+                if !self.world.show_next(*command == Command::NextWorkspace) {
+                    return Err("this screen has no other workspace".into());
+                }
                 self.turn();
             }
             Command::LastWorkspace => {
-                self.world.show_last();
+                if !self.world.show_last() {
+                    return Err("no other workspace was in use before".into());
+                }
                 self.turn();
             }
             Command::MoveWorkspace(dir) => {
-                self.world.move_workspace(*dir);
+                if !self.world.move_workspace(*dir) {
+                    return Err("there is no screen that way".into());
+                }
                 self.turn();
             }
             Command::Pause => self.set_paused(!self.paused),
             Command::Quit => window::quit(),
-            _ if own.is_none() => {}
+            _ if own.is_none() => return Err("the window in front is none that Mochi Tiles arranges".into()),
             Command::Send(name) => {
                 if self.world.send_to(name) {
                     self.turned = true;
@@ -500,7 +513,11 @@ impl Run {
                 self.world.show(name);
                 self.turn();
             }
-            Command::Move(dir) => drop(self.world.shift(*dir)),
+            Command::Move(dir) => {
+                if !self.world.shift(*dir) {
+                    return Err("there is no window or screen that way".into());
+                }
+            }
             Command::Grow(dir) => {
                 let (axis, by) = match dir {
                     Dir::Right => (Axis::Across, GROW),
@@ -508,15 +525,22 @@ impl Run {
                     Dir::Down => (Axis::Down, GROW),
                     Dir::Up => (Axis::Down, -GROW),
                 };
-                self.world.grow(axis, by);
+                if !self.world.grow(axis, by) {
+                    return Err("it shares no room with another window that way".into());
+                }
             }
-            Command::Float => self.world.toggle_floating(),
+            Command::Float => floats_on = !self.world.toggle_floating(),
             Command::Fullscreen => self.world.toggle_fullscreen(),
-            Command::Turn => self.world.turn(),
+            Command::Turn => {
+                if !self.world.turn() {
+                    return Err("the window is in no split that could be turned".into());
+                }
+            }
             // The one in front itself, which may be a dialog of the world's window.
             Command::Close => front.into_iter().for_each(toplevel::close),
         }
         self.note_floats(&floating, own.filter(|_| *command == Command::Float).map(WindowId::raw));
+        if floats_on { Err("no tile is large enough for the window".into()) } else { Ok(()) }
     }
 
     /// Another workspace is shown: what is in use there comes to the front, once it is in sight.
@@ -622,7 +646,7 @@ impl Run {
             self.borders = self.looks.try_iter().last().or(self.borders);
             // Only the last counts: it is what the file says now.
             let settings = self.changes.try_iter().last();
-            let asked: Vec<(Ask, Answer)> = self.asked.try_iter().collect();
+            let asked: Vec<(Request, Answer)> = self.asked.try_iter().collect();
             if changed.is_empty() && news.is_empty() && settings.is_none() && asked.is_empty() {
                 break;
             }
@@ -651,8 +675,9 @@ impl Run {
             }
             for (ask, answer) in asked {
                 answer.send(match ask {
-                    Ask::Why => Ok(self.why()),
-                    Ask::Focus(id) => self.bring(id).map(|()| Fields::new()),
+                    Request::Why => Ok(self.why()),
+                    Request::Bring(id) => self.bring(id).map(|()| Fields::new()),
+                    Request::Run(command) => self.run_for_another(&command).map(|()| Fields::new()),
                 });
             }
         }
@@ -1038,7 +1063,7 @@ impl Run {
             return;
         }
         let front = toplevel::foreground();
-        self.shortcuts.set_pop(front.is_some_and(|front| AppWindow::of(front).title == "Mochi Pop"));
+        self.shortcuts.set_pop(front.is_some_and(is_pop));
         let mut front = front.map(toplevel::root_owner);
         if self.turned || self.turning {
             front = self.world.focused().map(WindowId::from_raw);
@@ -1089,6 +1114,11 @@ impl Run {
         let borders = self.borders.map(borders).unwrap_or_default();
         self.mover.arrange(Wanted { places, borders, hidden, front: to_front });
     }
+}
+
+/// Whether a window is Mochi's launcher, which is known by its title only.
+fn is_pop(window: WindowId) -> bool {
+    AppWindow::of(window).title == "Mochi Pop"
 }
 
 /// Whether they are the same screens in the same places. The room that the taskbar and Mochi's Bar leave may differ.

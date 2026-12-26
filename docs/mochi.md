@@ -72,7 +72,7 @@ let reply = poke::read_reply(&pipe::send("run blob.peek Copied 3 files", Duratio
 | Tiles keep clear of the Bar | the Bar is an app bar, so `Monitor::work` leaves it out already | no |
 | Workspaces on the Bar | the custom Bit below | no; a Bit of its own later |
 | Changes of layout or mode shown for a moment (pause does it) | `run blob.peek <text>` | no |
-| Pop runs this program's commands | `[pop.scripts]` in mochi.toml | no; a source of its own later |
+| Pop runs this program's commands | `tiles = "mochi-tiles run {args}"` in `[pop.scripts]` of mochi.toml | no; a source of its own later |
 | Flip, Tasks and Spread know windows on hidden workspaces | `mochi_windows::tiles`: mark what is hidden, answer `window.focus`; see below | no, done on both sides |
 
 Workspaces on the Bar, from the status file this program writes (ROADMAP, phase 3):

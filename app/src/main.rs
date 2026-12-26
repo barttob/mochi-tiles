@@ -5,6 +5,7 @@
 #![windows_subsystem = "windows"]
 
 mod args;
+mod ask;
 mod crash_test;
 mod found;
 mod memory;
@@ -35,6 +36,12 @@ fn main() -> ExitCode {
     let done = match role {
         Role::Plan(options) => settings::read(options.config.clone()).and_then(|config| plan::run(&options, &config)),
         Role::Why { program, config } => why::run(program.as_deref(), || settings::read(config)),
+        // Its failures may have to be JSON too.
+        Role::Run { command, json } => return ask::run(&command, json),
+        Role::Commands { json } => {
+            ask::list(json);
+            Ok(())
+        }
         Role::Render(options) => render::run(&options),
         Role::Check { config } => settings::read(config).map(|_| println!("ok")),
         Role::Start { config, only } => resident::start(config, only),

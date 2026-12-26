@@ -1,9 +1,10 @@
-//! What can be asked of Mochi Tiles by name, in `[keys]` and later from scripts.
+//! What can be asked of Mochi Tiles by name, in `[keys]` and from other programs.
 
 use std::fmt;
 
 use mochi_core::snap::Dir;
 
+use crate::Id;
 use crate::layout::Layout;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +40,54 @@ pub enum Command {
     Pause,
     /// Puts every window back and ends.
     Quit,
+}
+
+const DIR: &str = "left|right|up|down";
+const WORKSPACE: &str = "workspace";
+
+/// What another program asks for, a line on the pipe. A shell that is older or newer than this program asks too, so the
+/// lines have to stay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// What decided about each window.
+    Why,
+    Run(Command),
+    /// Goes to a window, wherever it is. The shell asks for it when somebody picks one that is hidden.
+    Bring(Id),
+}
+
+impl Request {
+    pub fn parse(line: &str) -> Result<Self, String> {
+        match line.trim() {
+            "why" => return Ok(Self::Why),
+            "quit" => return Ok(Self::Run(Command::Quit)),
+            _ => {}
+        }
+        let command = line.trim().strip_prefix("run ").ok_or("expected `run <command>`, `why` or `quit`")?;
+        Self::run(command)
+    }
+
+    /// The one that has a command done.
+    pub fn run(command: &str) -> Result<Self, String> {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        if let ["window.focus", id] = words[..]
+            && let Ok(id) = id.parse()
+        {
+            return Ok(Self::Bring(id));
+        }
+        Command::parse(command).map(Self::Run)
+    }
+}
+
+/// Its line on the pipe.
+impl fmt::Display for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Why => f.write_str("why"),
+            Self::Run(command) => write!(f, "run {command}"),
+            Self::Bring(id) => write!(f, "run window.focus {id}"),
+        }
+    }
 }
 
 /// Of a workspace's name.
@@ -105,6 +154,29 @@ impl Command {
         ("tiles.quit", "Mod+Shift+E"),
     ];
 
+    /// What each command does, for people and scripts: its name, what it takes, and the words.
+    pub const ABOUT: [(&str, &str, &str); 19] = [
+        ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
+        ("window.urgent", "", "Go to the window whose program asked for attention last"),
+        ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
+        ("window.grow", DIR, "Make the window wider (right), narrower (left), taller (down) or lower (up)"),
+        ("window.float", "", "Take the window out of its tile, or put it back into one"),
+        ("window.fullscreen", "", "Give the window the whole screen, or take it back"),
+        ("window.close", "", "Close the window, as its own button does"),
+        ("window.send", WORKSPACE, "Send the window to a workspace, and stay"),
+        ("window.take", WORKSPACE, "Go to a workspace with the window"),
+        ("workspace.show", WORKSPACE, "Go to a workspace"),
+        ("workspace.next", "", "Go to the next workspace of the screen in use"),
+        ("workspace.previous", "", "Go to the workspace before it"),
+        ("workspace.last", "", "Go to the workspace that was in use before"),
+        ("workspace.move", DIR, "Move the workspace to the screen that way"),
+        ("layout.turn", "", "Put the window and the one beside it above each other, or back"),
+        ("layout.next", "", "Use the next layout"),
+        ("layout.use", "dwindle|master|monocle", "Use that layout"),
+        ("tiles.pause", "", "Move nothing and let go of the shortcuts, or go on"),
+        ("tiles.quit", "", "Put every window back and end"),
+    ];
+
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut words = text.split_whitespace();
         let (name, argument) = (words.next().unwrap_or_default(), words.next());
@@ -141,7 +213,7 @@ impl Command {
             "layout.next" => (Self::NextLayout, false),
             "tiles.pause" => (Self::Pause, false),
             "tiles.quit" => (Self::Quit, false),
-            _ => return Err(format!("'{name}' is not a command")),
+            _ => return Err(format!("'{name}' is not a command; `mochi-tiles commands` lists them")),
         };
         if words.next().is_some() || argument.is_some() != takes_one {
             return Err(format!("'{text}' says more than {name} takes"));
@@ -198,6 +270,37 @@ mod tests {
             assert_eq!(Command::parse(name).unwrap().to_string(), name);
         }
         assert_eq!(Command::parse("  window.focus   left "), Ok(Command::Focus(Dir::Left)));
+    }
+
+    #[test]
+    fn every_command_is_explained_once() {
+        let name = |text: &'static str| text.split(' ').next().unwrap();
+        for (known, _) in Command::DEFAULTS {
+            let of = Command::ABOUT.iter().filter(|(about, ..)| *about == name(known));
+            let takes: Vec<bool> = of.map(|(_, takes, _)| !takes.is_empty()).collect();
+            assert_eq!(takes, [known.contains(' ')], "{known}");
+        }
+        assert!(
+            Command::ABOUT.iter().all(|(about, ..)| Command::DEFAULTS.iter().any(|(known, _)| name(known) == *about))
+        );
+    }
+
+    #[test]
+    fn requests_are_read_as_they_are_written() {
+        for (line, wanted) in [
+            ("why", Request::Why),
+            ("run window.focus left", Request::Run(Command::Focus(Dir::Left))),
+            ("run window.focus 66190", Request::Bring(66190)),
+            ("run workspace.show 3", Request::Run(Command::Show("3".into()))),
+        ] {
+            assert_eq!((Request::parse(line), wanted.to_string().as_str()), (Ok(wanted.clone()), line));
+        }
+        assert_eq!(Request::parse("quit"), Ok(Request::Run(Command::Quit)));
+        for wrong in
+            ["", "run", "run ", "window.close", "run window.focus 1 2", "run window.focus 99999999999999999999"]
+        {
+            assert!(Request::parse(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
