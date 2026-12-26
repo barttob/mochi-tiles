@@ -11,6 +11,7 @@ mod crash_test;
 mod found;
 mod memory;
 mod mover;
+mod overlay;
 mod plan;
 mod render;
 mod resident;
@@ -55,6 +56,7 @@ fn main() -> ExitCode {
         Role::Restore { state } => restore(state),
         Role::CrashTest { runs } => crash_test::run(runs),
         Role::Keeper { watch, state } => way_back::keep(watch, &state),
+        Role::Overlay => overlay::role(),
         Role::Dummies => crash_test::dummies(),
         Role::Shuffle { state, windows } => crash_test::shuffle(state, &windows),
         Role::Help => {

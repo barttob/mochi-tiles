@@ -22,7 +22,7 @@ Colours, corners and motion are not here: they are Mochi Shell's `[glaze]`, in `
 `"Win+Alt"`. With Win alone most shortcuts are taken by Windows.
 
 A line in `[keys]` changes the shortcut of one command; the others stay. `""` switches one off. A shortcut that you give to another
-command is taken from the default that had it. Keys are letters, digits, F1 to F24, `Left`, `Right`, `Up`, `Down`, `Space`, `Enter`, `Tab`,
+command is taken from the default that had it. Several for one command have commas between: `"Mod+H, Mod+Left"`. Keys are letters, digits, F1 to F24, `Left`, `Right`, `Up`, `Down`, `Space`, `Enter`, `Tab`,
 `Escape`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Comma`, `Period`, `Minus`, `Plus` and `Backtick`.
 
 | Command | Default | What it does |
@@ -44,6 +44,8 @@ command is taken from the default that had it. Keys are letters, digits, F1 to F
 | `workspace.next`, `workspace.previous` | Mod+Period, Mod+Comma | goes round the workspaces of the screen in use |
 | `workspace.last` | Mod+Backtick | the one in use before |
 | `workspace.move left` (`down`, `up`, `right`) | none | the whole workspace goes to the screen that way |
+| `mode.start resize` (or another mode) | Mod+R | its keys count, below; again, and it ends |
+| `mode.end` | none | ends the mode, as Escape does |
 | `tiles.pause` | Mod+Shift+P | moves nothing and frees every other shortcut but the next, for a game or a program that needs them; again, and every window goes to its place |
 | `tiles.quit` | Mod+Shift+E | puts every window back and ends, also while paused |
 
@@ -61,6 +63,23 @@ browsers:
 ```
 
 **Do not use Ctrl+Alt with a letter** if your keyboard has AltGr: it is the same to Windows, and letters such as ą or € are lost.
+
+## [mode.<name>]
+
+Keys that count only while the mode lasts, and need no modifier. The other shortcuts go on working. A pill at the bottom of the screen shows that it is on.
+
+`resize` is there already: Mod+R, then the arrows or H, J, K and L. A line in `keys` changes the keys of that command, as in `[keys]`. For a mode of your own:
+
+```toml
+[keys]
+"mode.start go" = "Mod+G"
+
+[mode.go]
+keys = { "workspace.show mail" = "M", "workspace.show 1" = "1, W", "mode.end" = "Q" }
+```
+
+A mode ends with Escape, always, and by itself when none of its keys was pressed for 5 seconds, since programs do not get them meanwhile. It also ends
+when Mochi's Pop opens and when Mochi Tiles is paused.
 
 ## Commands from scripts, Pop and the Bar
 
@@ -100,6 +119,7 @@ mochi-tiles watch | ForEach-Object {
 | Field | What it is |
 | --- | --- |
 | `paused` | whether `tiles.pause` is on |
+| `mode` | the name of the mode that is on, else `null` |
 | `focused` | the id of the window with the keyboard; `null` when that is none of these |
 | `workspaces` | those of the virtual desktop shown: numbers first, then names |
 
@@ -178,13 +198,4 @@ do = "float"
 exe = "code"
 title = "*settings*"
 do = "float"
-```
-
-## Planned
-
-Names to use when their phase comes, so that they fit the rest. None of this is read yet, and using it is an error.
-
-```toml
-[mode.resize]                     # phase 3
-keys = { "window.grow left" = "Left", "window.grow right" = "Right" }
 ```

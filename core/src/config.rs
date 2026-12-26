@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use mochi_core::config::{ConfigError, line_of};
 use mochi_core::hotkey::Hotkey;
+use mochi_core::keys::vk;
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -22,7 +23,10 @@ pub struct Config {
     #[serde(rename = "mod")]
     modifier: Spanned<String>,
     /// The shortcuts that differ from `Command::DEFAULTS`, by command.
-    keys: BTreeMap<Spanned<String>, Spanned<String>>,
+    keys: Keys,
+    /// More shortcuts that apply only while their mode lasts, by its name.
+    #[serde(rename = "mode")]
+    modes: BTreeMap<Spanned<String>, ModeConfig>,
     pub layout: LayoutConfig,
     pub gaps: Gaps,
     /// What is different about some workspaces, by name.
@@ -40,7 +44,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             modifier: spanned("Alt".into()),
-            keys: BTreeMap::new(),
+            keys: Keys::new(),
+            modes: BTreeMap::new(),
             layout: LayoutConfig::default(),
             gaps: Gaps::default(),
             workspaces: Workspaces::new(),
@@ -49,6 +54,27 @@ impl Default for Config {
         }
     }
 }
+
+/// Ends every mode.
+pub const ESCAPE: Hotkey = Hotkey { modifiers: 0, vk: vk::ESCAPE };
+
+/// Shortcuts by command, several of them with commas between.
+type Keys = BTreeMap<Spanned<String>, Spanned<String>>;
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct ModeConfig {
+    keys: Keys,
+}
+
+/// The mode that is there without settings, and its keys.
+const RESIZE: &str = "resize";
+const RESIZE_KEYS: [(&str, &str); 4] = [
+    ("window.grow left", "Left, H"),
+    ("window.grow down", "Down, J"),
+    ("window.grow up", "Up, K"),
+    ("window.grow right", "Right, L"),
+];
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -188,7 +214,20 @@ impl Config {
         range(&config.layout.master, "master", 10.0, 90.0)?;
         range(&config.gaps.inner, "inner", 0.0, 64.0)?;
         range(&config.gaps.outer, "outer", 0.0, 64.0)?;
-        config.check_keys(text)?;
+        if let Err(message) = config.hotkeys("Mod+A", false) {
+            return Err(ConfigError::at(text, config.modifier.span().start, message));
+        }
+        config.check_keys(text, &config.keys, false)?;
+        for (name, mode) in &config.modes {
+            let wrong = |message: String| Err(ConfigError::at(text, name.span().start, message));
+            if !is_workspace(name.get_ref()) {
+                return wrong(format!("a mode's name is one word of up to {LONGEST} letters"));
+            }
+            config.check_keys(text, &mode.keys, true)?;
+            if config.mode(name.get_ref()).is_none_or(|keys| keys.is_empty()) {
+                return wrong("a mode needs keys".into());
+            }
+        }
         for (name, own) in &config.workspaces {
             let wrong = |at: usize, message: String| Err(ConfigError::at(text, at, message));
             if !is_workspace(name.get_ref()) {
@@ -210,60 +249,90 @@ impl Config {
         Ok(config)
     }
 
-    fn check_keys(&self, text: &str) -> Result<(), ConfigError> {
+    /// `plain` is for the keys of a mode, which need no modifier.
+    fn check_keys(&self, text: &str, keys: &Keys, plain: bool) -> Result<(), ConfigError> {
         let wrong = |at: usize, message: String| Err(ConfigError::at(text, at, message));
-        if let Err(message) = self.hotkey("Mod+A") {
-            return wrong(self.modifier.span().start, message);
-        }
-        let mut seen: Vec<(Command, Option<Hotkey>)> = Vec::new();
+        let mut seen: Vec<(Command, Vec<Hotkey>)> = Vec::new();
         // As they are in the file, so that of two the second is the wrong one.
-        let mut keys: Vec<_> = self.keys.iter().collect();
+        let mut keys: Vec<_> = keys.iter().collect();
         keys.sort_by_key(|(name, _)| name.span().start);
-        for (name, shortcut) in keys {
+        for (name, shortcuts) in keys {
             let command = match Command::parse(name.get_ref()) {
                 Ok(command) => command,
                 Err(message) => return wrong(name.span().start, message),
             };
-            let hotkey = match self.hotkey(shortcut.get_ref()) {
-                Ok(hotkey) => hotkey,
-                Err(message) => return wrong(shortcut.span().start, message),
+            if let Command::StartMode(mode) = &command
+                && self.mode(mode).is_none()
+            {
+                return wrong(name.span().start, format!("there is no [mode.{mode}]"));
+            }
+            let hotkeys = match self.hotkeys(shortcuts.get_ref(), plain) {
+                Ok(hotkeys) => hotkeys,
+                Err(message) => return wrong(shortcuts.span().start, message),
             };
+            if hotkeys.contains(&ESCAPE) {
+                return wrong(shortcuts.span().start, "Escape ends every mode, and can do nothing else".into());
+            }
             if seen.iter().any(|(other, _)| *other == command) {
                 return wrong(name.span().start, format!("{command} is there twice"));
             }
-            let taken = seen.iter().find(|(_, other)| hotkey.is_some() && *other == hotkey);
-            if let (Some((other, _)), Some(hotkey)) = (taken, hotkey) {
-                return wrong(shortcut.span().start, format!("{hotkey} is for {other} already"));
+            for hotkey in &hotkeys {
+                if let Some((other, _)) = seen.iter().find(|(_, others)| others.contains(hotkey)) {
+                    return wrong(shortcuts.span().start, format!("{hotkey} is for {other} already"));
+                }
             }
-            seen.push((command, hotkey));
+            seen.push((command, hotkeys));
         }
         Ok(())
     }
 
-    /// Reads a shortcut, in which `Mod` is the modifier of the settings; None for an empty one.
-    fn hotkey(&self, text: &str) -> Result<Option<Hotkey>, String> {
+    /// Reads shortcuts, in which `Mod` is the modifier of the settings; none for an empty text. Only with `plain` may a key
+    /// stand alone, which would be taken from every program.
+    fn hotkeys(&self, text: &str, plain: bool) -> Result<Vec<Hotkey>, String> {
         if text.trim().is_empty() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let part = |part: &str| {
             let part = part.trim();
             if part.eq_ignore_ascii_case("mod") { self.modifier.get_ref().clone() } else { part.into() }
         };
-        Hotkey::parse(&text.split('+').map(part).collect::<Vec<String>>().join("+")).map(Some)
+        let read = |one: &str| {
+            if plain && !one.contains('+') {
+                // The shell's parser wants a modifier.
+                return Hotkey::parse(&format!("Alt+{one}")).map(|hotkey| Hotkey { modifiers: 0, ..hotkey });
+            }
+            Hotkey::parse(&one.split('+').map(part).collect::<Vec<String>>().join("+"))
+        };
+        text.split(',').map(read).collect()
     }
 
-    /// The shortcuts in use. One of the user's takes its keys from the default that has them.
+    /// The shortcuts in use.
     pub fn shortcuts(&self) -> Vec<(Hotkey, Command)> {
+        self.with_defaults(&Command::DEFAULTS, &self.keys, false)
+    }
+
+    /// The keys of a mode, without Escape, which ends every one. None when there is no such mode.
+    pub fn mode(&self, name: &str) -> Option<Vec<(Hotkey, Command)>> {
+        let own = self.modes.get(name).map(|mode| &mode.keys);
+        let defaults: &[_] = if name == RESIZE { &RESIZE_KEYS } else { &[] };
+        (own.is_some() || !defaults.is_empty()).then(|| self.with_defaults(defaults, own.unwrap_or(&Keys::new()), true))
+    }
+
+    /// The user's shortcuts and those of the defaults that they leave: a command has the user's or the default ones, and a
+    /// key of the user's is taken from the default that has it.
+    fn with_defaults(&self, defaults: &[(&str, &str)], own: &Keys, plain: bool) -> Vec<(Hotkey, Command)> {
         // What cannot be read was refused by `parse`.
-        let read = |name: &str, shortcut: &str| Some((self.hotkey(shortcut).ok()?, Command::parse(name).ok()?));
-        let own: Vec<(Option<Hotkey>, Command)> =
-            self.keys.iter().filter_map(|(name, shortcut)| read(name.get_ref(), shortcut.get_ref())).collect();
-        let free = |(hotkey, command): &(Option<Hotkey>, Command)| {
-            !own.iter().any(|(taken, other)| other == command || taken.is_some() && taken == hotkey)
+        let read = |name: &str, keys: &str| Some((self.hotkeys(keys, plain).ok()?, Command::parse(name).ok()?));
+        let own: Vec<(Vec<Hotkey>, Command)> =
+            own.iter().filter_map(|(name, keys)| read(name.get_ref(), keys.get_ref())).collect();
+        let each = |(keys, command): (Vec<Hotkey>, Command)| {
+            keys.into_iter().map(move |hotkey| (hotkey, command.clone())).collect::<Vec<_>>()
         };
-        let defaults = Command::DEFAULTS.iter().filter_map(|(name, shortcut)| read(name, shortcut)).filter(free);
-        let all: Vec<_> = defaults.chain(own.iter().cloned()).collect();
-        all.into_iter().filter_map(|(hotkey, command)| Some((hotkey?, command))).collect()
+        let free = |(hotkey, command): &(Hotkey, Command)| {
+            !own.iter().any(|(keys, other)| other == command || keys.contains(hotkey))
+        };
+        let defaults = defaults.iter().filter_map(|(name, keys)| read(name, keys)).flat_map(each).filter(free);
+        defaults.chain(own.iter().cloned().flat_map(each)).collect()
     }
 
     /// What to do with a window: as its first rule says; without one, windows kept on top and those of a fixed size float
@@ -294,7 +363,7 @@ pub const TEMPLATE: &str = "\
 
 # mod = \"Alt\"                   # what Mod stands for in [keys]: Alt, Win, Win+Alt …
 
-# [keys]                        # a line changes one shortcut, the others stay; \"\" switches one off
+# [keys]                        # a line changes one shortcut, the others stay; \"\" switches one off, commas are for several
 # \"window.focus left\" = \"Mod+H\"          # goes to the window that way, or on to the next screen
 # \"window.focus down\" = \"Mod+J\"
 # \"window.focus up\" = \"Mod+K\"
@@ -342,8 +411,14 @@ pub const TEMPLATE: &str = "\
 # \"workspace.move down\" = \"\"
 # \"workspace.move up\" = \"\"
 # \"workspace.move right\" = \"\"
+# \"mode.start resize\" = \"Mod+R\"        # more keys until Escape, or until none was pressed for a while
+# \"mode.end\" = \"\"                       # as Escape does
 # \"tiles.pause\" = \"Mod+Shift+P\"          # moves nothing and frees the other shortcuts, until pressed again
 # \"tiles.quit\" = \"Mod+Shift+E\"           # puts every window back and ends, also while paused
+
+# Keys that count only while a mode lasts, here the one there is. A table for each: \"mode.start <name>\" starts it.
+# [mode.resize]
+# keys = { \"window.grow left\" = \"Left, H\", \"window.grow down\" = \"Down, J\", \"window.grow up\" = \"Up, K\", \"window.grow right\" = \"Right, L\" }
 
 # [layout]
 # default = \"dwindle\"           # dwindle | master | monocle
@@ -408,6 +483,36 @@ mod tests {
         assert_eq!((own("window.float"), own("window.close").as_deref()), (None, Some("Win+Alt+Q")));
         let taken = shortcuts("[keys]\n'layout.use master' = 'Alt+M'");
         assert_eq!((taken("layout.use master").as_deref(), taken("layout.next")), (Some("Alt+M"), None));
+        let both = Config::parse("[keys]\n'window.focus left' = 'Mod+H, Mod+Left'").unwrap().shortcuts();
+        assert_eq!(both.iter().filter(|(_, command)| command.to_string() == "window.focus left").count(), 2);
+    }
+
+    #[test]
+    fn a_mode_has_plain_keys_and_escape_stays_free() {
+        let of = |text: &str, mode: &str| {
+            let keys = Config::parse(text).unwrap().mode(mode)?;
+            let mut all: Vec<_> = keys.iter().map(|(key, command)| format!("{key} {command}")).collect();
+            all.sort();
+            Some(all)
+        };
+        let resize = of("", "resize").unwrap();
+        assert_eq!((resize.len(), resize[1].as_str()), (8, "H window.grow left"));
+        assert_eq!(of("", "move"), None);
+        let own = "[mode.resize]\nkeys = { 'window.grow left' = 'A', 'window.float' = 'H, Shift+Down' }";
+        let resize = of(own, "resize").unwrap();
+        assert!(resize.contains(&"A window.grow left".into()) && resize.contains(&"H window.float".into()));
+        assert!(
+            resize.contains(&"Shift+Down window.float".into()) && !resize.contains(&"Left window.grow left".into())
+        );
+        let go =
+            "[keys]\n'mode.start go' = 'Mod+G'\n[mode.go]\nkeys = { 'workspace.show mail' = 'M', 'mode.end' = 'Q' }";
+        assert_eq!(of(go, "go").unwrap(), ["M workspace.show mail", "Q mode.end"]);
+        let line = |text: &str| Config::parse(text).unwrap_err().line;
+        assert_eq!(line("[mode.go]\nkeys = { 'window.float' = 'Escape' }"), 2);
+        assert_eq!(line("[mode.go]\nkeys = { 'window.float' = 'Nope' }"), 2);
+        assert_eq!(line("[mode.go]\nkeys = { 'window.float' = 'A', 'window.close' = 'B, A' }"), 2);
+        assert_eq!(line("\n[mode.go]\nkeys = {}"), 2);
+        assert_eq!(line("[keys]\n'window.float' = 'Mod+X'\n'mode.start go' = 'Mod+G'"), 3);
     }
 
     #[test]
@@ -468,6 +573,8 @@ mod tests {
             all
         };
         assert_eq!(sorted(&written), sorted(&Config::default()));
+        let resize = |config: &Config| config.mode("resize").unwrap().len();
+        assert_eq!((written.modes.len(), resize(&written)), (1, resize(&Config::default())));
         let (is, default) = (&written, Config::default());
         assert_eq!((is.layout.default, is.rules.len(), is.workspaces.len()), (default.layout.default, 1, 1));
         assert_eq!(is.layout.master.get_ref(), default.layout.master.get_ref());

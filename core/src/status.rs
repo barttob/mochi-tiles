@@ -9,7 +9,13 @@ use crate::world::{World, order};
 
 /// The workspaces by their names, numbers first. `focused` is the window that has the keyboard, if it is one of the
 /// world's, and `program` says whose a window is.
-pub fn status(world: &World, focused: Option<Id>, paused: bool, program: impl Fn(Id) -> String) -> Fields {
+pub fn status(
+    world: &World,
+    focused: Option<Id>,
+    paused: bool,
+    mode: Option<&str>,
+    program: impl Fn(Id) -> String,
+) -> Fields {
     let mut all = Vec::new();
     for (at, desk) in world.desks().iter().enumerate() {
         let shown = std::iter::once((true, &desk.workspace));
@@ -41,6 +47,7 @@ pub fn status(world: &World, focused: Option<Id>, paused: bool, program: impl Fn
     let workspaces = Json::Array(workspaces.collect());
     vec![
         ("paused".into(), Json::Bool(paused)),
+        ("mode".into(), mode.map_or(Json::Null, poke::text)),
         ("focused".into(), focused.map_or(Json::Null, number)),
         ("workspaces".into(), workspaces),
     ]
@@ -60,6 +67,9 @@ pub fn plain(fields: &Fields) -> String {
     let mut out = Vec::new();
     if field("paused") == Some(&Json::Bool(true)) {
         out.push("Mochi Tiles is paused and moves nothing.".to_string());
+    }
+    if let Some(Json::String(mode)) = field("mode") {
+        out.push(format!("Mode {mode} is on."));
     }
     for workspace in field("workspaces").map(Json::items).unwrap_or_default() {
         let flags = is(workspace, &[("shown", "shown"), ("in_use", "in use"), ("urgent", "asks for attention")]);
@@ -172,12 +182,12 @@ mod tests {
         world.call(8);
         world.minimise(8);
         world.set_layout(Layout::Master);
-        let fields = status(&world, Some(7), true, |id| format!("app \"{id}\""));
+        let fields = status(&world, Some(7), true, Some("resize"), |id| format!("app \"{id}\""));
         let read = json::parse(&Json::Object(fields.clone()).to_string()).unwrap();
         assert_eq!(read, Json::Object(fields.clone()));
         let names: Vec<_> = read.get("workspaces").unwrap().items().iter().map(|w| w.get("name").unwrap()).collect();
         assert_eq!(names, [&poke::text("1"), &poke::text("2"), &poke::text("mail")]);
-        let words = "Mochi Tiles is paused and moves nothing.\n\
+        let words = "Mochi Tiles is paused and moves nothing.\nMode resize is on.\n\
             workspace 1: screen 1, master, shown, in use\n    7 app \"7\", in front\n\
             workspace 2: screen 2, dwindle, shown\n\
             workspace mail: screen 1, dwindle, asks for attention\n    8 app \"8\", floats, minimised, asks for attention";

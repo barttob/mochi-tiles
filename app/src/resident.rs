@@ -13,7 +13,7 @@ use mochi_core::geometry::Rect;
 use mochi_core::json::Json;
 use mochi_core::poke::{self, Answer, Fields};
 use mochi_core::snap::Dir;
-use mochi_glaze::Palette;
+use mochi_glaze::{Palette, Theme};
 use mochi_look::LookWatch;
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::pipe::{self, PipeServer};
@@ -25,7 +25,7 @@ use mochi_windows::{appbar, desktops, system, tiles};
 use tiles_core::Id;
 use tiles_core::arrangement::{self, Kept};
 use tiles_core::command::{Command, Request};
-use tiles_core::config::{Config, Treat, is_news};
+use tiles_core::config::{Config, ESCAPE, Treat, is_news};
 use tiles_core::status;
 use tiles_core::tree::Axis;
 use tiles_core::why::Reason;
@@ -40,10 +40,11 @@ use crate::bar::Bar;
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Colour, Front, Hide, Mover, MoverNews, Place, Wanted};
-use crate::shortcuts::{HELD, Shortcuts};
+use crate::overlay::Overlay;
+use crate::shortcuts::{HELD, MODE, Shortcuts};
 use crate::watch::Watcher;
 use crate::why::{self, Known};
-use crate::{found, settings, way_back};
+use crate::{found, settings, view, way_back};
 
 /// Looks at windows that moved, once they have been still for `STILL`.
 const LOOK: usize = 1;
@@ -144,7 +145,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     let (tell, looks) = mpsc::channel();
     let waker = window.waker();
     let look = LookWatch::start(move |theme| {
-        let _ = tell.send(Borders::of(&theme.palette));
+        let _ = tell.send(theme);
         waker.wake();
     });
     *run.borrow_mut() = Some(Run {
@@ -168,7 +169,8 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         asked,
         watchers: Vec::new(),
         shortcuts,
-        borders: None,
+        theme: None,
+        mode: None,
         look,
         looks,
         turned: false,
@@ -357,9 +359,11 @@ struct Run {
     watchers: Vec<Watcher>,
     shortcuts: Shortcuts,
     /// None until the look is read, a moment after the start.
-    borders: Option<Borders>,
+    theme: Option<Theme>,
+    /// The keys of [mode.<name>] count now.
+    mode: Option<Mode>,
     look: LookWatch,
-    looks: Receiver<Borders>,
+    looks: Receiver<Theme>,
     /// The world's window in use is to come to the front with the next arrangement.
     turned: bool,
     /// The Mover is at that. Until then Windows' window in front is not the one in use.
@@ -377,11 +381,24 @@ struct Run {
     heard: Rc<Heard>,
 }
 
+/// A mode that is on.
+struct Mode {
+    name: String,
+    /// What is shown of it, and where.
+    words: [String; 3],
+    screen: Screen,
+    _overlay: Overlay,
+}
+
 impl Run {
     fn event(&mut self, window: Window, event: WindowEvent) {
         match event {
             WindowEvent::Wake => self.catch_up(window),
             WindowEvent::Timer(LOOK) => self.look_at_moved(window),
+            WindowEvent::Timer(MODE) => {
+                self.end_mode();
+                self.catch_up(window);
+            }
             WindowEvent::Timer(HELD) => self.shortcuts.look_at_held(),
             WindowEvent::Hotkey(id) => {
                 if let Some(command) = self.shortcuts.pressed(id) {
@@ -508,6 +525,13 @@ impl Run {
                 }
                 self.turn();
             }
+            Command::StartMode(name) => {
+                // Its shortcut ends it too.
+                if !self.end_mode().is_some_and(|ended| ended == *name) {
+                    self.start_mode(name)?;
+                }
+            }
+            Command::EndMode => return self.end_mode().map(drop).ok_or("no mode is on".into()),
             Command::Pause => self.set_paused(!self.paused),
             Command::Quit => window::quit(),
             _ if own.is_none() => return Err("the window in front is none that Mochi Tiles arranges".into()),
@@ -552,6 +576,27 @@ impl Run {
         if floats_on { Err("no tile is large enough for the window".into()) } else { Ok(()) }
     }
 
+    fn start_mode(&mut self, name: &str) -> Result<(), String> {
+        let mut keys = self.config.mode(name).ok_or(format!("there is no [mode.{name}] in tiles.toml"))?;
+        let words = view::mode(name, &keys.iter().map(|(key, _)| key.to_string()).collect::<Vec<_>>());
+        keys.push((ESCAPE, Command::EndMode));
+        self.shortcuts.start_mode(keys);
+        let screen = self.world.current().screen.clone();
+        let overlay = self.show_mode(&words, &screen);
+        self.mode = Some(Mode { name: name.into(), words, screen, _overlay: overlay });
+        Ok(())
+    }
+
+    fn show_mode(&self, words: &[String; 3], screen: &Screen) -> Overlay {
+        Overlay::show(words, screen, &self.theme.clone().unwrap_or_else(mochi_look::quick))
+    }
+
+    /// Returns the name of the one that was on.
+    fn end_mode(&mut self) -> Option<String> {
+        self.shortcuts.end_mode();
+        self.mode.take().map(|mode| mode.name)
+    }
+
     /// Another workspace is shown: what is in use there comes to the front, once it is in sight.
     fn turn(&mut self) {
         self.turned = true;
@@ -576,6 +621,7 @@ impl Run {
     /// Going on, every window goes to its place again.
     fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
+        self.end_mode();
         self.shortcuts.set_paused(paused);
         // The Mover may be about to ask a window once more.
         self.mover.arrange(Wanted { hidden: self.hidden(), ..Wanted::default() });
@@ -652,7 +698,7 @@ impl Run {
         loop {
             let changed = std::mem::take(&mut *self.heard.changed.borrow_mut());
             let news: Vec<MoverNews> = self.news.try_iter().collect();
-            self.borders = self.looks.try_iter().last().or(self.borders);
+            self.theme = self.looks.try_iter().last().or(self.theme.take());
             // Only the last counts: it is what the file says now.
             let settings = self.changes.try_iter().last();
             let asked: Vec<(Request, Answer)> = self.asked.try_iter().collect();
@@ -795,6 +841,7 @@ impl Run {
         if new == self.config {
             return;
         }
+        self.end_mode();
         self.shortcuts.replace(new.shortcuts());
         self.worlds().for_each(|world| world.follow(&new));
         let old = std::mem::replace(&mut self.config, new);
@@ -845,7 +892,9 @@ impl Run {
             let identity = tasks::identity(WindowId::from_raw(id));
             found::name(&identity.map(|identity| identity.exe).unwrap_or_default())
         };
-        status::status(&self.world, focused.filter(|id| self.world.in_sight(*id)), self.paused, program)
+        let focused = focused.filter(|id| self.world.in_sight(*id));
+        let mode = self.mode.as_ref().map(|mode| mode.name.as_str());
+        status::status(&self.world, focused, self.paused, mode, program)
     }
 
     fn why(&self) -> Fields {
@@ -1093,13 +1142,23 @@ impl Run {
             return;
         }
         let front = toplevel::foreground();
-        self.shortcuts.set_pop(front.is_some_and(is_pop));
+        let pop = front.is_some_and(is_pop);
+        self.shortcuts.set_pop(pop);
+        if pop {
+            // It is typed into.
+            self.end_mode();
+        }
         let mut front = front.map(toplevel::root_owner);
         if self.turned || self.turning {
             front = self.world.focused().map(WindowId::from_raw);
         }
         if let Some(front) = front {
             self.world.focus(front.raw());
+        }
+        let screen = &self.world.current().screen;
+        if let Some(mode) = self.mode.as_ref().filter(|mode| mode.screen != *screen) {
+            let overlay = self.show_mode(&mode.words, screen);
+            self.mode = self.mode.take().map(|mode| Mode { screen: screen.clone(), _overlay: overlay, ..mode });
         }
         *self.heard.urgent.borrow_mut() = self.all_urgent();
         let mut places = self.world.places();
@@ -1141,7 +1200,7 @@ impl Run {
         let others = || self.others.values().flat_map(|world| world.places()).map(|(id, _)| id);
         let known = self.heard.known.borrow();
         let borders = |borders| known.iter().copied().chain(others()).map(|id| colour(id, borders)).collect();
-        let borders = self.borders.map(borders).unwrap_or_default();
+        let borders = self.theme.as_ref().map(|theme| borders(Borders::of(&theme.palette))).unwrap_or_default();
         self.mover.arrange(Wanted { places, borders, hidden, front: to_front });
     }
 }

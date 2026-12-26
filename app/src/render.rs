@@ -1,9 +1,11 @@
-//! Draws every layout with one to six sample windows into PNG files.
+//! Draws every layout with one to six sample windows, and a mode, into PNG files.
 
 use mochi_core::geometry::Rect;
 use mochi_glaze::Scheme;
-use mochi_windows::paint::render_png;
+use mochi_ui::{DrawOp, RectF};
+use mochi_windows::paint::{TextMeasurer, render_png};
 use tiles_core::Id;
+use tiles_core::config::Config;
 use tiles_core::layout::{Layout, Room, Smallest};
 use tiles_core::workspace::Workspace;
 
@@ -40,6 +42,16 @@ pub fn run(options: &Render) -> Result<(), String> {
             println!("{}", path.display());
         }
     }
+    let measure = TextMeasurer::new().map_err(|error| error.to_string())?;
+    let keys = Config::default().mode("resize").unwrap_or_default();
+    let keys: Vec<String> = keys.iter().map(|(key, _)| key.to_string()).collect();
+    let (mut ops, width, height) = view::pill(&view::mode("resize", &keys), WIDTH, &theme, &measure);
+    let bounds = RectF::new(0.0, 0.0, width, height);
+    let colour = theme.palette.surface.with_alpha(255);
+    ops.insert(0, DrawOp::Fill { rect: bounds, radius: theme.radius, colour });
+    let path = options.out.join("mode.png");
+    render_png(&ops, width, height, options.scale, None, &path).map_err(|error| error.to_string())?;
+    println!("{}", path.display());
     Ok(())
 }
 
@@ -52,7 +64,7 @@ mod tests {
         for (scale, light) in [(1.0, false), (1.5, true), (2.0, false)] {
             let out = std::env::temp_dir().join(format!("mochi-tiles-render-{}-{scale}", std::process::id()));
             run(&Render { light, scale, out: out.clone() }).unwrap();
-            assert_eq!(std::fs::read_dir(&out).unwrap().count(), Layout::ALL.len() * 4);
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), Layout::ALL.len() * 4 + 1);
             std::fs::remove_dir_all(&out).unwrap();
         }
     }

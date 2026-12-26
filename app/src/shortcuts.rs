@@ -9,11 +9,16 @@ use tiles_core::command::Command;
 /// Looks whether the key of a shortcut is still down. Runs only while one is.
 pub const HELD: usize = 3;
 const HELD_MS: u32 = 15;
+/// A mode ends when none of its keys was pressed for so long: it has keys that people type with.
+pub const MODE: usize = 5;
+const MODE_MS: u32 = 5000;
 
 pub struct Shortcuts {
     window: Window,
     /// The id of each is its place here; with whether it is ours now.
     all: Vec<(Hotkey, Command, bool)>,
+    /// How many of them are always there. Those of a mode come after.
+    base: usize,
     /// Keys of shortcuts that are down since their first press.
     held: Vec<u16>,
     paused: bool,
@@ -23,13 +28,14 @@ pub struct Shortcuts {
 
 impl Shortcuts {
     pub fn register(window: Window, shortcuts: Vec<(Hotkey, Command)>) -> Self {
-        let mut all = Self { window, all: Vec::new(), held: Vec::new(), paused: false, pop: false };
+        let mut all = Self { window, all: Vec::new(), base: 0, held: Vec::new(), paused: false, pop: false };
         all.replace(shortcuts);
         all
     }
 
     /// Has these instead of those there were.
     pub fn replace(&mut self, shortcuts: Vec<(Hotkey, Command)>) {
+        self.end_mode();
         if self
             .all
             .iter()
@@ -40,6 +46,27 @@ impl Shortcuts {
         }
         self.let_go();
         self.all = shortcuts.into_iter().map(|(key, command)| (key, command, false)).collect();
+        self.base = self.all.len();
+        self.take();
+    }
+
+    /// Has these count too, and before the others, until the mode ends.
+    pub fn start_mode(&mut self, keys: Vec<(Hotkey, Command)>) {
+        self.end_mode();
+        self.all.extend(keys.into_iter().map(|(key, command)| (key, command, false)));
+        self.take();
+        self.window.set_timer(MODE, MODE_MS);
+    }
+
+    pub fn end_mode(&mut self) {
+        if self.all.len() == self.base {
+            return;
+        }
+        self.window.kill_timer(MODE);
+        for (id, _) in self.all.iter().enumerate().skip(self.base).filter(|(_, (.., ours))| *ours) {
+            hotkey::unregister(&self.window, id as i32);
+        }
+        self.all.truncate(self.base);
         self.take();
     }
 
@@ -65,8 +92,10 @@ impl Shortcuts {
     /// Takes every shortcut that is to be ours now, and lets go of the others. Says which another program has, and goes on
     /// with the rest.
     fn take(&mut self) {
+        let of_mode: Vec<Hotkey> = self.all[self.base..].iter().map(|(key, ..)| *key).collect();
         for (id, (key, command, ours)) in self.all.iter_mut().enumerate() {
-            let wanted = (!self.paused || command.works_paused()) && !(self.pop && is_row(key));
+            let hidden = id < self.base && of_mode.contains(key);
+            let wanted = !hidden && (!self.paused || command.works_paused()) && !(self.pop && is_row(key));
             if *ours && !wanted {
                 hotkey::unregister(&self.window, id as i32);
                 *ours = false;
@@ -86,6 +115,9 @@ impl Shortcuts {
         keyboard::tap(vk::MASK);
         // One may still be on its way while it is let go of.
         let (key, command, _) = self.all.get(usize::try_from(id).ok()?).filter(|(.., ours)| *ours)?.clone();
+        if self.all.len() > self.base {
+            self.window.set_timer(MODE, MODE_MS);
+        }
         // The masking key makes Windows send held keys again, although it was asked not to.
         if self.held.contains(&key.vk) {
             return command.repeats().then_some(command);

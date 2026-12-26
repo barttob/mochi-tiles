@@ -13,7 +13,7 @@
 - **On an empty screen the desktop gets the keyboard**, so that keys do not go on to the window before.
 - **Masking and holding as 0006 found** (`app/src/shortcuts.rs`). Only `window.grow` goes on while its keys are held.
 - **Growing is on Mod+Plus and Mod+Minus**, 5% of what the window divides with the one beside it. Ctrl would make Ctrl+Alt, which is
-  AltGr. A mode for it comes in phase 3.
+  AltGr. The mode for it is on Mod+R (0023).
 - **`layout.next` on Mod+M** instead of one key for each layout: Mod+D is a browser's address bar.
 - **A shortcut that is taken is named, and the rest work.**
 - **`tiles.pause` lets go of everything but itself and `tiles.quit`**, and moves nothing. The world goes on hearing what opens, closes and

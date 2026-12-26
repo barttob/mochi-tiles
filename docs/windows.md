@@ -100,9 +100,9 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
   menu, and with Alt+Shift it changes the keyboard layout.
 - **After that key `MOD_NOREPEAT` no longer holds repeats back.** Look at the pressed key every 15 ms until it is up, and take what
   arrives before as repeats.
-- A mode registers its keys when it begins, plain letters too, and unregisters them when it ends. **`Hotkey::parse` refuses plain
-  letters**, rightly for the shell; modes need a parser of their own. A mode ends with Escape, always, and by itself when nothing is
-  pressed for a while.
+- A mode registers its keys when it begins, plain letters too, and unregisters them when it ends. `Hotkey::parse` refuses plain
+  letters, rightly for the shell; `Config::hotkeys` reads them for modes. A mode ends with Escape, always, and by itself when nothing is
+  pressed for a while (0023).
 - Alt+letter is a menu's shortcut in many programs. It is still the best default; make changing the modifier one line in the settings
   (`mod = "Alt"`). Alt+Left and Alt+Right are Back and Forward, so directions are H, J, K and L.
 - With layouts that have AltGr (Polish, German), AltGr is Ctrl+Alt: a shortcut with Ctrl+Alt+letter takes letters away from people
@@ -122,7 +122,8 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
   answers `E_INVALIDARG` (0003).
 - `DWMWA_WINDOW_CORNER_PREFERENCE` chooses between Windows' corners and none; no radius of one's own.
 - Overlays (tabs of a group, a mode's name, where a dragged window will land) are windows of this program:
-  `WindowKind::Overlay` with `set_click_through`, made when shown and dropped after, like the shell's Snap.
+  `WindowKind::Overlay` with `set_click_through`, made when shown and dropped after, like the shell's Snap. **In a process of their own**: the
+  graphics device leaves 20 MB behind (0023).
 - **Moving a window smoothly means asking its program to draw itself anew for each step**, and many cannot at 60 a second. Two ways to try
   in phase 6: `SetWindowPos` for each frame, only the place and not the size; or a live preview (`thumbnails`) that glides in an overlay
   while the window itself jumps underneath. Off when `theme.motion` is false. If neither is good, no animation is better than a poor one.

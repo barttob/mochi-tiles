@@ -100,7 +100,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] `state --json`, and `watch`, which writes a line for each change ([0021](docs/decisions/0021-state-and-watch.md))
 - [x] `status.json` for Mochi's custom Bit, and the settings for it in the README ([0022](docs/decisions/0022-bar.md)); not seen on
       a Bar yet
-- [ ] Modes, shown while they last
+- [x] Modes, shown while they last ([0023](docs/decisions/0023-modes.md))
 - [ ] In the shell: a Bit for workspaces and a source for Pop, once the custom Bit has shown what is needed
 
 ## Phase 4: the mouse and the scratchpad

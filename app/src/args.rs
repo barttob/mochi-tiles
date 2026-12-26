@@ -71,6 +71,8 @@ pub enum Role {
         state: PathBuf,
     },
     Dummies,
+    /// Shows that a mode is on, until its input is closed.
+    Overlay,
     Shuffle {
         state: PathBuf,
         windows: Vec<isize>,
@@ -110,6 +112,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
         "crash-test" => Role::CrashTest { runs: 100 },
         "keeper" => Role::Keeper { watch: 0, state: PathBuf::new() },
         "dummies" => Role::Dummies,
+        "overlay" => Role::Overlay,
         "shuffle" => Role::Shuffle { state: PathBuf::new(), windows: Vec::new() },
         "help" | "--help" | "-h" => return Ok(Role::Help),
         other => return Err(format!("there is no role {other}")),

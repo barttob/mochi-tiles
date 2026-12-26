@@ -36,6 +36,9 @@ pub enum Command {
     /// Takes the window in use along to a workspace.
     Take(String),
     NextLayout,
+    /// Has the keys of a mode of the settings count until it ends.
+    StartMode(String),
+    EndMode,
     /// Moves nothing and lets go of the other shortcuts, until it is asked for again.
     Pause,
     /// Puts every window back and ends.
@@ -112,7 +115,7 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 49] = [
+    pub const DEFAULTS: [(&str, &str); 51] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -160,12 +163,14 @@ impl Command {
         ("workspace.move down", ""),
         ("workspace.move up", ""),
         ("workspace.move right", ""),
+        ("mode.start resize", "Mod+R"),
+        ("mode.end", ""),
         ("tiles.pause", "Mod+Shift+P"),
         ("tiles.quit", "Mod+Shift+E"),
     ];
 
     /// What each command does, for people and scripts: its name, what it takes, and the words.
-    pub const ABOUT: [(&str, &str, &str); 19] = [
+    pub const ABOUT: [(&str, &str, &str); 21] = [
         ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
         ("window.urgent", "", "Go to the window whose program asked for attention last"),
         ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
@@ -183,6 +188,8 @@ impl Command {
         ("layout.turn", "", "Put the window and the one beside it above each other, or back"),
         ("layout.next", "", "Use the next layout"),
         ("layout.use", "dwindle|master|monocle", "Use that layout"),
+        ("mode.start", "mode", "Have more keys count, as resize does, until Escape"),
+        ("mode.end", "", "End the mode, as Escape does"),
         ("tiles.pause", "", "Move nothing and let go of the shortcuts, or go on"),
         ("tiles.quit", "", "Put every window back and end"),
     ];
@@ -212,6 +219,11 @@ impl Command {
             "workspace.move" => (Self::MoveWorkspace(dir()?), true),
             "window.send" => (Self::Send(workspace()?), true),
             "window.take" => (Self::Take(workspace()?), true),
+            "mode.start" => {
+                let mode = argument.filter(|name| is_workspace(name));
+                (Self::StartMode(mode.ok_or("mode.start needs a mode, such as resize")?.into()), true)
+            }
+            "mode.end" => (Self::EndMode, false),
             "workspace.next" => (Self::NextWorkspace, false),
             "workspace.previous" => (Self::PreviousWorkspace, false),
             "workspace.last" => (Self::LastWorkspace, false),
@@ -263,6 +275,8 @@ impl fmt::Display for Command {
             Self::Close => f.write_str("window.close"),
             Self::Turn => f.write_str("layout.turn"),
             Self::Use(layout) => write!(f, "layout.use {}", layout.name()),
+            Self::StartMode(name) => write!(f, "mode.start {name}"),
+            Self::EndMode => f.write_str("mode.end"),
             Self::NextLayout => f.write_str("layout.next"),
             Self::Pause => f.write_str("tiles.pause"),
             Self::Quit => f.write_str("tiles.quit"),
