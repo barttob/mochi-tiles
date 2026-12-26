@@ -120,7 +120,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] Signed updates after a click (from `reference/tools/fresh/`, with this program's own names and **its own signing key**); each
       release keeps its symbol file
 - [x] Uninstalling and updating put every window back first
-- [ ] README with real pictures, and what to do when something goes wrong, `restore` first
+- [x] README with pictures of the layouts, drawn by `render`, and what to do when something goes wrong, `restore` first
+- [ ] A real picture of a desktop in the README, taken by whoever's desktop it is
 
 ## Phase 5: layouts
 

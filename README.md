@@ -37,6 +37,8 @@ named `MochiTilesSetup.exe` installs with a double click.
 
 `mochi-tiles uninstall`, or Windows' list of apps, puts every window back and removes it. Your settings stay, unless you say `--everything`.
 
+### Shortcuts
+
 | Shortcut | What it does |
 | --- | --- |
 | Alt+H, J, K, L | go to the window at the left, below, above, at the right, or on to the next screen |
@@ -57,16 +59,23 @@ named `MochiTilesSetup.exe` installs with a double click.
 [docs/config.md](docs/config.md#mod-and-keys) says how to change them. Scripts and Mochi's Pop can do the same with `mochi-tiles run workspace.show 2`;
 `mochi-tiles commands` lists what there is, and `mochi-tiles state` says what is on each workspace.
 
-| Layout | What it does |
-| --- | --- |
-| `dwindle` | each window halves the one it opens beside |
-| `master` | the first window large at the left, the others stacked at the right |
-| `monocle` | every window as large as the screen |
+### Layouts
+
+| `dwindle` | `master` | `monocle` |
+| --- | --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/pictures/dwindle-dark.png"><img src="assets/pictures/dwindle-light.png" alt="Six windows, each half as large as the one before it" width="270"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/pictures/master-dark.png"><img src="assets/pictures/master-light.png" alt="One large window at the left, five in a column at the right" width="270"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/pictures/monocle-dark.png"><img src="assets/pictures/monocle-light.png" alt="One window over the whole screen" width="270"></picture> |
+| each window halves the one it opens beside | the first window large at the left, the others stacked at the right | every window as large as the screen |
+
+Mochi Tiles drew these itself, with `mochi-tiles render`. The window in use has the accent of your wallpaper.
+
+### Workspaces
 
 A workspace belongs to a screen. There is one as soon as you go to it, and it is gone once you leave it empty. Alt+Tab and Mochi's taskbar find
 the windows of all of them, and go there. When a screen is unplugged its workspaces wait on the main one, and they go back with it. Quit and start again, and every window that is still open is in its place.
 
 Each virtual desktop of Windows has its own workspaces. A window that you show on all desktops is left alone.
+
+### Dragging
 
 Drag a tile by its title and the place it would get lights up. Drag the edge between two tiles and both change.
 
@@ -88,15 +97,36 @@ on_wheel_down = 'C:\path\to\mochi-tiles.exe run workspace.next'
 
 It shows `1 [2] 3! · (4)`: you are on 2, a window on 3 asks for attention, and the other screen shows 4. The wheel goes through the workspaces of the screen in use.
 
-### When something goes wrong
+### Settings
 
-Should a window ever get lost, `mochi-tiles restore` puts back every one that Mochi Tiles has changed.
+They are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)), and what you save there applies at once. Rules there say which windows float, are left
+alone, open on a workspace of their own or stay in sight on all of them. Colours, corners and motion are Mochi Shell's: change them there.
 
-Its settings are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)), and what you save there applies at once. Colours, corners and motion are Mochi
-Shell's: change them there.
+## When something goes wrong
 
-In `tiles.toml`, rules say which windows float, are left alone, open on a workspace of their own or stay in sight on all of them
-([docs/config.md](docs/config.md#rule)).
+**A window is gone, or everything is in the wrong place:**
+
+```powershell
+mochi-tiles restore
+```
+
+It puts back every window that Mochi Tiles has changed and ends it, also after a crash. One that hangs cannot be asked to end: the windows come back, and you
+end it in Task Manager. Alt+Shift+E does the same as long as it works. Without installing it, write
+`cargo run --release -- restore` in this folder.
+
+| What you see | What to do |
+| --- | --- |
+| `restore` says that some did not come back | their program hangs or runs as administrator. Wait for it or end it, then try again |
+| Mochi Tiles hangs, and you have no terminal | end `mochi-tiles.exe` in Task Manager, the one with the most memory if there are two: the other one puts the windows back |
+| A program does not get along with being tiled | `mochi-tiles why <program>` says what decided about it. Alt+V lets the window float; a [rule](docs/config.md#rule) with `do = "float"` or `"ignore"` does so for good |
+| A window is not tiled | `mochi-tiles why` says why. Windows of programs that run as administrator are always left alone |
+| A shortcut does nothing | another program may have it. `mochi-tiles quit`, then `mochi-tiles start` in a terminal, names each one that is taken. [Give the command another one](docs/config.md#mod-and-keys) |
+| A game or a program needs these keys | Alt+Shift+P pauses, and again goes on |
+| It does not start, or a change does nothing | `mochi-tiles check` names the mistake in `tiles.toml` and its line |
+| It should not start at sign-in any more | `mochi-tiles install --sign-in off` |
+| It crashed | the windows come back by themselves. `mochi-tiles crashes` lists the reports, which stay on your PC |
+
+[docs/privacy.md](docs/privacy.md) lists everything it reads and keeps. It never goes online.
 
 ## For developers
 
