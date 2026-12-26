@@ -63,6 +63,15 @@ impl Layout {
         Self::ALL.into_iter().find(|layout| layout.name() == name)
     }
 
+    /// The sides of a tile where a window can be put, the usual one first.
+    pub fn sides(self) -> &'static [Dir] {
+        match self {
+            Self::Dwindle => &[Dir::Right, Dir::Down, Dir::Left, Dir::Up],
+            Self::Scrolling => &[Dir::Right, Dir::Left],
+            Self::Master | Self::Monocle => &[],
+        }
+    }
+
     /// Whether no more than one of the windows that have these places can be seen at a time.
     pub fn shows_one(self, places: &[(Id, Rect)]) -> bool {
         self == Self::Monocle || places.len() == 1

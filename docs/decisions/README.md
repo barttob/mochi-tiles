@@ -39,3 +39,4 @@ and hold here too unless one here says otherwise.
 | [0031](0031-alone.md) | A window that is the only one to be seen can do without gaps and border, if wanted | Accepted |
 | [0032](0032-master.md) | The master layout has one or more large windows, on any side or in the middle | Accepted |
 | [0033](0033-scrolling.md) | The scrolling layout shows whole columns and hides the others | Accepted |
+| [0034](0034-next-window.md) | A key lights up where the next window opens, side by side | Accepted |

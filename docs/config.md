@@ -37,6 +37,8 @@ command is taken from the default that had it. Several for one command have comm
 | `window.fullscreen` | Mod+F | the whole screen but for the taskbar and Mochi's Bar, or back |
 | `window.close` | Mod+Q | closes it, as its own button does |
 | `layout.turn` | Mod+T | the window and the one beside it go above each other, or back |
+| `layout.open next` | Mod+O | lights up where the next window opens: the right half of the tile in use, and again below, left, above, and off. It is for one window, and forgotten after 30 seconds. For dwindle and scrolling |
+| `layout.open left` (`down`, `up`, `right`) | none | that side at once; again, and it is off |
 | `layout.next` | Mod+M | the next layout: dwindle, master, monocle, scrolling |
 | `layout.use dwindle` (`master`, `monocle`, `scrolling`) | none | that layout |
 | `layout.columns more` (`fewer`) | none | one more column of the scrolling layout in view, or one less |

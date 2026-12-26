@@ -127,7 +127,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 
 - [x] Scrolling: columns on a strip wider than the screen, whole ones only ([0033](docs/decisions/0033-scrolling.md))
 - [x] Master with several masters, on any side, and centred for very wide screens ([0032](docs/decisions/0032-master.md))
-- [ ] `layout.next left`: where the next window goes, shown before it opens
+- [x] `layout.open`: where the next window goes, shown before it opens ([0034](docs/decisions/0034-next-window.md))
 - [x] A layout for each workspace, changed while running ([0016](docs/decisions/0016-workspace-settings.md))
 - [x] No gaps or borders around a window that is alone, if wanted ([0031](docs/decisions/0031-alone.md))
 

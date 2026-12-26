@@ -382,13 +382,22 @@ impl Workspace {
     /// Gives a tiled window the half of another one's tile, which is at `place`, that the point is in. False when there is no room for
     /// both, or the layout has no halves.
     pub fn put_beside(&mut self, id: Id, other: Id, place: Rect, at: (i32, i32), room: &Room) -> bool {
-        let Some(side) = side_of(place, at).filter(|_| self.layout == Layout::Dwindle) else { return false };
+        let side = side_of(place, at).filter(|_| self.layout == Layout::Dwindle);
+        side.is_some_and(|side| self.put_at(id, other, side, room))
+    }
+
+    /// Puts a tiled window at that side of another one. False when there is no room for both, or the layout has no such place.
+    pub fn put_at(&mut self, id: Id, other: Id, side: Dir, room: &Room) -> bool {
+        if !self.layout.sides().contains(&side) {
+            return false;
+        }
         let before = self.tiled.clone();
         self.tiled.put_beside(id, other, side);
         let fits = self.fits(room);
         if !fits {
             self.tiled = before;
         }
+        self.keep_in_sight();
         fits
     }
 
@@ -440,7 +449,7 @@ impl Workspace {
         self.waits = false;
     }
 
-    fn last_tiled(&self) -> Option<Id> {
+    pub(crate) fn last_tiled(&self) -> Option<Id> {
         self.recent.iter().copied().find(|id| self.tiled.contains(*id))
     }
 }

@@ -72,6 +72,9 @@ const STRAY: Duration = Duration::from_secs(5);
 /// How long the pointer has to be on a window for that to get the keyboard: those that it only crosses are left out.
 const HOVER: usize = 6;
 const HOVER_MS: u32 = 40;
+/// For how long a place that was chosen for the next window is kept: one that is forgotten there would surprise.
+const CHOSEN: usize = 7;
+const CHOSEN_MS: u32 = 30_000;
 /// For how long a window that opens without the keyboard is kept from taking it.
 const QUIET: Duration = Duration::from_secs(1);
 /// How often a window that the user drags is looked at on its way.
@@ -191,6 +194,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         over: None,
         hold: None,
         landing: None,
+        chosen: false,
         look,
         looks,
         turned: false,
@@ -429,6 +433,8 @@ struct Run {
     hold: Option<Hold>,
     /// Shows where a tile would land, and what it shows; None while none is moved.
     landing: Option<(Overlay, Option<Rect>)>,
+    /// A place for the next window was just chosen.
+    chosen: bool,
     look: LookWatch,
     looks: Receiver<Theme>,
     /// The world's window in use is to come to the front with the next arrangement.
@@ -491,6 +497,11 @@ impl Run {
             WindowEvent::Timer(HOVER) => {
                 window.kill_timer(HOVER);
                 self.go_to_hovered();
+            }
+            WindowEvent::Timer(CHOSEN) => {
+                window.kill_timer(CHOSEN);
+                self.worlds().for_each(World::forget_next);
+                self.catch_up(window);
             }
             WindowEvent::Timer(COVERED) => {
                 window.kill_timer(COVERED);
@@ -650,6 +661,14 @@ impl Run {
                         _ => NO_MASTER.into(),
                     });
                 }
+            }
+            Command::Open(side) => {
+                if !self.world.choose_next(*side) {
+                    return Err(
+                        "there is no tile with room for another window there, or the layout has one place only".into(),
+                    );
+                }
+                self.chosen = true;
             }
             Command::Columns(more) => {
                 if !self.world.change_columns(*more) {
@@ -987,7 +1006,8 @@ impl Run {
     fn show_landing(&mut self) {
         let dragged = self.drag.as_ref().filter(|drag| drag.place.is_some()).map(|drag| drag.landing);
         let held = self.hold.as_ref().filter(|hold| hold.moves() && !self.heard.let_go.get()).map(|hold| hold.landing);
-        let Some(place) = dragged.or(held) else {
+        let chosen = self.world.next_place().filter(|_| !self.paused);
+        let Some(place) = dragged.or(held).or(chosen.map(Some)) else {
             self.landing = None;
             return;
         };
@@ -1079,6 +1099,11 @@ impl Run {
         self.arrange(window);
         if let_go {
             self.drag = None;
+        }
+        // One may have been chosen, or have its window now.
+        self.show_landing();
+        if std::mem::take(&mut self.chosen) {
+            window.set_timer(CHOSEN, CHOSEN_MS);
         }
         if !self.changing {
             self.memory.note(self.arrangement());

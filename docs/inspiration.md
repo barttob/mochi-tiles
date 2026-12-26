@@ -14,7 +14,7 @@ Read on 2026-12-25.
 | Hyprland | Here | Phase |
 | --- | --- | --- |
 | Dwindle: each window halves the one in use; the split follows the shape of its area | done. One difference: after the first resize by hand, splits keep their way (`preserve_split`), so nothing turns over by surprise | 0 |
-| `togglesplit`, `swapsplit`, `preselect`, `splitratio`, `movetoroot` | `layout.turn` (done in the rules), `layout.swap`, `layout.next left`, `window.grow`, later the rest | 1, 5 |
+| `togglesplit`, `swapsplit`, `preselect`, `splitratio`, `movetoroot` | `layout.turn` (done in the rules), `layout.swap`, `layout.open left` (done), `window.grow`, later the rest | 1, 5 |
 | Master: `mfact` 0.55, new windows on the stack, orientation, centred master | done, all but the first as options | 5 |
 | Monocle | done in the rules | 1 |
 | Scrolling: columns on an endless strip | a layout of its own; the best one for very wide screens | 5 |

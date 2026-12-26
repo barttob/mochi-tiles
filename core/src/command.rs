@@ -46,6 +46,8 @@ pub enum Command {
     Side(Side),
     /// Shows one more column of the scrolling layout, or one less.
     Columns(bool),
+    /// Chooses the side of the tile in use where the next window opens; None is the next side.
+    Open(Option<Dir>),
     /// Has the keys of a mode of the settings count until it ends.
     StartMode(String),
     EndMode,
@@ -125,7 +127,7 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 60] = [
+    pub const DEFAULTS: [(&str, &str); 65] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -145,6 +147,11 @@ impl Command {
         ("window.close", "Mod+Q"),
         ("layout.turn", "Mod+T"),
         ("layout.next", "Mod+M"),
+        ("layout.open next", "Mod+O"),
+        ("layout.open left", ""),
+        ("layout.open down", ""),
+        ("layout.open up", ""),
+        ("layout.open right", ""),
         ("layout.use dwindle", ""),
         ("layout.use master", ""),
         ("layout.use monocle", ""),
@@ -189,7 +196,7 @@ impl Command {
     ];
 
     /// What each command does, for people and scripts: its name, what it takes, and the words.
-    pub const ABOUT: [(&str, &str, &str); 26] = [
+    pub const ABOUT: [(&str, &str, &str); 27] = [
         ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
         ("window.urgent", "", "Go to the window whose program asked for attention last"),
         ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
@@ -208,6 +215,7 @@ impl Command {
         ("workspace.move", DIR, "Move the workspace to the screen that way"),
         ("layout.turn", "", "Put the window and the one beside it above each other, or back"),
         ("layout.next", "", "Use the next layout"),
+        ("layout.open", "next|left|right|up|down", "Choose the side of the tile where the next window opens"),
         ("layout.use", "dwindle|master|monocle|scrolling", "Use that layout"),
         ("layout.columns", "more|fewer", "Show one more column of the scrolling layout, or one less"),
         ("layout.masters", "more|fewer", "Have one more large window in the master layout, or one less"),
@@ -238,6 +246,11 @@ impl Command {
             "layout.use" => {
                 let layout = argument.and_then(Layout::parse);
                 (Self::Use(layout.ok_or("layout.use needs dwindle, master, monocle or scrolling")?), true)
+            }
+            "layout.open" => {
+                let side = if argument == Some("next") { None } else { Some(dir()) };
+                let side = side.transpose().map_err(|_| "layout.open needs next, left, right, up or down")?;
+                (Self::Open(side), true)
             }
             "layout.columns" => match argument {
                 Some("more") => (Self::Columns(true), true),
@@ -318,6 +331,7 @@ impl fmt::Display for Command {
             Self::Turn => f.write_str("layout.turn"),
             Self::Use(layout) => write!(f, "layout.use {}", layout.name()),
             Self::Masters(more) => write!(f, "layout.masters {}", if *more { "more" } else { "fewer" }),
+            Self::Open(side) => write!(f, "layout.open {}", side.as_ref().map_or("next", word)),
             Self::Columns(more) => write!(f, "layout.columns {}", if *more { "more" } else { "fewer" }),
             Self::Side(side) => write!(f, "layout.side {}", side.name()),
             Self::StartMode(name) => write!(f, "mode.start {name}"),
@@ -388,6 +402,7 @@ mod tests {
             ("window.move sideways", "needs left"),
             ("layout.use spiral", "needs dwindle"),
             ("layout.masters", "needs more"),
+            ("layout.open", "needs next"),
             ("layout.columns 3", "needs more"),
             ("layout.side middle", "needs left"),
             ("window.float left", "more than"),

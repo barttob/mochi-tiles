@@ -49,6 +49,7 @@ named `MochiTilesSetup.exe` installs with a double click.
 | Alt+R | resize with the arrows or H, J, K, L, until Escape |
 | Alt+V, Alt+F, Alt+Q | let it float, give it the whole screen, close it |
 | Alt+T, Alt+M | turn the split, next layout |
+| Alt+O | choose where the next window opens: the place lights up; again, the next side |
 | Alt+1 to 9 | go to that workspace; with Shift, take the window along |
 | Alt+Period, Alt+Comma, Alt+Backtick | next workspace, the one before it, the one used last |
 | Alt+S | the scratchpad: windows that drop in over the others, and go again; with Shift, send the window there |

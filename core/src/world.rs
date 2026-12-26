@@ -127,6 +127,8 @@ pub struct World {
     urgent: Vec<Id>,
     /// Those that are on every workspace that is shown, as long as they float.
     pub(crate) pinned: Vec<Id>,
+    /// The tile, and its side, where the next window opens.
+    next: Option<(Id, Dir)>,
 }
 
 impl World {
@@ -151,6 +153,7 @@ impl World {
             scratchpads: config.scratchpads(),
             urgent: Vec::new(),
             pinned: Vec::new(),
+            next: None,
         }
     }
 
@@ -620,6 +623,11 @@ impl World {
 
     /// The same for a window that a rule says more of. With `quiet` nothing else is in use or shown than before.
     pub fn open_as(&mut self, id: Id, on: &str, place: Rect, floats: bool, how: &Opening) -> bool {
+        // Where the user said, also when it opened on another screen.
+        let chosen = self.next.filter(|_| !floats && how.workspace.is_none() && !self.holds(id));
+        let chosen = chosen.and_then(|(tile, _)| Some(self.desks[self.shown_with(tile)?].screen.name.clone()));
+        let on = chosen.as_deref().unwrap_or(on);
+        let gets_tile = !self.holds(id) || self.is_minimised(id);
         if !self.holds(id) && (how.quiet || how.workspace.is_some()) {
             let screen = self.desks.iter().position(|desk| desk.screen.name == on).unwrap_or(self.current);
             let to = match &how.workspace {
@@ -638,6 +646,7 @@ impl World {
             let workspace = self.space(to).0;
             let used = workspace.focused();
             workspace.open(id, floats.then_some(place));
+            self.put_next(id, to);
             let has_room = self.find_room(to, id, place);
             if let Some(used) = used.filter(|_| how.quiet) {
                 self.space(to).0.focus(used);
@@ -658,12 +667,69 @@ impl World {
         }
         let place = self.placed(id, self.shown(self.current), place, how);
         self.here().0.open(id, floats.then_some(place));
+        if gets_tile {
+            self.put_next(id, self.shown(self.current));
+        }
         let has_room = known || self.find_room(self.shown(self.current), id, place);
         self.note_pinned(id, how.pinned);
         self.gather_pinned();
         // It may have gone from a scratchpad to the one under it.
         self.focus(id);
         !has_room
+    }
+
+    /// Puts a window that has just opened where the user chose, if that is on its workspace. The choice is for one window.
+    fn put_next(&mut self, id: Id, at: Spot) {
+        let Some((tile, side)) = self.next.filter(|(tile, _)| self.spot_of(*tile) == Some(at)) else { return };
+        let (workspace, room) = self.space(at);
+        if workspace.floats(id).is_none() {
+            workspace.put_at(id, tile, side, &room);
+            self.next = None;
+        }
+    }
+
+    /// Chooses the side of the tile used last where the next window opens. The same side again takes it back, and without one it is
+    /// the next that has room, until there is none and it is taken back. False when there is no such place.
+    pub fn choose_next(&mut self, side: Option<Dir>) -> bool {
+        let before = self.next.take();
+        let here = &self.current().workspace;
+        let Some(tile) = here.last_tiled() else { return false };
+        let sides = here.layout.sides();
+        let was = before.filter(|(of, _)| *of == tile).map(|(_, side)| side);
+        let left = match side {
+            Some(side) if was == Some(side) => return true,
+            Some(side) => vec![side],
+            None => {
+                let at = was.and_then(|was| sides.iter().position(|side| *side == was));
+                sides[at.map_or(0, |at| at + 1)..].to_vec()
+            }
+        };
+        for side in left {
+            self.next = Some((tile, side));
+            if self.next_place().is_some() {
+                return true;
+            }
+        }
+        self.next = None;
+        side.is_none() && was.is_some()
+    }
+
+    pub fn forget_next(&mut self) {
+        self.next = None;
+    }
+
+    /// The place chosen for the next window. None when none is, or it cannot be seen.
+    pub fn next_place(&self) -> Option<Rect> {
+        /// The number of no window.
+        const NEW: Id = Id::MIN;
+        let (tile, side) = self.next.filter(|(tile, _)| self.in_sight(*tile))?;
+        let mut then = self.clone();
+        let (workspace, room) = then.space(self.shown(self.shown_with(tile)?));
+        workspace.open(NEW, None);
+        if !workspace.put_at(NEW, tile, side, &room) {
+            return None;
+        }
+        workspace.places(&room).into_iter().find(|(id, _)| *id == NEW).map(|(_, place)| place)
     }
 
     /// Where a window floats that opened at `place`, when a rule wants it larger or elsewhere.
@@ -767,6 +833,7 @@ impl World {
             self.smallest.remove(&id);
             self.urgent.retain(|other| *other != id);
             self.pinned.retain(|other| *other != id);
+            self.next = self.next.filter(|(tile, _)| *tile != id);
             self.uncover_left(at.desk);
             self.tidy();
         }
@@ -1236,6 +1303,60 @@ mod tests {
     }
 
     #[test]
+    fn the_next_window_opens_where_it_was_chosen_to() {
+        let mut w = world();
+        assert!(!w.choose_next(None), "no tile yet");
+        for id in 1..=2 {
+            w.open(id, "A", Rect::default(), false);
+        }
+        w.focus(1);
+        let one = at(&w, 1);
+        assert!(w.choose_next(Some(Dir::Up)));
+        let place = w.next_place().unwrap();
+        assert!(place.y == one.y && place.width == one.width && place.height < one.height);
+        assert_eq!(at(&w, 1), one, "nothing moves before");
+        // It opens on another screen, and something that floats comes first.
+        w.open(3, "B", Rect::new(-900, 0, 300, 200), true);
+        assert!(w.next_place().is_some());
+        w.open(4, "B", Rect::default(), false);
+        assert_eq!((at(&w, 4), w.next_place(), w.focused()), (place, None, Some(4)));
+        w.open(5, "A", Rect::default(), false);
+        assert!(at(&w, 5).x > at(&w, 4).x || at(&w, 5).y > at(&w, 4).y, "only one window");
+
+        let mut places = Vec::new();
+        while w.choose_next(None) && w.next_place().is_some() {
+            places.push(w.next_place().unwrap());
+        }
+        assert_eq!((places.len(), w.next), (4, None), "round all sides, and off");
+        assert!(w.choose_next(Some(Dir::Left)) && w.choose_next(Some(Dir::Left)) && w.next.is_none(), "twice is off");
+        w.choose_next(Some(Dir::Left));
+        w.close(5);
+        assert_eq!(w.next, None, "its tile is gone");
+        w.set_layout(Layout::Master);
+        assert!(!w.choose_next(None) && !w.choose_next(Some(Dir::Left)));
+        w.set_layout(Layout::Scrolling);
+        assert!(!w.choose_next(Some(Dir::Up)) && w.choose_next(Some(Dir::Left)));
+        let (place, tile) = (w.next_place().unwrap(), w.focused().unwrap());
+        w.open(6, "A", Rect::default(), false);
+        assert!(at(&w, 6) == place && place.x < at(&w, tile).x);
+    }
+
+    #[test]
+    fn a_place_without_room_cannot_be_chosen() {
+        let mut w = World::new(vec![screen("A", 0, 0, 1000, 400, 1.0)], &Config::default()).unwrap();
+        w.open(1, "A", Rect::default(), false);
+        assert!(!w.choose_next(Some(Dir::Up)) && w.choose_next(Some(Dir::Left)));
+        w.choose_next(None);
+        assert_eq!(w.next, None, "above and below are left out");
+        w.choose_next(Some(Dir::Left));
+        w.set_smallest(2, (800, 100));
+        assert!(
+            w.open(2, "A", Rect::new(10, 10, 800, 100), false) && w.next.is_none(),
+            "it floats, having no room at all"
+        );
+    }
+
+    #[test]
     fn focus_goes_on_to_the_next_screen_and_back() {
         let mut w = world();
         w.open(1, "B", Rect::default(), false);
@@ -1384,7 +1505,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(41);
+                let what = random.below(42);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -1494,6 +1615,11 @@ mod tests {
                     39 => {
                         w.set_layout(Layout::Scrolling);
                         w.change_columns(random.below(3) > 0);
+                    }
+                    41 => {
+                        let side = (random.below(2) == 0).then_some(dir);
+                        assert!(w.choose_next(side) || w.next.is_none(), "{told}");
+                        assert_eq!(w.next.is_some(), w.next_place().is_some(), "{told}");
                     }
                     40 => {
                         let hidden: Vec<Id> = w.hidden().map(|(id, _)| id).collect();
