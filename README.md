@@ -120,7 +120,7 @@ end it in Task Manager. Alt+Shift+E does the same as long as it works. Without i
 | Mochi Tiles hangs, and you have no terminal | end `mochi-tiles.exe` in Task Manager, the one with the most memory if there are two: the other one puts the windows back |
 | A program does not get along with being tiled | `mochi-tiles why <program>` says what decided about it. Alt+V lets the window float; a [rule](docs/config.md#rule) with `do = "float"` or `"ignore"` does so for good |
 | A window is not tiled | `mochi-tiles why` says why. Windows of programs that run as administrator are always left alone |
-| A shortcut does nothing | another program may have it. `mochi-tiles quit`, then `mochi-tiles start` in a terminal, names each one that is taken. [Give the command another one](docs/config.md#mod-and-keys) |
+| A shortcut does nothing | another program may have it. The first line of `mochi-tiles why` names each one that is taken. [Give the command another one](docs/config.md#mod-and-keys) |
 | A game or a program needs these keys | Alt+Shift+P pauses, and again goes on |
 | It does not start, or a change does nothing | `mochi-tiles check` names the mistake in `tiles.toml` and its line |
 | It should not start at sign-in any more | `mochi-tiles install --sign-in off` |

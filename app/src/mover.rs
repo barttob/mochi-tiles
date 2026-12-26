@@ -15,7 +15,7 @@ use mochi_windows::window::Waker;
 use tiles_core::Id;
 use tiles_core::layout::centred;
 use tiles_windows::hiding::{Hiding, is_in_sight};
-use tiles_windows::state;
+use tiles_windows::state::{self, Border};
 
 use crate::way_back::{Change, WayBack};
 
@@ -41,14 +41,11 @@ pub struct Place {
     pub restore: bool,
 }
 
-/// Red, green, blue.
-pub type Colour = [u8; 3];
-
 /// How the windows are to be. Those that are not named are left alone, in sight, and get their own border back.
 #[derive(Default)]
 pub struct Wanted {
     pub places: Vec<Place>,
-    pub borders: Vec<(Id, Colour)>,
+    pub borders: Vec<(Id, Border)>,
     pub hidden: Vec<Hide>,
     /// To come to the front once all that is done, for one that is hidden cannot; `Desktop` when there is no window.
     pub front: Option<Front>,
@@ -159,8 +156,8 @@ struct Asked {
 struct Run {
     way_back: WayBack,
     asked: HashMap<Id, Asked>,
-    /// The windows whose border has a colour of ours.
-    coloured: HashMap<Id, Colour>,
+    /// The windows whose border is as we made it.
+    coloured: HashMap<Id, Border>,
     hiding: Hiding,
     /// The windows hidden here, also those that are on their way back, and whether their virtual desktop was not shown.
     hidden: HashMap<Id, bool>,
@@ -327,26 +324,26 @@ impl Run {
         self.tell(MoverNews::Front);
     }
 
-    fn colour(&mut self, borders: Vec<(Id, Colour)>) {
+    fn colour(&mut self, borders: Vec<(Id, Border)>) {
         self.coloured.retain(|id, _| {
             let stays = borders.iter().any(|(other, _)| other == id);
             if !stays {
-                state::set_border(WindowId::from_raw(*id), None);
+                state::set_border(WindowId::from_raw(*id), Border::Windows);
             }
             stays
         });
         let mut wrong = borders;
-        wrong.retain(|(id, colour)| self.coloured.get(id) != Some(colour));
+        wrong.retain(|(id, border)| self.coloured.get(id) != Some(border));
         if wrong.is_empty() {
             return;
         }
         let ids: Vec<WindowId> = wrong.iter().map(|(id, _)| WindowId::from_raw(*id)).collect();
         // Without that it stays as it is, which `bring` has said already or will.
         let Ok(taken) = self.way_back.take(&ids, Change::Border) else { return };
-        for (id, colour) in wrong {
+        for (id, border) in wrong {
             if taken.contains(&WindowId::from_raw(id)) {
-                state::set_border(WindowId::from_raw(id), Some(colour));
-                self.coloured.insert(id, colour);
+                state::set_border(WindowId::from_raw(id), border);
+                self.coloured.insert(id, border);
             }
         }
     }

@@ -22,7 +22,7 @@ pub fn run(options: &Render) -> Result<(), String> {
     let theme = mochi_look::sample(if options.light { Scheme::Light } else { Scheme::Dark });
     let area = Rect::new(GAP, GAP, SCREEN.width - 2 * GAP, SCREEN.height - 2 * GAP);
     let smallest = Smallest::new();
-    let room = Room { area, gap: GAP, floor: (0, 0), smallest: &smallest };
+    let room = Room { area, alone: None, gap: GAP, floor: (0, 0), smallest: &smallest };
     for layout in Layout::ALL {
         for count in [1, 2, 3, 6] {
             let mut workspace = Workspace::new("1", layout, 0.55);

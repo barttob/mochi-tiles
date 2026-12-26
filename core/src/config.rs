@@ -100,11 +100,13 @@ pub struct Gaps {
     pub inner: Spanned<f32>,
     /// Between windows and the edges of the screen, or Mochi's Bar.
     pub outer: Spanned<f32>,
+    /// Whether a window that is the only one to be seen has them too, and a border.
+    pub alone: bool,
 }
 
 impl Default for Gaps {
     fn default() -> Self {
-        Self { inner: spanned(8.0), outer: spanned(8.0) }
+        Self { inner: spanned(8.0), outer: spanned(8.0), alone: true }
     }
 }
 
@@ -145,6 +147,7 @@ pub struct WorkspaceConfig {
 pub struct OwnGaps {
     pub inner: Option<Spanned<f32>>,
     pub outer: Option<Spanned<f32>>,
+    pub alone: Option<bool>,
 }
 
 fn spanned<T>(value: T) -> Spanned<T> {
@@ -561,6 +564,7 @@ pub const TEMPLATE: &str = "\
 # [gaps]
 # inner = 8                     # 0 to 64 DIPs between windows
 # outer = 8                     # 0 to 64 DIPs to the edges of the screen or Mochi's Bar
+# alone = true                  # false: a window that is the only one to be seen has neither gaps nor a border
 
 # [mouse]
 # drag = true                   # with Mod held, anywhere in a window: the left button moves it, the right one resizes it
@@ -571,7 +575,7 @@ pub const TEMPLATE: &str = "\
 # [workspace.mail]
 # screen = 1                    # where it belongs: 1 is the main one, then from left to right
 # layout = \"master\"             # the layout it begins with
-# gaps = { inner = 0, outer = 0 }
+# gaps = { inner = 0, outer = 0, alone = false }
 # keep = true                   # there from the start, and also without a window
 
 # The first rule that fits a window decides. Give any of exe (without .exe), title and class; * is any text.
@@ -613,6 +617,7 @@ mod tests {
         assert_eq!(line("[workspace.1]\nkeep = true\n[workspace.'my mail']\nkeep = true"), 3);
         assert_eq!(line("[workspace.1]\ngaps = { inner = 4, outer = 65 }"), 2);
         assert_eq!(line("[workspace.1]\ngap = 4"), 2);
+        assert_eq!(line("[gaps]\nalone = 0"), 2);
         assert_eq!(line("\nmod = 'Hyper'"), 2);
         assert_eq!(line("mod = ''"), 1);
         assert_eq!(line("[mouse]\ndrag = 'Alt'"), 2);
@@ -753,5 +758,6 @@ mod tests {
         assert_eq!(is.mouse, default.mouse);
         assert_eq!(is.gaps.inner.get_ref(), default.gaps.inner.get_ref());
         assert_eq!(is.gaps.outer.get_ref(), default.gaps.outer.get_ref());
+        assert_eq!(is.gaps.alone, default.gaps.alone);
     }
 }

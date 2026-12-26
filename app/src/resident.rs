@@ -36,6 +36,7 @@ use tiles_windows::desktops::{Desktops, On};
 use tiles_windows::hiding::{is_in_sight, is_marked};
 use tiles_windows::mouse::{self, MouseNews, MouseWatch, OwnWindows};
 use tiles_windows::moves::LocationWatch;
+use tiles_windows::state::Border;
 use tiles_windows::{limits, state};
 
 use crate::ask::ask;
@@ -43,7 +44,7 @@ use crate::bar::Bar;
 use crate::drag::{Drag, Hold};
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
-use crate::mover::{Colour, Front, Hide, Mover, MoverNews, Place, Wanted};
+use crate::mover::{Front, Hide, Mover, MoverNews, Place, Wanted};
 use crate::overlay::Overlay;
 use crate::shortcuts::{HELD, MODE, Shortcuts};
 use crate::watch::Watcher;
@@ -211,6 +212,8 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     if crash::is_news() {
         eprintln!("mochi-tiles: it crashed since you last started it; `mochi-tiles crashes` says how");
         show("Mochi Tiles crashed last time. `mochi-tiles crashes` says how");
+    } else if let Some(run) = run.borrow().as_ref() {
+        show_taken(&run.shortcuts.taken());
     }
     window.waker().wake();
     window::run_message_loop();
@@ -244,8 +247,8 @@ pub fn quit() -> Result<bool, String> {
 /// The colours of the windows' borders.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Borders {
-    in_use: Colour,
-    other: Colour,
+    in_use: [u8; 3],
+    other: [u8; 3],
 }
 
 impl Borders {
@@ -263,6 +266,17 @@ fn show(text: &str) {
     let ask = move || pipe::send(&line, ANSWER);
     // Without the shell nobody shows it, which is no loss.
     let _ = thread::Builder::new().name("tiles-show".into()).spawn(ask);
+}
+
+/// Says which shortcuts do nothing, since another program has them.
+fn show_taken(taken: &[String]) {
+    match taken {
+        [] => {}
+        [one] => show(&format!("Another program has {one}")),
+        [one, two] => show(&format!("Another program has {one} and {two}")),
+        // A tiling program that runs beside this one has most of them.
+        _ => show(&format!("Other programs have {} shortcuts; `mochi-tiles why` names them", taken.len())),
+    }
 }
 
 /// What Windows told since the main thread last had time. Its callbacks may come while the thread is busy (COM lets them
@@ -1121,7 +1135,11 @@ impl Run {
             return;
         }
         self.end_mode();
+        let had = self.shortcuts.taken();
         self.shortcuts.replace(new.shortcuts());
+        if had != self.shortcuts.taken() {
+            show_taken(&self.shortcuts.taken());
+        }
         self.worlds().for_each(|world| world.follow(&new));
         let old = std::mem::replace(&mut self.config, new);
         let all: Vec<Id> = self.worlds().flat_map(|world| world.all().collect::<Vec<_>>()).collect();
@@ -1190,7 +1208,9 @@ impl Run {
         };
         let paused = self.paused.then(|| "Mochi Tiles is paused and moves nothing.".to_string());
         let mistake = self.mistake.as_ref().map(|error| format!("{error}\nThe settings before that are in use."));
-        let note: Vec<String> = paused.into_iter().chain(mistake).collect();
+        let taken = self.shortcuts.taken();
+        let taken = (!taken.is_empty()).then(|| format!("Shortcuts another program has: {}", taken.join(", ")));
+        let note: Vec<String> = paused.into_iter().chain(mistake).chain(taken).collect();
         why::answer(&known, (!note.is_empty()).then(|| note.join("\n")).as_deref())
     }
 
@@ -1503,11 +1523,16 @@ impl Run {
         });
         let places = places.collect();
         let own = front.map(WindowId::raw);
-        let colour = |id: Id, borders: Borders| (id, if own == Some(id) { borders.in_use } else { borders.other });
+        let bare: Vec<Id> = self.others.values().chain([&self.world]).flat_map(World::bare).collect();
+        let border = |id: Id, borders: Borders| match own {
+            _ if bare.contains(&id) => (id, Border::Gone),
+            Some(own) if own == id => (id, Border::Colour(borders.in_use)),
+            _ => (id, Border::Colour(borders.other)),
+        };
         // Those of other desktops too, or they would change colour when theirs is shown.
         let others = || self.others.values().flat_map(|world| world.places()).map(|(id, _)| id);
         let known = self.heard.known.borrow();
-        let borders = |borders| known.iter().copied().chain(others()).map(|id| colour(id, borders)).collect();
+        let borders = |borders| known.iter().copied().chain(others()).map(|id| border(id, borders)).collect();
         let borders = self.theme.as_ref().map(|theme| borders(Borders::of(&theme.palette))).unwrap_or_default();
         // Its other windows may be behind those of the workspace under it.
         let over = to_front.is_some() && self.world.is_covered();

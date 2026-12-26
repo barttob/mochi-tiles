@@ -14,7 +14,7 @@ use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{monitors, placement, process, tasks, tiles};
 use tiles_core::way_back::Was;
 use tiles_windows::hiding::{self, Hiding};
-use tiles_windows::state;
+use tiles_windows::state::{self, Border};
 
 use crate::way_back::{self, Change, WayBack};
 
@@ -199,7 +199,9 @@ pub fn shuffle(state: PathBuf, windows: &[isize]) -> Result<(), String> {
             }
             5 => placement::show(id, if random.below(2) == 0 { Shown::Normal } else { Shown::Maximised }),
             6 => state::set_topmost(id, random.below(2) == 0),
-            _ => state::set_border(id, Some([203, 166, 247])),
+            _ => {
+                state::set_border(id, if random.below(2) == 0 { Border::Gone } else { Border::Colour([203, 166, 247]) })
+            }
         }
         thread::sleep(Duration::from_millis(random.below(12)));
     }

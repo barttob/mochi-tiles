@@ -427,7 +427,7 @@ mod tests {
     const AREA: Rect = Rect::new(0, 0, 1600, 900);
 
     fn room(smallest: &Smallest) -> Room<'_> {
-        Room { area: AREA, gap: 8, floor: (0, 0), smallest }
+        Room { area: AREA, alone: None, gap: 8, floor: (0, 0), smallest }
     }
 
     fn with(count: Id) -> Workspace {

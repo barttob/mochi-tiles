@@ -95,7 +95,7 @@ impl Shortcuts {
         let of_mode: Vec<Hotkey> = self.all[self.base..].iter().map(|(key, ..)| *key).collect();
         for (id, (key, command, ours)) in self.all.iter_mut().enumerate() {
             let hidden = id < self.base && of_mode.contains(key);
-            let wanted = !hidden && (!self.paused || command.works_paused()) && !(self.pop && is_row(key));
+            let wanted = !hidden && is_wanted(key, command, self.paused, self.pop);
             if *ours && !wanted {
                 hotkey::unregister(&self.window, id as i32);
                 *ours = false;
@@ -106,6 +106,13 @@ impl Shortcuts {
                 }
             }
         }
+    }
+
+    /// The shortcuts that another program has, but for those of a mode.
+    pub fn taken(&self) -> Vec<String> {
+        let all = self.all[..self.base].iter();
+        let taken = all.filter(|(key, command, ours)| !ours && is_wanted(key, command, self.paused, self.pop));
+        taken.map(|(key, command, _)| format!("{key} ({command})")).collect()
     }
 
     /// The command of a shortcut that arrived; None when its key is only held down still.
@@ -134,6 +141,11 @@ impl Shortcuts {
             self.window.kill_timer(HELD);
         }
     }
+}
+
+/// Whether a shortcut is to be ours, as far as pausing and Pop go.
+fn is_wanted(key: &Hotkey, command: &Command, paused: bool, pop: bool) -> bool {
+    (!paused || command.works_paused()) && !(pop && is_row(key))
 }
 
 /// Whether Pop has this for one of its first nine rows.

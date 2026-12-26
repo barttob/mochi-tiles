@@ -16,6 +16,8 @@ pub type Smallest = HashMap<Id, (i32, i32)>;
 #[derive(Clone, Copy, Debug)]
 pub struct Room<'a> {
     pub area: Rect,
+    /// What a window gets that is the only one to be seen, when that is more.
+    pub alone: Option<Rect>,
     /// Between windows.
     pub gap: i32,
     /// No tile gets smaller than this while there is room, whatever its window would take.
@@ -58,8 +60,16 @@ impl Layout {
         Self::ALL.into_iter().find(|layout| layout.name() == name)
     }
 
+    /// Whether no more than one of the tree's windows can be seen at a time.
+    pub fn shows_one(self, tree: &Tree) -> bool {
+        self == Self::Monocle || tree.windows().len() == 1
+    }
+
     /// Where the tree's windows go. `master` is the first window's share in the master layout.
     pub fn places(self, tree: &Tree, room: &Room, master: f32) -> Vec<(Id, Rect)> {
+        if let Some(alone) = room.alone.filter(|_| self.shows_one(tree)) {
+            return tree.windows().into_iter().map(|id| (id, alone)).collect();
+        }
         match self {
             Self::Dwindle => tree.places(room),
             Self::Master => stack(&tree.windows(), room, master),
@@ -155,7 +165,7 @@ mod tests {
     const AREA: Rect = Rect::new(-1920, 40, 1920, 1000);
 
     fn room(gap: i32, smallest: &Smallest) -> Room<'_> {
-        Room { area: AREA, gap, floor: (0, 0), smallest }
+        Room { area: AREA, alone: None, gap, floor: (0, 0), smallest }
     }
 
     fn tree(count: Id) -> Tree {

@@ -129,7 +129,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] Master with several masters, on any side, and centred for very wide screens
 - [ ] `layout.next left`: where the next window goes, shown before it opens
 - [ ] A layout for each workspace, changed while running
-- [ ] No gaps or borders around a window that is alone, if wanted
+- [x] No gaps or borders around a window that is alone, if wanted ([0031](docs/decisions/0031-alone.md))
 
 ## Phase 6: groups and motion
 

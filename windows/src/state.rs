@@ -6,7 +6,7 @@ use mochi_windows::toplevel::{self, AppWindow, WindowId};
 use mochi_windows::{process, tasks};
 use tiles_core::way_back::Was;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetShellWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST,
     IsWindowArranged, IsWindowVisible, SHOW_WINDOW_CMD, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
@@ -98,7 +98,7 @@ pub fn put_back(was: &Was, screens: &[Monitor]) {
     let Ok(now) = look(id) else { return };
     let hwnd = hwnd(id);
     let ours = hidden_by_tiles(id, was);
-    set_border(id, None);
+    set_border(id, Border::Windows);
     if was.border_only {
         return;
     }
@@ -182,12 +182,23 @@ pub fn set_topmost(id: WindowId, topmost: bool) {
     }
 }
 
-/// Colours the window's border (red, green, blue), or gives it Windows' own back. Windows does not say which colour a
-/// border has, so one its program chose is lost.
-pub fn set_border(id: WindowId, colour: Option<[u8; 3]>) {
-    let value = match colour {
-        Some([r, g, b]) => COLORREF(u32::from_le_bytes([r, g, b, 0])),
-        None => COLORREF(DWMWA_COLOR_DEFAULT),
+/// What a window's border looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Border {
+    /// As Windows draws it.
+    Windows,
+    /// None at all.
+    Gone,
+    /// Red, green, blue.
+    Colour([u8; 3]),
+}
+
+/// Changes the window's border. Windows does not say which colour one has, so one its program chose is lost.
+pub fn set_border(id: WindowId, border: Border) {
+    let value = match border {
+        Border::Windows => COLORREF(DWMWA_COLOR_DEFAULT),
+        Border::Gone => COLORREF(DWMWA_COLOR_NONE),
+        Border::Colour([r, g, b]) => COLORREF(u32::from_le_bytes([r, g, b, 0])),
     };
     let size = size_of_val(&value) as u32;
     // Some windows have no border to colour, which is no loss.
@@ -345,7 +356,7 @@ mod tests {
         let window = Other::open("Mochi Tiles: border");
         let id = window.0;
         let was = Was { border_only: true, ..read(id).unwrap() };
-        set_border(id, Some([200, 160, 240]));
+        set_border(id, Border::Colour([200, 160, 240]));
         placement::place(id, ELSEWHERE).unwrap();
         until(|| placement::frame(id) == Some(ELSEWHERE));
         put_back(&was, &monitors::all());

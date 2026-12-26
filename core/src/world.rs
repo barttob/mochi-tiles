@@ -36,13 +36,15 @@ impl Screen {
     }
 
     /// What there is for the tiled windows of a workspace.
-    fn room<'a>(&self, of: &Workspace, (inner, outer): (f32, f32), smallest: &'a Smallest) -> Room<'a> {
+    fn room<'a>(&self, of: &Workspace, gaps: Spaces, smallest: &'a Smallest) -> Room<'a> {
         let Rect { x, y, width, height } = self.work;
-        let edge = |side: i32| self.pixels(outer).max(if of.scratch { (side as f32 * AROUND) as i32 } else { 0 });
+        let edge = |side: i32| self.pixels(gaps.outer).max(if of.scratch { (side as f32 * AROUND) as i32 } else { 0 });
         let (across, down) = (edge(width), edge(height));
         Room {
             area: Rect::new(x + across, y + down, width - 2 * across, height - 2 * down),
-            gap: self.pixels(inner),
+            // A scratchpad is smaller than the screen, and lies on others.
+            alone: (!gaps.alone && !of.scratch).then_some(self.work),
+            gap: self.pixels(gaps.inner),
             floor: (self.pixels(FLOOR.0), self.pixels(FLOOR.1)),
             smallest,
         }
@@ -460,6 +462,16 @@ impl World {
         out
     }
 
+    /// The tiled windows in sight that have neither gaps nor a border, since nothing beside them has to be told apart.
+    pub fn bare(&self) -> Vec<Id> {
+        let of = |workspace: &Workspace| {
+            let bare = !workspace.scratch && !gaps_of(&self.own, &self.gaps, &workspace.name).alone;
+            let windows = (bare && workspace.layout.shows_one(&workspace.tiled)).then(|| workspace.tiled.windows());
+            windows.unwrap_or_default()
+        };
+        self.desks.iter().flat_map(Desk::in_sight).flat_map(of).collect()
+    }
+
     /// The screens Windows has now, in the order of their numbers. The workspaces of one that is gone go to the main one and come back
     /// with it, each screen showing what it showed. The one in use stays in sight wherever it goes. Without any screen, as
     /// for a moment while they are being found, everything stays as it is.
@@ -625,7 +637,7 @@ impl World {
             return place;
         }
         let screen = &self.desks[on.desk].screen;
-        let outer = screen.pixels(gaps_of(&self.own, &self.gaps, &self.workspace_at(on).name).1);
+        let outer = screen.pixels(gaps_of(&self.own, &self.gaps, &self.workspace_at(on).name).outer);
         let Rect { x, y, width, height } = screen.work;
         let area = Rect::new(x + outer, y + outer, width - 2 * outer, height - 2 * outer);
         let least = self.smallest(id);
@@ -1042,12 +1054,21 @@ fn is_kept(own: &Workspaces, name: &str) -> bool {
     own.get(name).is_some_and(|own| own.keep)
 }
 
-/// The gaps of a workspace, inner and outer, DIPs.
-fn gaps_of(own: &Workspaces, everywhere: &Gaps, name: &str) -> (f32, f32) {
+/// The gaps of a workspace, DIPs.
+#[derive(Clone, Copy, Debug)]
+struct Spaces {
+    inner: f32,
+    outer: f32,
+    /// Whether a window that is the only one to be seen has them too.
+    alone: bool,
+}
+
+fn gaps_of(own: &Workspaces, everywhere: &Gaps, name: &str) -> Spaces {
     let gaps = own.get(name).map(|own| &own.gaps);
     let inner = gaps.and_then(|gaps| gaps.inner.as_ref()).unwrap_or(&everywhere.inner);
     let outer = gaps.and_then(|gaps| gaps.outer.as_ref()).unwrap_or(&everywhere.outer);
-    (*inner.get_ref(), *outer.get_ref())
+    let alone = gaps.and_then(|gaps| gaps.alone).unwrap_or(everywhere.alone);
+    Spaces { inner: *inner.get_ref(), outer: *outer.get_ref(), alone }
 }
 
 /// A workspace for a screen that has none: the first that belongs there, else the lowest number that belongs nowhere else.
@@ -1114,6 +1135,33 @@ mod tests {
         w.toggle_fullscreen();
         assert_eq!(at(&w, 2), Rect::new(-1440, -634, 1440, 2560));
         assert!(World::new(vec![], &Config::default()).is_none());
+    }
+
+    #[test]
+    fn a_window_that_is_alone_has_no_gaps_if_wanted() {
+        let mut w = world();
+        w.follow(&Config::parse("[gaps]\nalone = false\n[workspace.2]\ngaps = { alone = true }").unwrap());
+        let float = Rect::new(100, 100, 400, 300);
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", float, true);
+        assert_eq!(
+            (at(&w, 1), at(&w, 2), w.bare()),
+            (two()[0].work, float, vec![1]),
+            "a floating one is not beside it"
+        );
+        w.open(3, "A", Rect::default(), false);
+        assert_eq!((at(&w, 1).x, at(&w, 1).right() + 8, w.bare()), (8, at(&w, 3).x, vec![]));
+        w.set_layout(Layout::Monocle);
+        assert_eq!((at(&w, 1), at(&w, 3), w.bare().len()), (two()[0].work, two()[0].work, 2), "one hides the other");
+        w.set_layout(Layout::Dwindle);
+        w.close(1);
+        assert_eq!((at(&w, 3), w.bare()), (two()[0].work, vec![3]));
+        w.open(4, "B", Rect::default(), false);
+        assert_eq!((at(&w, 4).x, w.bare()), (-1428, vec![3]), "workspace 2 has gaps of its own");
+        w.focus(3);
+        w.toggle("scratchpad");
+        w.open(5, "A", Rect::default(), false);
+        assert!(at(&w, 5).x > 300 && w.bare() == [3], "a scratchpad lies on others");
     }
 
     #[test]
@@ -1233,7 +1281,7 @@ mod tests {
         for (desk, workspace) in w.desks.iter().flat_map(|desk| desk.in_sight().map(move |workspace| (desk, workspace)))
         {
             let room = desk.screen.room(workspace, gaps_of(&w.own, &w.gaps, &workspace.name), &w.smallest);
-            let (area, tiles) = (room.area, workspace.places(&room));
+            let (area, tiles) = (room.alone.unwrap_or(room.area), workspace.places(&room));
             for (i, (id, a)) in tiles.iter().enumerate() {
                 assert!(workspace.floats(*id).is_none());
                 let inside = a.x >= area.x && a.y >= area.y && a.right() <= area.right() && a.bottom() <= area.bottom();

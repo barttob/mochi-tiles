@@ -65,6 +65,8 @@ browsers:
 "window.focus right" = "Mod+Right"
 ```
 
+A shortcut that another program has does nothing here, and the others work. Mochi's Blob says so at the start, and `mochi-tiles why` at any time.
+
 **Do not use Ctrl+Alt with a letter** if your keyboard has AltGr: it is the same to Windows, and letters such as ą or € are lost.
 
 ## [mode.<name>]
@@ -148,6 +150,7 @@ mochi-tiles watch | ForEach-Object {
 | --- | --- | --- |
 | `inner` | `8` | 0 to 64 DIPs between windows |
 | `outer` | `8` | 0 to 64 DIPs to the edges of the screen, or to Mochi's Bar |
+| `alone` | `true` | `false`: a tiled window that is the only one to be seen has neither gaps nor a border. In the monocle layout that is every one; on a scratchpad none |
 
 ## [mouse]
 
@@ -172,7 +175,7 @@ everywhere.
 | --- | --- | --- |
 | `screen` | the one in use | the screen it belongs to: 1 is the main one, the others follow from left to right. `mochi-tiles plan` shows the numbers |
 | `layout` | `default` of `[layout]` | the layout it begins with: `dwindle`, `master` or `monocle` |
-| `gaps` | `[gaps]` | `{ inner = 0, outer = 0 }`, or only one of them |
+| `gaps` | `[gaps]` | `{ inner = 0, outer = 0, alone = false }`, or only some of them |
 | `keep` | `false` | `true`: it is there from the start and stays without a window, on the main screen if `screen` is not given |
 
 ```toml

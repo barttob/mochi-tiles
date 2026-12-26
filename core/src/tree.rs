@@ -359,7 +359,7 @@ mod tests {
     }
 
     fn room(smallest: &Smallest) -> Room<'_> {
-        Room { area: AREA, gap: 10, floor: (0, 0), smallest }
+        Room { area: AREA, alone: None, gap: 10, floor: (0, 0), smallest }
     }
 
     fn at(tree: &Tree, id: Id) -> Rect {
