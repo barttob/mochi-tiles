@@ -11,7 +11,7 @@
 - **A window is asked three times at most** for a place, 120 ms apart. Then what its program made of it counts, until the place changes.
 - **What the user does counts:**
   - Maximising a tile gives it the whole screen, and restoring takes that back.
-  - A tile that is dragged goes back when it is let go, until phase 4 has something better for it. A floating window stays where it is put.
+  - A tile that is dragged goes to what it is let go over, or back (0024). A floating window stays where it is put.
   - A window that is being held is not moved.
 - **A program that moves its window out of its tile** is put back twice within 5 seconds of each other; the third time the window floats.
 - **A window over a whole screen that was not put there** (a video, a game) is left alone, and while it is in front so are the others on its

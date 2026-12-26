@@ -29,6 +29,7 @@ pub struct Config {
     modes: BTreeMap<Spanned<String>, ModeConfig>,
     pub layout: LayoutConfig,
     pub gaps: Gaps,
+    pub mouse: Mouse,
     /// What is different about some workspaces, by name.
     #[serde(rename = "workspace")]
     pub workspaces: Workspaces,
@@ -48,6 +49,7 @@ impl Default for Config {
             modes: BTreeMap::new(),
             layout: LayoutConfig::default(),
             gaps: Gaps::default(),
+            mouse: Mouse::default(),
             workspaces: Workspaces::new(),
             rules: Vec::new(),
             rule_lines: Vec::new(),
@@ -103,6 +105,19 @@ pub struct Gaps {
 impl Default for Gaps {
     fn default() -> Self {
         Self { inner: spanned(8.0), outer: spanned(8.0) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Mouse {
+    /// With `Mod` held, the left button moves the window under the pointer and the right one resizes it.
+    pub drag: bool,
+}
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Self { drag: true }
     }
 }
 
@@ -306,6 +321,11 @@ impl Config {
         text.split(',').map(read).collect()
     }
 
+    /// What `Mod` stands for, as the bits of a `Hotkey`.
+    pub fn modifiers(&self) -> u32 {
+        self.hotkeys("Mod+A", false).ok().and_then(|keys| Some(keys.first()?.modifiers)).unwrap_or(0)
+    }
+
     /// The shortcuts in use.
     pub fn shortcuts(&self) -> Vec<(Hotkey, Command)> {
         self.with_defaults(&Command::DEFAULTS, &self.keys, false)
@@ -428,6 +448,9 @@ pub const TEMPLATE: &str = "\
 # inner = 8                     # 0 to 64 DIPs between windows
 # outer = 8                     # 0 to 64 DIPs to the edges of the screen or Mochi's Bar
 
+# [mouse]
+# drag = true                   # with Mod held, anywhere in a window: the left button moves it, the right one resizes it
+
 # What is different about one workspace; a table for each. What is not given is as everywhere.
 # [workspace.mail]
 # screen = 1                    # where it belongs: 1 is the main one, then from left to right
@@ -460,6 +483,8 @@ mod tests {
         assert_eq!(line("[workspace.1]\ngap = 4"), 2);
         assert_eq!(line("\nmod = 'Hyper'"), 2);
         assert_eq!(line("mod = ''"), 1);
+        assert_eq!(line("[mouse]\ndrag = 'Alt'"), 2);
+        assert_eq!(Config::parse("mod = 'Win+Alt'").unwrap().modifiers(), 0x9);
         assert_eq!(line("[keys]\n'window.float' = 'Mod+V'\n'window.dance' = 'Mod+D'"), 3);
         assert_eq!(line("[keys]\n'window.float' = 'V'"), 2);
         assert_eq!(line("[keys]\n'layout.next' = 'Mod+X'\n'window.float' = 'Alt+X'"), 3);
@@ -578,6 +603,7 @@ mod tests {
         let (is, default) = (&written, Config::default());
         assert_eq!((is.layout.default, is.rules.len(), is.workspaces.len()), (default.layout.default, 1, 1));
         assert_eq!(is.layout.master.get_ref(), default.layout.master.get_ref());
+        assert_eq!(is.mouse, default.mouse);
         assert_eq!(is.gaps.inner.get_ref(), default.gaps.inner.get_ref());
         assert_eq!(is.gaps.outer.get_ref(), default.gaps.outer.get_ref());
     }

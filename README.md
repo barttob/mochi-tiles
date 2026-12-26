@@ -30,6 +30,8 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt+H, J, K, L | go to the window at the left, below, above, at the right, or on to the next screen |
 | Alt+Shift+H, J, K, L | move the window that way |
 | Alt+Plus, Alt+Minus | wider, narrower; with Shift taller, lower |
+| Alt and the left button | move the window under the pointer: onto another one to change places, onto its side to share its tile |
+| Alt and the right button | resize it |
 | Alt+R | resize with the arrows or H, J, K, L, until Escape |
 | Alt+V, Alt+F, Alt+Q | let it float, give it the whole screen, close it |
 | Alt+T, Alt+M | turn the split, next layout |

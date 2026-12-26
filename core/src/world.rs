@@ -547,6 +547,49 @@ impl World {
         true
     }
 
+    /// Where the edge of a tiled window on that side is, pixels, if there is something beyond it to share with.
+    pub fn edge(&self, id: Id, side: Dir) -> Option<i32> {
+        let place = self.places().into_iter().find(|(other, _)| *other == id)?.1;
+        let at = match side {
+            Dir::Left => place.x,
+            Dir::Right => place.right(),
+            Dir::Up => place.y,
+            Dir::Down => place.bottom(),
+        };
+        self.clone().set_edge(id, side, at).then_some(at)
+    }
+
+    /// Has that edge be at `at`, as far as the windows on both sides can get smaller. False when there is nothing beyond it.
+    pub fn set_edge(&mut self, id: Id, side: Dir, at: i32) -> bool {
+        let Some(desk) = self.shown_with(id).filter(|_| !self.is_fullscreen(id)) else { return false };
+        let (workspace, room) = self.space(self.shown(desk));
+        workspace.set_edge(id, side, at, &room)
+    }
+
+    /// The user let go of a tiled window at a point of a screen. Over another tile they change places, or it gets the half it
+    /// was let go at; on another screen it is tiled there. False when it goes back to where it was.
+    pub fn drop_at(&mut self, id: Id, at: (i32, i32)) -> bool {
+        let point = Rect::new(at.0, at.1, 1, 1);
+        let to = self.desks.iter().position(|desk| desk.screen.work.overlaps(&point));
+        let (Some(from), Some(to)) = (self.shown_with(id), to) else { return false };
+        if !self.in_sight(id) || self.is_floating(id) || self.is_fullscreen(id) {
+            return false;
+        }
+        let (workspace, room) = self.space(self.shown(to));
+        if from == to {
+            return workspace.drop_at(id, at, &room);
+        }
+        // What is there now, before it takes some of the room.
+        let under = workspace.places(&room).into_iter().find(|(_, place)| place.overlaps(&point));
+        self.send(id, from, self.shown(to), None);
+        self.current = to;
+        if let Some((other, place)) = under.filter(|_| !self.is_floating(id)) {
+            let (workspace, room) = self.space(self.shown(to));
+            workspace.put_beside(id, other, place, at, &room);
+        }
+        true
+    }
+
     /// Goes to the window in direction `dir`, or at the edge to the next screen that way. False when there is neither.
     pub fn focus_toward(&mut self, dir: Dir) -> bool {
         let (here, room) = self.here();
@@ -937,7 +980,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(28);
+                let what = random.below(31);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -1008,6 +1051,13 @@ mod tests {
                         w.call(some);
                         assert_eq!(w.is_urgent(some), open.contains(&some), "{told}");
                     }
+                    28 | 29 => {
+                        w.drop_at(some, (random.below(7000) as i32 - 1500, random.below(1400) as i32));
+                    }
+                    30 => {
+                        let there = w.edge(some, dir);
+                        assert_eq!(w.set_edge(some, dir, random.below(5000) as i32 - 1500), there.is_some(), "{told}");
+                    }
                     _ => {}
                 }
                 if next % 10 == 0 {
@@ -1057,6 +1107,28 @@ mod tests {
         assert_eq!(at(&w, 1).width, 400);
         w.follow(&Config::parse("[layout]\ndefault = 'monocle'\nmaster = 40").unwrap());
         assert_eq!(at(&w, 1), at(&w, 2));
+    }
+
+    #[test]
+    fn a_window_let_go_over_another_changes_places_or_shares_its_tile() {
+        let mut w = world();
+        for id in 1..=2 {
+            w.open(id, "A", Rect::default(), false);
+        }
+        let (one, two) = (at(&w, 1), at(&w, 2));
+        let middle = |place: Rect| (place.x + place.width / 2, place.y + place.height / 2);
+        assert!(!w.drop_at(1, middle(one)) && !w.drop_at(1, (9999, 0)), "its own tile, and no screen");
+        assert!(w.drop_at(1, middle(two)));
+        assert_eq!((at(&w, 1), at(&w, 2)), (two, one));
+        assert!(w.drop_at(1, (one.x + one.width / 2, one.bottom() - 5)));
+        assert_eq!((at(&w, 1).x, at(&w, 1).bottom(), at(&w, 2).y), (one.x, one.bottom(), one.y), "below the other");
+        assert!(at(&w, 1).width > one.width, "nothing else is there");
+        w.open(3, "B", Rect::default(), false);
+        let three = at(&w, 3);
+        assert!(w.drop_at(1, (three.x + 5, three.y + three.height / 2)));
+        assert!(w.current().screen.name == "B" && at(&w, 1).right() < at(&w, 3).x, "at its left");
+        w.set_smallest(1, (3000, 0));
+        assert!(!w.drop_at(3, middle(at(&w, 3))));
     }
 
     #[test]

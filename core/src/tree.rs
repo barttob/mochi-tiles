@@ -2,6 +2,7 @@
 //! halves the one it opens beside; closing one gives its area back to its other half.
 
 use mochi_core::geometry::Rect;
+use mochi_core::snap::Dir;
 
 use crate::Id;
 use crate::layout::Room;
@@ -21,6 +22,11 @@ impl Axis {
     /// The way that leaves both halves of `area` closest to square.
     fn of(area: Rect) -> Self {
         if area.width >= area.height { Self::Across } else { Self::Down }
+    }
+
+    /// The one that this direction is along.
+    pub fn toward(dir: Dir) -> Self {
+        if matches!(dir, Dir::Left | Dir::Right) { Self::Across } else { Self::Down }
     }
 
     pub fn other(self) -> Self {
@@ -69,7 +75,7 @@ impl Tree {
         }
         let beside = beside.filter(|&other| self.contains(other)).or_else(|| self.windows().last().copied());
         match (&mut self.root, beside) {
-            (Some(root), Some(beside)) => root.split(beside, id),
+            (Some(root), Some(beside)) => root.split(beside, id, None),
             (root, _) => *root = Some(Node::Window(id)),
         }
     }
@@ -110,6 +116,25 @@ impl Tree {
         root.resize(id, axis, by, room.area, room.area, room)
     }
 
+    /// Has the edge of `id` on that side be at `at`, pixels, as far as every window gets what it needs. False when that is an edge of
+    /// the whole area. Every split keeps its way from then on.
+    pub fn set_edge(&mut self, id: Id, side: Dir, at: i32, room: &Room) -> bool {
+        let Some(root) = self.root.as_mut().filter(|root| root.holds(id)) else { return false };
+        root.keep_ways(room.area, room);
+        root.set_edge(id, side, at, room.area, room.area, room)
+    }
+
+    /// Takes `id` from where it is and has it share the area of `other`, on that side of it. Does nothing unless both are here.
+    pub fn put_beside(&mut self, id: Id, other: Id, side: Dir) {
+        if id == other || !self.contains(id) || !self.contains(other) {
+            return;
+        }
+        self.remove(id);
+        if let Some(root) = &mut self.root {
+            root.split(other, id, Some(side));
+        }
+    }
+
     /// Turns the split `id` is in, and keeps it that way whatever its shape.
     pub fn turn(&mut self, id: Id, room: &Room) {
         if let Some(root) = self.root.as_mut() {
@@ -122,6 +147,21 @@ impl Tree {
 pub(crate) fn share(free: i32, ratio: f32, needs: (i32, i32)) -> i32 {
     let first = ((free as f32 * ratio).round() as i32).clamp(1, (free - 1).max(1));
     if needs.0 + needs.1 > free { first } else { first.clamp(needs.0, free - needs.1) }
+}
+
+/// `ratio` as far as windows can get smaller, so that the way back starts at once.
+fn possible(ratio: f32, free: i32, needs: (i32, i32)) -> f32 {
+    let asked = ratio.clamp(*RATIO.start(), *RATIO.end());
+    let gets = share(free, asked, needs) as f32 / free as f32;
+    if (gets - asked).abs() * free as f32 > 1.0 { gets } else { asked }
+}
+
+/// Along `axis`: how long the first half is, the whole, and what each half needs.
+fn lengths(axis: Axis, first: Rect, whole: Rect, needs: [(i32, i32); 2]) -> (i32, i32, (i32, i32)) {
+    match axis {
+        Axis::Across => (first.width, whole.width, (needs[0].0, needs[1].0)),
+        Axis::Down => (first.height, whole.height, (needs[0].1, needs[1].1)),
+    }
 }
 
 /// The pixels two parts share. A length smaller than its gap still gives both a pixel.
@@ -186,14 +226,18 @@ impl Node {
         }
     }
 
-    fn split(&mut self, beside: Id, id: Id) {
+    /// Without a side the shape of the area decides on which `id` goes.
+    fn split(&mut self, beside: Id, id: Id, side: Option<Dir>) {
         match self {
             Self::Window(own) if *own == beside => {
-                let halves = Box::new([Self::Window(beside), Self::Window(id)]);
-                *self = Self::Split { axis: None, ratio: 0.5, halves };
+                let mut halves = Box::new([Self::Window(beside), Self::Window(id)]);
+                if matches!(side, Some(Dir::Left | Dir::Up)) {
+                    halves.swap(0, 1);
+                }
+                *self = Self::Split { axis: side.map(Axis::toward), ratio: 0.5, halves };
             }
             Self::Window(_) => {}
-            Self::Split { halves, .. } => halves.iter_mut().for_each(|half| half.split(beside, id)),
+            Self::Split { halves, .. } => halves.iter_mut().for_each(|half| half.split(beside, id, side)),
         }
     }
 
@@ -256,17 +300,32 @@ impl Node {
             return false;
         }
         let by = if half == 0 { by } else { -by };
-        let (first, whole, needs) = match along {
-            Axis::Across => (areas[0].width, area.width, (needs[0].0, needs[1].0)),
-            Axis::Down => (areas[0].height, area.height, (needs[0].1, needs[1].1)),
-        };
+        let (first, whole, needs) = lengths(along, areas[0], area, needs);
         // From what it is, not from what was asked for: where a window cannot get smaller, the way back starts at once.
         let free = free(whole, room.gap);
         let is = |first: i32| first as f32 / free as f32;
         let from = if (is(first) - *ratio).abs() * free as f32 > 1.0 { is(first) } else { *ratio };
-        let asked = (from + by).clamp(*RATIO.start(), *RATIO.end());
-        let gets = share(free, asked, needs);
-        *ratio = if (is(gets) - asked).abs() * free as f32 > 1.0 { is(gets) } else { asked };
+        *ratio = possible(from + by, free, needs);
+        true
+    }
+
+    fn set_edge(&mut self, id: Id, side: Dir, at: i32, even: Rect, area: Rect, room: &Room) -> bool {
+        let Self::Split { axis, ratio, halves: nodes } = self else { return false };
+        let along = axis.unwrap_or(Axis::of(even));
+        let Divided { needs, even, areas } = divide(nodes, even, area, along, *ratio, room);
+        let half = usize::from(!nodes[0].holds(id));
+        if nodes[half].set_edge(id, side, at, even[half], areas[half], room) {
+            return true;
+        }
+        let first_ends_there = matches!(side, Dir::Right | Dir::Down);
+        if along != Axis::toward(side) || first_ends_there != (half == 0) {
+            return false;
+        }
+        let start = if along == Axis::Across { area.x } else { area.y };
+        let (_, whole, needs) = lengths(along, areas[0], area, needs);
+        let free = free(whole, room.gap);
+        let first = at - start - if half == 0 { 0 } else { whole - free };
+        *ratio = possible(first as f32 / free as f32, free, needs);
         true
     }
 
@@ -342,6 +401,39 @@ mod tests {
             tree.resize(1, Axis::Across, -0.1, &room(&Smallest::new()));
         }
         assert_eq!(at(&tree, 1).width, 100, "a window never shrinks away");
+    }
+
+    #[test]
+    fn an_edge_goes_where_it_is_put() {
+        let (mut tree, none) = (tree(3), Smallest::new());
+        let room = room(&none);
+        assert!(tree.set_edge(3, Dir::Left, 300, &room) && tree.set_edge(3, Dir::Up, 400, &room));
+        assert_eq!(at(&tree, 3), Rect::new(300, 400, 710, 200));
+        assert_eq!((at(&tree, 1).right(), at(&tree, 2).bottom()), (290, 390));
+        assert!(tree.set_edge(2, Dir::Down, 200, &room) && tree.set_edge(1, Dir::Right, 600, &room));
+        assert_eq!((at(&tree, 2).bottom(), at(&tree, 3).x), (200, 610));
+        for (id, side) in [(1, Dir::Left), (1, Dir::Up), (2, Dir::Right), (2, Dir::Up), (3, Dir::Down), (9, Dir::Left)]
+        {
+            assert!(!tree.set_edge(id, side, 300, &room), "{id} {side:?} is at the edge of the screen");
+        }
+        tree.set_edge(1, Dir::Right, 5000, &room);
+        assert_eq!(at(&tree, 1).width, 900, "a window never shrinks away");
+    }
+
+    #[test]
+    fn a_window_goes_to_the_side_of_another_it_is_put_on() {
+        for (side, first) in [(Dir::Left, true), (Dir::Up, true), (Dir::Right, false), (Dir::Down, false)] {
+            let mut tree = tree(3);
+            tree.put_beside(3, 1, side);
+            let order = if first { [3, 1, 2] } else { [1, 3, 2] };
+            assert_eq!(tree.windows(), order, "{side:?}");
+            let (one, three) = (at(&tree, 1), at(&tree, 3));
+            assert_eq!(one.y == three.y, matches!(side, Dir::Left | Dir::Right), "{side:?}");
+        }
+        let mut tree = tree(2);
+        tree.put_beside(1, 1, Dir::Left);
+        tree.put_beside(1, 9, Dir::Left);
+        assert_eq!(tree.windows(), [1, 2]);
     }
 
     #[test]

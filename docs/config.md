@@ -145,6 +145,17 @@ mochi-tiles watch | ForEach-Object {
 | `inner` | `8` | 0 to 64 DIPs between windows |
 | `outer` | `8` | 0 to 64 DIPs to the edges of the screen, or to Mochi's Bar |
 
+## [mouse]
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `drag` | `true` | with `Mod` held, anywhere in a window: the left button moves it, the right one resizes it |
+
+Let go of a tile in the middle of another one and they change places; near one of its sides, and it gets that half. On another screen it is
+tiled there. Dragging a tile by its title does the same. Resizing moves the edges nearest to the pointer.
+
+A click with `Mod` held still goes to the program, but a drag does not. Set `drag = false` if you need that, for painting for example.
+
 ## [workspace.<name>]
 
 What is different about one workspace, with a table for each, such as `[workspace.1]` or `[workspace.mail]`. What is not given is as

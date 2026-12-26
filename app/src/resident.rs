@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::PoisonError;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,7 +21,7 @@ use mochi_windows::pipe::{self, PipeServer};
 use mochi_windows::placement::{self, MoveNews, MoveWatch};
 use mochi_windows::tasks::{self, TaskWatcher, WatchNews};
 use mochi_windows::toplevel::{self, AppWindow, WindowId};
-use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
+use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{appbar, desktops, system, tiles};
 use tiles_core::Id;
 use tiles_core::arrangement::{self, Kept};
@@ -32,11 +33,13 @@ use tiles_core::why::Reason;
 use tiles_core::world::{Screen, World};
 use tiles_windows::desktops::{Desktops, On};
 use tiles_windows::hiding::{is_in_sight, is_marked};
+use tiles_windows::mouse::{DragNews, DragWatch, Draggable};
 use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
 use crate::ask::ask;
 use crate::bar::Bar;
+use crate::drag::Drag;
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Colour, Front, Hide, Mover, MoverNews, Place, Wanted};
@@ -171,6 +174,8 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         shortcuts,
         theme: None,
         mode: None,
+        mouse: None,
+        drag: None,
         look,
         looks,
         turned: false,
@@ -254,6 +259,8 @@ struct Heard {
     /// The window the user holds, or let go a moment ago.
     held: Cell<Option<Id>>,
     let_go: Cell<bool>,
+    /// Where the pointer was then.
+    let_go_at: Cell<Option<(i32, i32)>>,
     /// Windows whose programs asked for attention, and those of the world that did so before: some ask twice a second.
     calling: RefCell<Vec<Id>>,
     urgent: RefCell<Vec<Id>>,
@@ -306,6 +313,7 @@ impl Heard {
             }
             MoveNews::End(id) => {
                 heard.let_go.set(true);
+                heard.let_go_at.set(placement::pointer());
                 heard.note_moved(window, id.raw());
             }
         });
@@ -362,6 +370,10 @@ struct Run {
     theme: Option<Theme>,
     /// The keys of [mode.<name>] count now.
     mode: Option<Mode>,
+    /// Hears windows being dragged with Mod held; None while nothing may be, and then there is no hook.
+    mouse: Option<Mouse>,
+    /// The window that is.
+    drag: Option<Drag>,
     look: LookWatch,
     looks: Receiver<Theme>,
     /// The world's window in use is to come to the front with the next arrangement.
@@ -379,6 +391,13 @@ struct Run {
     /// Nothing is moved now. The world still hears what opens and closes.
     paused: bool,
     heard: Rc<Heard>,
+}
+
+struct Mouse {
+    modifiers: u32,
+    windows: Draggable,
+    news: Receiver<DragNews>,
+    _watch: DragWatch,
 }
 
 /// A mode that is on.
@@ -692,9 +711,75 @@ impl Run {
         self.heard.changed.borrow_mut().extend(all);
     }
 
+    /// Hears the mouse as long as a window could be dragged. A press on one that is `None` here goes to its program.
+    fn listen_to_mouse(&mut self, windows: Option<HashSet<Id>>, waker: Waker) {
+        let modifiers = self.config.modifiers();
+        let Some(windows) = windows.filter(|_| self.config.mouse.drag) else {
+            self.mouse = None;
+            self.drag = None;
+            return;
+        };
+        if self.mouse.as_ref().is_none_or(|mouse| mouse.modifiers != modifiers) {
+            self.mouse = None;
+            let (tell, news) = mpsc::channel();
+            let shared = Draggable::default();
+            let watch = DragWatch::start(modifiers, shared.clone(), move |news| {
+                let _ = tell.send(news);
+                waker.wake();
+            });
+            match watch {
+                Ok(watch) => self.mouse = Some(Mouse { modifiers, windows: shared, news, _watch: watch }),
+                Err(error) => eprintln!("mochi-tiles: windows cannot be dragged with Mod held: {error}"),
+            }
+        }
+        if let Some(mouse) = &self.mouse {
+            *mouse.windows.lock().unwrap_or_else(PoisonError::into_inner) = windows;
+        }
+    }
+
+    /// Has the window that is dragged follow the pointer. True when it was let go, and is to get its last place.
+    fn follow_mouse(&mut self) -> bool {
+        let news: Vec<DragNews> = self.mouse.iter().flat_map(|mouse| mouse.news.try_iter()).collect();
+        let mut ended = false;
+        for (nth, one) in news.iter().enumerate() {
+            match *one {
+                DragNews::Start { id, resizes, at } => {
+                    let start = placement::frame(id).filter(|_| self.world.in_sight(id.raw()));
+                    let Some(start) = start.filter(|_| !self.world.is_fullscreen(id.raw())) else { continue };
+                    self.world.focus(id.raw());
+                    self.turned = true;
+                    self.strays.remove(&id.raw());
+                    self.drag = Some(Drag::new(&self.world, id.raw(), resizes, at, start));
+                    ended = false;
+                }
+                // Only where the pointer is now counts.
+                DragNews::Move(_) if matches!(news.get(nth + 1), Some(DragNews::Move(_))) => {}
+                DragNews::Move(at) => {
+                    if let Some(drag) = &mut self.drag {
+                        drag.follow(&mut self.world, at);
+                    }
+                }
+                DragNews::End(at) => {
+                    let floating = self.floating();
+                    if let Some(drag) = &mut self.drag {
+                        drag.end(&mut self.world, at);
+                        ended = true;
+                    }
+                    self.note_floats(&floating, None);
+                }
+            }
+        }
+        // It closed, or its workspace is hidden now.
+        if self.drag.as_ref().is_some_and(|drag| !self.world.in_sight(drag.id)) {
+            self.drag = None;
+        }
+        ended
+    }
+
     /// Takes in all that was heard, and arranges the windows once for it.
     fn catch_up(&mut self, window: Window) {
         self.follow_desktop();
+        let let_go = self.follow_mouse();
         loop {
             let changed = std::mem::take(&mut *self.heard.changed.borrow_mut());
             let news: Vec<MoverNews> = self.news.try_iter().collect();
@@ -756,7 +841,10 @@ impl Run {
         if !self.changing && !is_same(&found::monitors(), &self.monitors) {
             self.screens_change(window);
         }
-        self.arrange();
+        self.arrange(window);
+        if let_go {
+            self.drag = None;
+        }
         if !self.changing {
             self.memory.note(self.arrangement());
             self.bar.note(status::bar(&self.world, self.paused));
@@ -1053,7 +1141,8 @@ impl Run {
     fn look_at_place(&mut self, id: Id, by_user: bool) {
         let window = WindowId::from_raw(id);
         let (Ok(now), Some(place)) = (state::look(window), placement::frame(window)) else { return };
-        if now.minimised || !self.world.in_sight(id) || self.is_unsettled() && !by_user {
+        let dragged = self.drag.as_ref().is_some_and(|drag| drag.id == id);
+        if dragged || now.minimised || !self.world.in_sight(id) || self.is_unsettled() && !by_user {
             return;
         }
         let whole = self.world.is_fullscreen(id);
@@ -1070,6 +1159,13 @@ impl Run {
         // One that has the whole screen here covers all of a screen without a taskbar.
         let covers = !whole && self.covers_a_screen(id, &place);
         if wanted != Some(asked) || state::near(&place, &got) || covers {
+            return;
+        }
+        // Dragged by its title and not snapped: it goes to what it was let go over, or back.
+        let same_size = (place.width - got.width).abs() <= 2 && (place.height - got.height).abs() <= 2;
+        let at =
+            self.heard.let_go_at.get().filter(|_| by_user && same_size && !now.snapped && !now.maximised && !whole);
+        if at.is_some_and(|at| self.world.drop_at(id, at)) {
             return;
         }
         // Moved over by hand, with Win+Shift and an arrow, or by its program.
@@ -1137,7 +1233,7 @@ impl Run {
     }
 
     /// Hands the places that follow from the world to the Mover.
-    fn arrange(&mut self) {
+    fn arrange(&mut self, window: Window) {
         if self.changing {
             return;
         }
@@ -1169,6 +1265,7 @@ impl Run {
         let to_front = std::mem::take(&mut self.turned).then_some(focused);
         self.turning |= to_front.is_some();
         if self.paused {
+            self.listen_to_mouse(None, window.waker());
             // Whoever goes to a hidden window, by the taskbar or Flip, gets it nevertheless.
             return self.mover.arrange(Wanted { hidden, front: to_front, ..Wanted::default() });
         }
@@ -1180,13 +1277,25 @@ impl Run {
             .and_then(|(front, _)| monitors::of_window(front))
             .filter(|monitor| appbar::fullscreen_on(monitor.rect));
         let alone = alone.and_then(|monitor| self.world.desks().iter().find(|desk| desk.screen.name == monitor.name));
+        // One that is moved is where the pointer takes it.
+        let dragged = self.drag.as_ref().map(|drag| (drag.id, drag.place));
+        for (_, place) in places.iter_mut().filter(|(id, _)| dragged.is_some_and(|(dragged, _)| dragged == *id)) {
+            *place = dragged.and_then(|(_, place)| place).unwrap_or(*place);
+        }
+        let may_drag = || places.iter().map(|(id, _)| *id).filter(|id| !self.world.is_fullscreen(*id)).collect();
+        // Beside a game or a video, which may need every movement of the mouse at once, there is no hook.
+        let may_drag = alone.is_none().then(may_drag);
         let held = self.heard.held.get();
         places.retain(|(id, place)| {
+            if dragged.is_some_and(|(dragged, _)| dragged == *id) {
+                return true;
+            }
             held != Some(*id)
                 && !self.is_astray(*id, place)
                 && !alone.is_some_and(|desk| desk.workspace.holds(*id))
                 && !placement::frame(WindowId::from_raw(*id)).is_some_and(|place| self.covers_a_screen(*id, &place))
         });
+        self.listen_to_mouse(may_drag, window.waker());
         self.close_picker(&places);
         let places = places.into_iter().filter_map(|(id, tile)| {
             let desk = self.world.desks().iter().find(|desk| desk.workspace.holds(id))?;

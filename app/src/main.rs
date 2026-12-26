@@ -8,6 +8,7 @@ mod args;
 mod ask;
 mod bar;
 mod crash_test;
+mod drag;
 mod found;
 mod memory;
 mod mover;

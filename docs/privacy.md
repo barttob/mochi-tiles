@@ -9,6 +9,7 @@ something is not listed here, Mochi Tiles does not do it.
 | --- | --- |
 | The titles, programs and places of open windows, when you run `plan`, `why` or `start` | to say or decide where they go. `plan` and `why` print them; those of `plan` are drawn into the picture if you ask for one (program names only), and kept nowhere |
 | `%APPDATA%\MochiTiles\tiles.toml` | your settings; read again whenever it changes while `start` runs |
+| The movements and buttons of the mouse, while `start` runs and `[mouse] drag` is on | to move and resize windows with Alt held. Kept nowhere; the keyboard is not listened to |
 | Mochi Shell's `mochi.toml`, your wallpaper, Windows' dark mode and accent colour | to look the same |
 
 ## What it keeps

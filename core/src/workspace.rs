@@ -276,14 +276,72 @@ impl Workspace {
                 let is = |this: &Self| this.places(room)[0].1.width as f32 / free;
                 // From what it is, not from what was asked for, as in the tree.
                 let from = if (is(self) - self.master).abs() * free > 1.0 { is(self) } else { self.master };
-                self.master = (from + by).clamp(*RATIO.start(), *RATIO.end());
-                if (is(self) - self.master).abs() * free > 1.0 {
-                    self.master = is(self);
-                }
+                self.set_master(from + by, room);
                 true
             }
             Layout::Monocle => false,
         }
+    }
+
+    fn set_master(&mut self, share: f32, room: &Room) {
+        self.master = share.clamp(*RATIO.start(), *RATIO.end());
+        let free = (room.area.width - room.gap).max(1) as f32;
+        let is = self.places(room)[0].1.width as f32 / free;
+        if (is - self.master).abs() * free > 1.0 {
+            self.master = is;
+        }
+    }
+
+    /// Has the edge of a tiled window on that side be at `at`, pixels, as far as the others can get smaller. False when nothing
+    /// is beyond that edge to share with.
+    pub fn set_edge(&mut self, id: Id, side: Dir, at: i32, room: &Room) -> bool {
+        match self.layout {
+            Layout::Dwindle => self.tiled.set_edge(id, side, at, room),
+            Layout::Master => {
+                let order = self.tiled.windows();
+                let (is_first, there) = (order.first() == Some(&id), order.contains(&id));
+                let width = match side {
+                    Dir::Right if is_first => at - room.area.x,
+                    Dir::Left if there && !is_first => at - room.gap - room.area.x,
+                    _ => return false,
+                };
+                if order.len() < 2 {
+                    return false;
+                }
+                self.set_master(width as f32 / (room.area.width - room.gap).max(1) as f32, room);
+                true
+            }
+            Layout::Monocle => false,
+        }
+    }
+
+    /// Puts a tiled window on a place that another one has: in its middle they change places, and at one of its sides, which only
+    /// the dwindle layout has, it gets that half. False when there is no other, or no room.
+    pub fn drop_at(&mut self, id: Id, (x, y): (i32, i32), room: &Room) -> bool {
+        let places = self.places(room);
+        let under = |place: &Rect| place.overlaps(&Rect::new(x, y, 1, 1));
+        // In the monocle layout all are there.
+        let other = places.iter().find(|(other, place)| *other != id && under(place));
+        let on_own = places.iter().any(|(own, place)| *own == id && under(place));
+        let Some((other, place)) = other.filter(|_| self.tiled.contains(id) && !on_own) else { return false };
+        if self.layout != Layout::Dwindle || side_of(*place, (x, y)).is_none() {
+            self.tiled.swap(id, *other);
+            return true;
+        }
+        self.put_beside(id, *other, *place, (x, y), room)
+    }
+
+    /// Gives a tiled window the half of another one's tile, which is at `place`, that the point is in. False when there is no room for
+    /// both, or the layout has no halves.
+    pub fn put_beside(&mut self, id: Id, other: Id, place: Rect, at: (i32, i32), room: &Room) -> bool {
+        let Some(side) = side_of(place, at).filter(|_| self.layout == Layout::Dwindle) else { return false };
+        let before = self.tiled.clone();
+        self.tiled.put_beside(id, other, side);
+        let fits = self.fits(room);
+        if !fits {
+            self.tiled = before;
+        }
+        fits
     }
 
     /// Turns the split the window in use is in. False when it is in none: only the dwindle layout has any.
@@ -337,6 +395,16 @@ impl Workspace {
     fn last_tiled(&self) -> Option<Id> {
         self.recent.iter().copied().find(|id| self.tiled.contains(*id))
     }
+}
+
+/// The side of `place` that a point in it is at; None in its middle.
+fn side_of(place: Rect, (x, y): (i32, i32)) -> Option<Dir> {
+    const NEAR: f32 = 0.25;
+    let (across, down) =
+        ((x - place.x) as f32 / place.width.max(1) as f32, (y - place.y) as f32 / place.height.max(1) as f32);
+    let sides = [(across, Dir::Left), (1.0 - across, Dir::Right), (down, Dir::Up), (1.0 - down, Dir::Down)];
+    let nearest = sides.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
+    nearest.filter(|(away, _)| *away < NEAR).map(|(_, side)| side)
 }
 
 /// Every window that floats, or will when it is not minimised any more, and its place.

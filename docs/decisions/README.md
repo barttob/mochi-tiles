@@ -29,3 +29,4 @@ and hold here too unless one here says otherwise.
 | [0021](0021-state-and-watch.md) | `state` gives the whole picture of the workspaces, and `watch` gives it again after each change | Accepted |
 | [0022](0022-bar.md) | `status.json` has the workspaces in few words for the shell's custom Bit, which is told when they change | Accepted |
 | [0023](0023-modes.md) | A mode adds plain keys until Escape or 5 seconds without one; a pill drawn by another process shows it | Accepted |
+| [0024](0024-dragging.md) | Mod and the mouse move and resize windows by any part of them, with a mouse hook that sends clicks on | Accepted |

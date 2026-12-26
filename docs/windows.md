@@ -107,7 +107,8 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
   (`mod = "Alt"`). Alt+Left and Alt+Right are Back and Forward, so directions are H, J, K and L.
 - With layouts that have AltGr (Polish, German), AltGr is Ctrl+Alt: a shortcut with Ctrl+Alt+letter takes letters away from people
   (tried: `ą` was gone). Never have one by default. Those with Alt alone leave AltGr's letters be.
-- Dragging with Alt held needs a low-level mouse hook, only while Alt is down, on a thread of its own that never waits.
+- Dragging with Alt held needs a low-level mouse hook, on a thread of its own that never waits (0024). **Never call `SendInput` from inside a
+  hook of the same kind**: it waits for that hook, 300 ms for each event.
 
 ## Fullscreen
 
