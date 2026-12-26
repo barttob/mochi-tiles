@@ -45,3 +45,4 @@ and hold here too unless one here says otherwise.
 | [0037](0037-gliding.md) | Windows may glide to another place, with their new size at once; off, until somebody likes it | On trial |
 | [0038](0038-overview.md) | A picture of all workspaces is part of this program; finding a window stays with the shell's Spread | Accepted |
 | [0039](0039-review.md) | What a review of the code that touches windows found, and what changed | Accepted |
+| [0040](0040-releases.md) | A tag publishes a version; the C runtime is in the program | Accepted |

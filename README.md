@@ -8,12 +8,22 @@ A companion to [Mochi Shell](https://github.com/barttob/mochi). It works without
 </div>
 
 > [!NOTE]
-> This is the beginning: Mochi Tiles tiles your windows on workspaces, and puts them back.
+> This is an alpha: expect rough edges. `mochi-tiles restore` brings every window back, whatever happens.
 > [ROADMAP.md](ROADMAP.md) says what comes next.
 
-## Try it
+## Install
 
-You need Windows 11, [Rust](https://rustup.rs) 1.88 or newer and the MSVC build tools.
+You need Windows 11. Download `MochiTilesSetup.exe` from the [latest release](https://github.com/barttob/mochi-tiles/releases/latest) and run it. The program is not
+signed, so Windows may warn: choose *More info*, then *Run anyway*.
+
+It goes into your account only, without administrator rights: the Start menu has it then, and terminals and Mochi's Pop find `mochi-tiles`. Do the same again for a newer version.
+`mochi-tiles install --sign-in off`, or `on`, changes whether it starts when you sign in.
+
+`mochi-tiles uninstall`, or Windows' list of apps, puts every window back and removes it. Your settings stay, unless you say `--everything`.
+
+### Build it yourself
+
+You need [Rust](https://rustup.rs) 1.88 or newer and the MSVC build tools.
 
 ```powershell
 cargo run --release -- plan                                   # where your open windows would go
@@ -25,17 +35,7 @@ cargo run --release -- quit                                   # put every window
 
 Without `--only`, `start` tiles the windows of every program.
 
-### Install it
-
-```powershell
-cargo build --release
-target\release\mochi-tiles.exe install --sign-in on            # or off
-```
-
-It goes into your account only, without administrator rights: the Start menu has it then, and terminals and Mochi's Pop find `mochi-tiles`. Do the same again for a newer version. A copy of the program
-named `MochiTilesSetup.exe` installs with a double click.
-
-`mochi-tiles uninstall`, or Windows' list of apps, puts every window back and removes it. Your settings stay, unless you say `--everything`.
+`target\release\mochi-tiles.exe install` installs what you built.
 
 ### Shortcuts
 
@@ -140,5 +140,5 @@ end it in Task Manager. Alt+Shift+E does the same as long as it works. Without i
 
 Start with [AGENTS.md](AGENTS.md). It is written for people and coding agents alike.
 
-MIT licence. Thanks to [Hyprland](https://hypr.land) for how tiling should feel and to
+MIT licence; the fonts in the program are under the [SIL Open Font License](mochi/assets/fonts). Thanks to [Hyprland](https://hypr.land) for how tiling should feel and to
 [GlazeWM](https://github.com/glzr-io/glazewm) for showing that Windows can do it.

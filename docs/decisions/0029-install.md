@@ -20,7 +20,7 @@ itself; PATH unchanged afterwards; a program that hangs; each box and its answer
 
 ## Limits
 
-- **Not tried: the real places, starting at sign-in, and another account.**
+- **Not tried: signing in with it switched on.** CI tries the real places on another account since 0040.
 - The boxes are Windows' own, not in Mochi's look.
 - The setup program is not signed, so SmartScreen may warn.
 - Updates have to be fetched by hand. Signed ones, and reports of crashes, are to come (ROADMAP).

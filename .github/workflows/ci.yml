@@ -1,5 +1,4 @@
-# Checks every push and pull request. Releases come with the installer (ROADMAP); Mochi's own way of making them is in
-# reference/.github/workflows/ci.yml.
+# Checks every push and pull request. A tag such as v0.1.0 publishes that version (docs/decisions/0040-releases.md).
 name: ci
 
 on: [push, pull_request]
@@ -28,3 +27,74 @@ jobs:
           $size = (Get-Item target/release/mochi-tiles.exe).Length / 1MB
           "mochi-tiles.exe: {0:N2} MB" -f $size
           if ($size -gt 5) { throw "mochi-tiles.exe is over the 5 MB budget" }
+      - name: Runs on a new Windows
+        shell: pwsh
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$PWD/target/release/mochi-tiles.exe"))
+          if ($text -match '(?i)(vcruntime|msvcp)\d+\w*\.dll') { throw "mochi-tiles.exe needs $($Matches[0]), which Windows does not have" }
+      - name: Install and uninstall
+        shell: pwsh
+        # In the real places, which nobody's own account should be used for.
+        run: |
+          $folder = "$env:LOCALAPPDATA\Programs\MochiTiles"
+          $exe = "$folder\mochi-tiles.exe"
+          $app = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MochiTiles'
+          $link = "$([Environment]::GetFolderPath('Programs'))\Mochi Tiles.lnk"
+          function Path { (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
+          function SignIn { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).MochiTiles }
+          function Run($program) {
+            & $program @args 2>&1 | Out-String | Write-Host
+            if ($LASTEXITCODE -ne 0) { throw "$program $args failed" }
+          }
+          function Is($what, $so) { if ($so) { "ok: $what" } else { throw "not so: $what" } }
+          $before = Path
+          Run target\release\mochi-tiles.exe install --sign-in on
+          Is 'the program is there' (Test-Path $exe)
+          Is 'the Start menu has it' (Test-Path $link)
+          Is 'the list of apps has it' ((Get-ItemProperty $app).DisplayName -eq 'Mochi Tiles')
+          Is 'it starts at sign-in' ((SignIn) -eq "`"$exe`" start")
+          Is 'PATH has it' ((Path).Split(';') -contains $folder)
+          Run $exe check
+          Run target\release\mochi-tiles.exe install --sign-in off
+          Is 'it does not start at sign-in any more' (-not (SignIn))
+          Run $exe uninstall
+          Start-Sleep 10
+          Is 'the program is gone' (-not (Test-Path $folder))
+          Is 'the Start menu is as before' (-not (Test-Path $link))
+          Is 'the list of apps is as before' (-not (Test-Path $app))
+          Is 'PATH is as before' ((Path) -eq $before)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program
+          path: |
+            target/release/mochi-tiles.exe
+            target/release/mochi_tiles.pdb
+
+  release:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: program
+          path: program
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ((Get-Content Cargo.toml) -notcontains "version = `"$($tag.Substring(1))`"") { throw "Cargo.toml does not say $tag" }
+          New-Item -ItemType Directory dist | Out-Null
+          Move-Item program/mochi-tiles.exe dist/MochiTilesSetup.exe
+          Move-Item program/mochi_tiles.pdb dist/mochi_tiles.pdb
+          Get-Content LICENSE, mochi/assets/fonts/OFL-*.txt | Set-Content dist/LICENSES.txt
+          $sum = (Get-FileHash dist/MochiTilesSetup.exe -Algorithm SHA256).Hash.ToLower()
+          "$sum  MochiTilesSetup.exe" | Set-Content dist/SHA256SUMS.txt
+          gh release create $tag (Get-ChildItem dist).FullName `
+            --verify-tag --title "Mochi Tiles $($tag.Substring(1))" --notes-file "docs/releases/$tag.md" --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }

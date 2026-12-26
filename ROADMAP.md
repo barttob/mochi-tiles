@@ -7,11 +7,11 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 | --- | --- | --- |
 | 0 | The rules, and proof that windows always come back | none |
 | 1 | One workspace on each screen, by keyboard | none |
-| 2 | Workspaces | 0.1, private |
-| 3 | Commands, modes, and Mochi's Bar | 0.2, private |
-| 4 | The mouse, the scratchpad, rules | 0.3, first public alpha |
-| 5 | More layouts | 0.4 |
-| 6 | Groups and motion | 0.5, beta |
+| 2 | Workspaces | 0.1.0 |
+| 3 | Commands, modes, and Mochi's Bar | 0.1.0 |
+| 4 | The mouse, the scratchpad, rules | 0.1.0 |
+| 5 | More layouts | 0.1.0 |
+| 6 | Groups and motion | 0.1.0, first public alpha; what is left of it, a beta |
 | 7 | Finish | 1.0 |
 
 ## Phase 0: the rules and the way back
@@ -23,7 +23,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] Dwindle, master and monocle; gaps; focus by direction and last use; floating windows; tested without Windows
 - [x] `tiles.toml` with rules, and mistakes with their line
 - [x] `plan`: the open windows on every screen, with rules, scale and Mochi's Bar taken into account; moves nothing
-- [ ] CI has run on GitHub
+- [x] CI has run on GitHub
 
 ### Experiments, in this order
 1. [x] `tiles-windows`, the crate for this project's own Windows calls
@@ -114,11 +114,11 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] A list of rules for known troublemakers, in the program, that the user's rules come before
 
 ### Before others get it
-- [x] Installer and uninstaller for one user ([0029](docs/decisions/0029-install.md)); not in the real places yet
+- [x] Installer and uninstaller for one user ([0029](docs/decisions/0029-install.md)); CI tries it in the real places
 - [ ] Start at sign-in: written, to be tried
 - [x] Local crash reports ([0030](docs/decisions/0030-crash-reports.md))
-- [ ] Signed updates after a click (from `reference/tools/fresh/`, with this program's own names and **its own signing key**); each
-      release keeps its symbol file
+- [ ] Signed updates after a click (from `reference/tools/fresh/`, with this program's own names and **its own signing key**)
+- [ ] Releases from a tag, each with its symbol file ([0040](docs/decisions/0040-releases.md))
 - [x] Uninstalling and updating put every window back first
 - [x] README with pictures of the layouts, drawn by `render`, and what to do when something goes wrong, `restore` first
 - [ ] A real picture of a desktop in the README, taken by whoever's desktop it is
