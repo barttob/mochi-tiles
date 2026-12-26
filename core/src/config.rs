@@ -597,6 +597,7 @@ pub const TEMPLATE: &str = "\
 # \"workspace.next\" = \"Mod+Period\"       # of the screen in use
 # \"workspace.previous\" = \"Mod+Comma\"
 # \"workspace.last\" = \"Mod+Backtick\"     # the one in use before
+# \"workspace.overview\" = \"Mod+W\"      # a picture of every workspace to choose from
 # \"workspace.move left\" = \"\"             # the whole workspace goes to the screen that way
 # \"workspace.move down\" = \"\"
 # \"workspace.move up\" = \"\"

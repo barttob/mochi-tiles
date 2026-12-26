@@ -56,6 +56,8 @@ pub enum Command {
     LeaveGroup,
     /// Goes to the next tab of its group, or the one before.
     NextTab(bool),
+    /// Shows a picture of every workspace to choose from, or takes it away.
+    Overview,
     /// Has the keys of a mode of the settings count until it ends.
     StartMode(String),
     EndMode,
@@ -135,7 +137,7 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 74] = [
+    pub const DEFAULTS: [(&str, &str); 75] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -193,6 +195,7 @@ impl Command {
         ("workspace.next", "Mod+Period"),
         ("workspace.previous", "Mod+Comma"),
         ("workspace.last", "Mod+Backtick"),
+        ("workspace.overview", "Mod+W"),
         ("workspace.move left", ""),
         ("workspace.move down", ""),
         ("workspace.move up", ""),
@@ -213,7 +216,7 @@ impl Command {
     ];
 
     /// What each command does, for people and scripts: its name, what it takes, and the words.
-    pub const ABOUT: [(&str, &str, &str); 32] = [
+    pub const ABOUT: [(&str, &str, &str); 33] = [
         ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
         ("window.urgent", "", "Go to the window whose program asked for attention last"),
         ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
@@ -229,6 +232,7 @@ impl Command {
         ("workspace.next", "", "Go to the next workspace of the screen in use"),
         ("workspace.previous", "", "Go to the workspace before it"),
         ("workspace.last", "", "Go to the workspace that was in use before"),
+        ("workspace.overview", "", "Show a picture of every workspace to choose from"),
         ("workspace.move", DIR, "Move the workspace to the screen that way"),
         ("layout.turn", "", "Put the window and the one beside it above each other, or back"),
         ("layout.next", "", "Use the next layout"),
@@ -305,6 +309,7 @@ impl Command {
             "mode.end" => (Self::EndMode, false),
             "workspace.next" => (Self::NextWorkspace, false),
             "workspace.previous" => (Self::PreviousWorkspace, false),
+            "workspace.overview" => (Self::Overview, false),
             "workspace.last" => (Self::LastWorkspace, false),
             "window.urgent" => (Self::FocusUrgent, false),
             "window.float" => (Self::Float, false),
@@ -349,6 +354,7 @@ impl fmt::Display for Command {
             Self::Take(name) => write!(f, "window.take {name}"),
             Self::NextWorkspace => f.write_str("workspace.next"),
             Self::PreviousWorkspace => f.write_str("workspace.previous"),
+            Self::Overview => f.write_str("workspace.overview"),
             Self::LastWorkspace => f.write_str("workspace.last"),
             Self::FocusUrgent => f.write_str("window.urgent"),
             Self::Float => f.write_str("window.float"),

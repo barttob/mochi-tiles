@@ -55,6 +55,7 @@ named `MochiTilesSetup.exe` installs with a double click.
 | Alt+O | choose where the next window opens: the place lights up; again, the next side |
 | Alt+1 to 9 | go to that workspace; with Shift, take the window along |
 | Alt+Period, Alt+Comma, Alt+Backtick | next workspace, the one before it, the one used last |
+| Alt+W | a picture of every workspace, to choose one: arrows and Enter, a digit, or a click |
 | Alt+S | the scratchpad: windows that drop in over the others, and go again; with Shift, send the window there |
 | Alt+U | the window whose program asked for attention last |
 | Alt+Shift+P | pause, for a game or a program that needs these keys; again to go on |

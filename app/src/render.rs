@@ -8,8 +8,10 @@ use tiles_core::Id;
 use tiles_core::config::Config;
 use tiles_core::layout::{Layout, Master, Room, Side, Smallest, Strip};
 use tiles_core::workspace::Workspace;
+use tiles_core::world::Sight;
 
 use crate::args::Render;
+use crate::overview;
 use crate::view::{self, Tile};
 
 const SCREEN: Rect = Rect::new(0, 0, 2560, 1400);
@@ -59,6 +61,24 @@ pub fn run(options: &Render) -> Result<(), String> {
     let back = Some(theme.palette.surface.with_alpha(255));
     render_png(&bar, WIDTH, 28.0, options.scale, back, &path).map_err(|error| error.to_string())?;
     println!("{}", path.display());
+    let sight = |name: &str, layout: Layout, count: usize| {
+        let mut workspace = Workspace::new(name, layout, Master::default(), Strip::default());
+        (0..count).for_each(|id| workspace.open(id as Id, None));
+        let (in_use, urgent) = (name == "1", name == "chat");
+        let windows = workspace.places(&room);
+        Sight { name: name.into(), screen: 1, work: SCREEN, in_use, urgent, windows }
+    };
+    let sights = [
+        sight("1", Layout::Dwindle, 3),
+        sight("2", Layout::Master, 4),
+        sight("3", Layout::Dwindle, 0),
+        sight("chat", Layout::Monocle, 1),
+    ];
+    let size = (2.0 * WIDTH, 2.0 * WIDTH * SCREEN.height as f32 / SCREEN.width as f32);
+    let picture = overview::look(&sights, 0, size, &theme);
+    let path = options.out.join("workspaces.png");
+    render_png(&picture.ops, size.0, size.1, options.scale, back, &path).map_err(|error| error.to_string())?;
+    println!("{}", path.display());
     let measure = TextMeasurer::new().map_err(|error| error.to_string())?;
     let keys = Config::default().mode("resize").unwrap_or_default();
     let keys: Vec<String> = keys.iter().map(|(key, _)| key.to_string()).collect();
@@ -81,7 +101,7 @@ mod tests {
         for (scale, light) in [(1.0, false), (1.5, true), (2.0, false)] {
             let out = std::env::temp_dir().join(format!("mochi-tiles-render-{}-{scale}", std::process::id()));
             run(&Render { light, scale, out: out.clone() }).unwrap();
-            assert_eq!(std::fs::read_dir(&out).unwrap().count(), Layout::ALL.len() * 4 + MASTERS.len() + 2);
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), Layout::ALL.len() * 4 + MASTERS.len() + 3);
             std::fs::remove_dir_all(&out).unwrap();
         }
     }

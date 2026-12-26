@@ -15,6 +15,7 @@ mod install;
 mod memory;
 mod mover;
 mod overlay;
+mod overview;
 mod plan;
 mod render;
 mod resident;

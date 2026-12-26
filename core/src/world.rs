@@ -113,6 +113,20 @@ pub struct Tabs {
     pub shown: Id,
 }
 
+/// A workspace as it would be seen, whether it is shown or not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sight {
+    pub name: String,
+    /// The number of its screen, from 1, and where windows may be there.
+    pub screen: usize,
+    pub work: Rect,
+    pub in_use: bool,
+    /// One of its windows asks for attention.
+    pub urgent: bool,
+    /// The windows that can be seen there, those in front last.
+    pub windows: Vec<(Id, Rect)>,
+}
+
 /// Where a workspace is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Spot {
@@ -511,6 +525,32 @@ impl World {
             }
         }
         out
+    }
+
+    /// Every workspace as it would be seen: numbers first, then names.
+    pub fn sights(&self) -> Vec<Sight> {
+        let all =
+            self.desks.iter().enumerate().flat_map(|(at, desk)| desk.all().map(move |workspace| (at, desk, workspace)));
+        let of = |(at, desk, workspace): (usize, &Desk, &Workspace)| {
+            let room = desk.screen.room(workspace, gaps_of(&self.own, &self.gaps, &workspace.name), &self.smallest);
+            let mut windows = workspace.all_places(desk.screen.work, &room);
+            // Those of the monocle layout lie on each other, as may floating ones.
+            windows.sort_by_key(|(id, _)| {
+                let last = workspace.recent().iter().rev().position(|other| other == id);
+                (workspace.floats(*id).is_some(), last)
+            });
+            Sight {
+                name: workspace.name.clone(),
+                screen: at + 1,
+                work: desk.screen.work,
+                in_use: workspace.name == self.current().workspace.name,
+                urgent: workspace.all().any(|id| self.is_urgent(id)),
+                windows,
+            }
+        };
+        let mut sights: Vec<Sight> = all.map(of).collect();
+        sights.sort_by_key(|sight| order(&sight.name));
+        sights
     }
 
     /// The tabs of every group in sight. None are where a window has the whole screen.
@@ -1430,6 +1470,25 @@ mod tests {
         let (place, tile) = (w.next_place().unwrap(), w.focused().unwrap());
         w.open(6, "A", Rect::default(), false);
         assert!(at(&w, 6) == place && place.x < at(&w, tile).x);
+    }
+
+    #[test]
+    fn every_workspace_has_a_picture_as_it_would_be_seen() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::new(50, 60, 300, 200), true);
+        w.open(3, "A", Rect::default(), false);
+        w.focus(1);
+        let shown = w.places();
+        w.show("mail");
+        w.open(4, "A", Rect::default(), false);
+        w.call(3);
+        let sights = w.sights();
+        let told: Vec<_> = sights.iter().map(|s| (s.name.as_str(), s.screen, s.in_use, s.urgent)).collect();
+        assert_eq!(told, [("1", 1, false, true), ("2", 2, false, false), ("mail", 1, true, false)]);
+        let ids: Vec<Id> = sights[0].windows.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, [3, 1, 2], "the one used last is in front, and floating ones above that");
+        assert!(sights[0].windows.iter().all(|window| shown.contains(window)), "as when it was shown");
     }
 
     #[test]

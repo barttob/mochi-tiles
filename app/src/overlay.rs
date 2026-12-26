@@ -1,4 +1,4 @@
-//! What is drawn over the screens: that a mode is on, and where a dragged tile would land. Drawing takes a graphics device: 20 to 60 MB that
+//! What is drawn over the screens: that a mode is on, where a dragged tile would land, and the picture of all workspaces. Drawing takes a graphics device: 20 to 60 MB that
 //! Windows does not give back, and longer to make than a shortcut may take. So a process of its own draws, and is gone with what
 //! it shows.
 
@@ -16,8 +16,9 @@ use mochi_glaze::{Rgba, Theme};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::paint::Painter;
 use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
-use tiles_core::world::Screen;
+use tiles_core::world::{Screen, Sight};
 
+use crate::overview::{self, Choice};
 use crate::view;
 
 /// From the bottom of the screen, and how far it slides, DIPs.
@@ -40,17 +41,29 @@ enum Shows {
     Words { words: [String; 3], work: Rect, scale: f32 },
     /// Places on all screens, told one after another.
     Landing { screens: Rect },
+    /// All workspaces, over a screen, to choose one from.
+    Workspaces { sights: Vec<Sight>, work: Rect, scale: f32 },
 }
 
 impl Overlay {
     /// Never waits. What fails is said in the terminal: the mode works without being shown.
     pub fn words(words: &[String; 3], screen: &Screen, theme: &Theme) -> Self {
-        Self::start(&Shows::Words { words: words.clone(), work: screen.work, scale: screen.scale }, theme)
+        Self::start(&Shows::Words { words: words.clone(), work: screen.work, scale: screen.scale }, theme, |_| {})
     }
 
     /// Shows nothing until `land` is called. `screens` is what all of them cover together.
     pub fn landing(screens: Rect, theme: &Theme) -> Self {
-        Self::start(&Shows::Landing { screens }, theme)
+        Self::start(&Shows::Landing { screens }, theme, |_| {})
+    }
+
+    /// Takes the keyboard, and tells once what was chosen.
+    pub fn workspaces(
+        sights: Vec<Sight>,
+        screen: &Screen,
+        theme: &Theme,
+        chosen: impl Fn(Choice) + Send + 'static,
+    ) -> Self {
+        Self::start(&Shows::Workspaces { sights, work: screen.work, scale: screen.scale }, theme, chosen)
     }
 
     /// Lights up this place, and no other any more; `scale` is its screen's. Never waits.
@@ -60,12 +73,12 @@ impl Overlay {
         let _ = self.lines.send(line);
     }
 
-    fn start(shows: &Shows, theme: &Theme) -> Self {
+    fn start(shows: &Shows, theme: &Theme, chosen: impl Fn(Choice) + Send + 'static) -> Self {
         let first = told(shows, theme).to_string();
         let (lines, more) = mpsc::channel::<String>();
         let run = move || {
             // It ends when this end of the pipe closes, also when this process is ended by force.
-            if let Err(error) = tell(&first, &more) {
+            if let Err(error) = tell(&first, &more, chosen) {
                 eprintln!("mochi-tiles: showing something over the screen: {error}");
             }
         };
@@ -74,8 +87,16 @@ impl Overlay {
     }
 }
 
-fn tell(first: &str, more: &Receiver<String>) -> std::io::Result<()> {
-    let mut child = Command::new(std::env::current_exe()?).arg("overlay").stdin(Stdio::piped()).spawn()?;
+fn tell(first: &str, more: &Receiver<String>, chosen: impl Fn(Choice) + Send + 'static) -> std::io::Result<()> {
+    let mut overlay = Command::new(std::env::current_exe()?);
+    let mut child = overlay.arg("overlay").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    if let Some(out) = child.stdout.take() {
+        let read = move || {
+            let lines = std::io::BufReader::new(out).lines().map_while(Result::ok);
+            lines.filter_map(|line| Choice::parse(&line)).for_each(chosen);
+        };
+        thread::Builder::new().name("tiles-chosen".into()).spawn(read)?;
+    }
     let Some(mut to) = child.stdin.take() else { return Ok(()) };
     writeln!(to, "{first}")?;
     while let Ok(line) = more.recv() {
@@ -93,7 +114,9 @@ fn told(shows: &Shows, theme: &Theme) -> Json {
     let (words, Rect { x, y, width, height }, scale) = match shows {
         Shows::Words { words, work, scale } => (words.as_slice(), *work, *scale),
         Shows::Landing { screens } => (&[][..], *screens, 1.0),
+        Shows::Workspaces { work, scale, .. } => (&[][..], *work, *scale),
     };
+    let sights = if let Shows::Workspaces { sights, .. } = shows { overview::told(sights) } else { Json::Null };
     let mut theme = theme.clone();
     let wash = theme.wash.is_some();
     let bits = |colour: &mut Rgba| number(u32::from_be_bytes([colour.r, colour.g, colour.b, colour.a]));
@@ -101,6 +124,7 @@ fn told(shows: &Shows, theme: &Theme) -> Json {
     poke::object([
         ("words", Json::Array(words.iter().map(|word| poke::text(word)).collect())),
         ("area", Json::Array([x, y, width, height].map(number).into())),
+        ("workspaces", sights),
         ("scale", number(scale)),
         ("radius", number(theme.radius)),
         ("motion", Json::Bool(theme.motion)),
@@ -130,10 +154,14 @@ fn heard(line: &str) -> Option<(Shows, Theme)> {
         let [r, g, b, a] = (number(bits)? as u32).to_be_bytes();
         *colour = Rgba { r, g, b, a };
     }
-    let shows = if words.is_empty() {
+    let scale = number(told.get("scale")?)? as f32;
+    let sights = told.get("workspaces").filter(|sights| **sights != Json::Null);
+    let shows = if let Some(sights) = sights {
+        Shows::Workspaces { sights: overview::heard(sights)?, work: area, scale }
+    } else if words.is_empty() {
         Shows::Landing { screens: area }
     } else {
-        Shows::Words { words: words.try_into().ok()?, work: area, scale: number(told.get("scale")?)? as f32 }
+        Shows::Words { words: words.try_into().ok()?, work: area, scale }
     };
     Some((shows, theme))
 }
@@ -159,6 +187,13 @@ pub fn role() -> Result<(), String> {
     let done = match heard(&line).ok_or("overlay is for Mochi Tiles itself to start")? {
         (Shows::Words { words, work, scale }, theme) => show_words(&words, work, scale, &theme),
         (Shows::Landing { screens }, theme) => show_landing(screens, &theme),
+        (Shows::Workspaces { sights, work, scale }, theme) => {
+            let say = |line: &str| {
+                let mut out = std::io::stdout();
+                let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+            };
+            overview::show(sights, work, scale, &theme, |window| listen(window).is_some(), say)
+        }
     };
     done.map_err(|error| error.to_string())
 }
@@ -313,7 +348,8 @@ mod tests {
         let words = ["Resize", "\u{2190}  \"", "Esc ends"].map(str::to_string);
         let work = Rect::new(-1440, -634, 1440, 2560);
         let words = Shows::Words { words, work, scale: 1.5 };
-        for (shows, wash) in [(words, true), (Shows::Landing { screens: work }, false)] {
+        let workspaces = Shows::Workspaces { sights: Vec::new(), work, scale: 1.25 };
+        for (shows, wash) in [(words, true), (Shows::Landing { screens: work }, false), (workspaces, true)] {
             let mut theme = mochi_look::sample(Scheme::Light);
             theme.wash = theme.wash.filter(|_| wash);
             theme.radius = 7.5;

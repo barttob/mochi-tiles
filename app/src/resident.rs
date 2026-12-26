@@ -47,6 +47,7 @@ use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Front, Hide, Mover, MoverNews, Place, Wanted};
 use crate::overlay::Overlay;
+use crate::overview::Choice;
 use crate::shortcuts::{HELD, MODE, Shortcuts};
 use crate::tabs::{self, Press, Tabs};
 use crate::watch::Watcher;
@@ -160,6 +161,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     heard.activated.set(toplevel::foreground().map(|front| toplevel::root_owner(front).raw()));
     let strays = HashMap::new();
     let (press, presses) = mpsc::channel();
+    let (choose, choices) = mpsc::channel();
     let (settled, heard_too) = (HashMap::new(), heard.clone());
     let shortcuts = Shortcuts::register(window, config.shortcuts());
     let (tell, looks) = mpsc::channel();
@@ -197,6 +199,11 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         hold: None,
         landing: None,
         chosen: false,
+        overview: None,
+        choose,
+        choices,
+        pictured: Instant::now(),
+        waker: window.waker(),
         tabs: None,
         press,
         presses,
@@ -441,6 +448,13 @@ struct Run {
     hold: Option<Hold>,
     /// Shows where a tile would land, and what it shows; None while none is moved.
     landing: Option<(Overlay, Option<Rect>)>,
+    /// The picture of all workspaces, while it is on show, and what comes of it.
+    overview: Option<Overlay>,
+    choose: Sender<(Choice, Instant)>,
+    choices: Receiver<(Choice, Instant)>,
+    /// When it was opened last.
+    pictured: Instant,
+    waker: Waker,
     /// The tabs of groups. None while there is no group.
     tabs: Option<Tabs>,
     /// What is pressed on them.
@@ -639,6 +653,8 @@ impl Run {
         if let Some(own) = own {
             self.world.focus(own.raw());
         }
+        // Whatever else is asked for, it is not what the picture shows any more.
+        let is_picture = self.overview.take().is_some();
         let floating = self.floating();
         let mut floats_on = false;
         match command {
@@ -682,6 +698,13 @@ impl Run {
                     );
                 }
                 self.chosen = true;
+            }
+            Command::Overview => {
+                if is_picture {
+                    self.bring_focused_to_front();
+                } else {
+                    self.open_overview();
+                }
             }
             Command::Columns(more) => {
                 if !self.world.change_columns(*more) {
@@ -819,6 +842,18 @@ impl Run {
 
     fn show_mode(&self, words: &[String; 3], screen: &Screen) -> Overlay {
         Overlay::words(words, screen, &self.theme.clone().unwrap_or_else(mochi_look::quick))
+    }
+
+    fn open_overview(&mut self) {
+        let now = Instant::now();
+        self.pictured = now;
+        let (choose, waker) = (self.choose.clone(), self.waker);
+        let chosen = move |choice| {
+            let _ = choose.send((choice, now));
+            waker.wake();
+        };
+        let theme = self.theme.clone().unwrap_or_else(mochi_look::quick);
+        self.overview = Some(Overlay::workspaces(self.world.sights(), &self.world.current().screen, &theme, chosen));
     }
 
     /// Returns the name of the one that was on.
@@ -1147,6 +1182,22 @@ impl Run {
                     Request::Bring(id) => self.bring(id).map(|()| Fields::new()),
                     Request::Run(command) => self.run_for_another(&command).map(|()| Fields::new()),
                 });
+            }
+        }
+        for (choice, of) in self.choices.try_iter().collect::<Vec<_>>() {
+            // Not of one that was closed meanwhile.
+            if self.overview.is_none() || of < self.pictured {
+                continue;
+            }
+            self.overview = None;
+            match choice {
+                Choice::Workspace(name) => {
+                    self.world.show(&name);
+                    self.turned = true;
+                }
+                Choice::Window(id) => drop(self.bring(id)),
+                Choice::Back => self.bring_focused_to_front(),
+                Choice::Left => {}
             }
         }
         for press in self.presses.try_iter().collect::<Vec<_>>() {

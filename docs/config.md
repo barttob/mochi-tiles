@@ -51,6 +51,7 @@ command is taken from the default that had it. Several for one command have comm
 | `window.send scratchpad` | Mod+Shift+S | sends the window there |
 | `workspace.next`, `workspace.previous` | Mod+Period, Mod+Comma | goes round the workspaces of the screen in use |
 | `workspace.last` | Mod+Backtick | the one in use before |
+| `workspace.overview` | Mod+W | a picture of every workspace: arrows and Enter, a digit or a click go there, Escape goes back |
 | `workspace.move left` (`down`, `up`, `right`) | none | the whole workspace goes to the screen that way |
 | `group.toggle` | Mod+G | the window is a group: what opens while it is in use shares its tile, with tabs above. Again, and each window has a tile of its own |
 | `group.next`, `group.previous` | Mod+N, Mod+Shift+N | the next tab, or the one before |
