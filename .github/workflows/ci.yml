@@ -46,7 +46,8 @@ jobs:
             & $program @args 2>&1 | Out-String | Write-Host
             if ($LASTEXITCODE -ne 0) { throw "$program $args failed" }
           }
-          function Is($what, $so) { if ($so) { "ok: $what" } else { throw "not so: $what" } }
+          # Named on the run's page, which needs no sign-in to read; the log does.
+          function Is($what, $so) { if ($so) { "ok: $what" } else { "::error title=Install::not so: $what"; exit 1 } }
           $before = Path
           Run target\release\mochi-tiles.exe install --sign-in on
           Is 'the program is there' (Test-Path $exe)

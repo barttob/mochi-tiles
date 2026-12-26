@@ -268,13 +268,17 @@ fn is_folder(entry: &str, folder: &str) -> bool {
     entry.trim().trim_end_matches('\\').eq_ignore_ascii_case(folder)
 }
 
-/// PATH with a folder at its end; None when it is there.
+/// PATH with a folder at its end; None when it is there. A `;` at the end, as Windows' own first PATH has, stays at the end, so that
+/// removing the folder gives back what there was.
 fn with_folder(path: &str, folder: &str) -> Option<String> {
     if path.split(';').any(|entry| is_folder(entry, folder)) {
         return None;
     }
-    let between = if path.is_empty() || path.ends_with(';') { "" } else { ";" };
-    Some(format!("{path}{between}{folder}"))
+    Some(match path {
+        "" => folder.into(),
+        _ if path.ends_with(';') => format!("{path}{folder};"),
+        _ => format!("{path};{folder}"),
+    })
 }
 
 /// PATH without that folder, and all else as it was; None when it is not there.
@@ -325,13 +329,13 @@ mod tests {
     #[test]
     fn the_path_changes_by_that_one_folder_only() {
         const OWN: &str = r"C:\Users\a\AppData\Local\Programs\MochiTiles";
-        for path in ["", r"%USERPROFILE%\bin", r"C:\a;C:\b", r"C:\a;;C:\b"] {
+        for path in ["", r"%USERPROFILE%\bin", r"C:\a;C:\b", r"C:\a;;C:\b", r"C:\a;"] {
             let with = with_folder(path, OWN).unwrap();
-            assert!(with.starts_with(path) && with.ends_with(OWN), "{with}");
+            assert!(with.starts_with(path) && with.trim_end_matches(';').ends_with(OWN), "{with}");
             assert_eq!(with_folder(&with, &OWN.to_uppercase()), None);
             assert_eq!(without_folder(&with, OWN).unwrap(), path);
         }
-        assert_eq!(with_folder(r"C:\a;", OWN).unwrap(), format!(r"C:\a;{OWN}"));
+        assert_eq!(with_folder(r"C:\a;", OWN).unwrap(), format!(r"C:\a;{OWN};"));
         assert_eq!(without_folder(&format!(r"C:\a;{OWN}\;C:\b"), OWN).as_deref(), Some(r"C:\a;C:\b"));
         assert_eq!(without_folder(&format!(r"C:\a;{OWN}2"), OWN), None);
     }
