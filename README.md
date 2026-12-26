@@ -54,6 +54,24 @@ Each virtual desktop of Windows has its own workspaces. A window that you show o
 
 Snapping, by Windows or by Mochi's Snap, is for floating windows: a tile goes back to its place. Taken to another screen, it stays there.
 
+### On Mochi's Bar
+
+Put this into Mochi Shell's `mochi.toml`, with your own two paths, and add `"workspaces"` to `left` of your Bar:
+
+```toml
+[bit.workspaces]                  # the name has to be this one
+type = "custom"
+file = 'C:\Users\me\AppData\Local\MochiTiles\status.json'
+text = "{text}"
+tooltip = "{tip}"
+on_wheel_up = 'C:\path\to\mochi-tiles.exe run workspace.previous'
+on_wheel_down = 'C:\path\to\mochi-tiles.exe run workspace.next'
+```
+
+It shows `1 [2] 3! · (4)`: you are on 2, a window on 3 asks for attention, and the other screen shows 4. The wheel goes through the workspaces of the screen in use.
+
+### When something goes wrong
+
 Should a window ever get lost, `mochi-tiles restore` puts back every one that Mochi Tiles has changed.
 
 Its settings are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)), and what you save there applies at once. Colours, corners and motion are Mochi

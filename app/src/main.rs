@@ -6,6 +6,7 @@
 
 mod args;
 mod ask;
+mod bar;
 mod crash_test;
 mod found;
 mod memory;

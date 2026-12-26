@@ -85,6 +85,8 @@ tiles = "mochi-tiles run {args}"
 
 ### What is there
 
+The README has the settings that show the workspaces on Mochi's Bar.
+
 `mochi-tiles state` says what is on each workspace, and `mochi-tiles state --json` says it for scripts. `mochi-tiles watch` prints the same JSON on one
 line, now and after each change, until Mochi Tiles ends.
 

@@ -75,17 +75,14 @@ let reply = poke::read_reply(&pipe::send("run blob.peek Copied 3 files", Duratio
 | Pop runs this program's commands | `tiles = "mochi-tiles run {args}"` in `[pop.scripts]` of mochi.toml | no; a source of its own later |
 | Flip, Tasks and Spread know windows on hidden workspaces | `mochi_windows::tiles`: mark what is hidden, answer `window.focus`; see below | no, done on both sides |
 
-Workspaces on the Bar, from the status file this program writes (ROADMAP, phase 3):
+Workspaces on the Bar, from the status file this program writes (`docs/decisions/0022-bar.md`). The README has the settings.
 
-```toml
-[bit.workspaces]
-type = "custom"
-file = 'C:\Users\me\AppData\Local\MochiTiles\status.json'
-every = "1s"
-text = "{shown}"
-on_wheel_up = "mochi-tiles run workspace.previous"
-on_wheel_down = "mochi-tiles run workspace.next"
-```
+| Field | What it is |
+| --- | --- |
+| `text` | all screens' workspaces: `1 [2] 3! · (4)` |
+| `tip` | the workspace in use and its layout |
+| `shown`, `layout`, `paused` | of the workspace in use |
+| `screens.0.text`, `screens.0.shown` | of one screen, the main one first |
 
 ### Where the two get in each other's way
 

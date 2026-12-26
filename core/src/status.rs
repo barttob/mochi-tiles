@@ -4,6 +4,7 @@ use mochi_core::json::Json;
 use mochi_core::poke::{self, Fields};
 
 use crate::Id;
+use crate::workspace::Workspace;
 use crate::world::{World, order};
 
 /// The workspaces by their names, numbers first. `focused` is the window that has the keyboard, if it is one of the
@@ -78,6 +79,41 @@ pub fn plain(fields: &Fields) -> String {
     out.join("\n")
 }
 
+/// The same in few words, for a Bar that shows text only: the workspaces of each screen, `[2]` the one in use, `(4)` one that
+/// another screen shows, `3!` one with a window that asks for attention. Changes only when a workspace does, not with
+/// every window.
+pub fn bar(world: &World, paused: bool) -> Fields {
+    let in_use = world.current().workspace.name.as_str();
+    let screens = world.desks().iter().map(|desk| {
+        let shown = desk.workspace.name.as_str();
+        let mut all: Vec<&Workspace> = std::iter::once(&desk.workspace).chain(&desk.hidden).collect();
+        all.sort_by_key(|workspace| order(&workspace.name));
+        let words = all.into_iter().map(|workspace| {
+            let mark = if workspace.all().any(|id| world.is_urgent(id)) { "!" } else { "" };
+            match workspace.name.as_str() {
+                name if name == in_use => format!("[{name}{mark}]"),
+                name if name == shown => format!("({name}{mark})"),
+                name => format!("{name}{mark}"),
+            }
+        });
+        let text = words.collect::<Vec<_>>().join(" ");
+        poke::object([("shown", poke::text(shown)), ("text", poke::text(&text))])
+    });
+    let screens: Vec<Json> = screens.collect();
+    let mut text: Vec<&str> = screens.iter().filter_map(|screen| screen.get("text")?.as_str()).collect();
+    text.extend(paused.then_some("paused"));
+    let layout = world.current().workspace.layout.name();
+    let tip = if paused { "Mochi Tiles is paused".into() } else { format!("Workspace {in_use}, {layout}") };
+    vec![
+        ("text".into(), poke::text(&text.join(" · "))),
+        ("tip".into(), poke::text(&tip)),
+        ("shown".into(), poke::text(in_use)),
+        ("layout".into(), poke::text(layout)),
+        ("paused".into(), Json::Bool(paused)),
+        ("screens".into(), Json::Array(screens)),
+    ]
+}
+
 fn number(value: impl ToString) -> Json {
     Json::Number(value.to_string())
 }
@@ -91,6 +127,34 @@ mod tests {
     use crate::config::Config;
     use crate::layout::Layout;
     use crate::world::Screen;
+
+    #[test]
+    fn a_bar_shows_which_is_in_use_and_which_calls() {
+        let screen = |name: &str, x| Screen {
+            name: name.into(),
+            key: name.into(),
+            work: Rect::new(x, 0, 1920, 1080),
+            scale: 1.0,
+        };
+        let mut world = World::new(vec![screen("A", 0), screen("B", 1920)], &Config::default()).unwrap();
+        let says = |world: &World, paused, key: &str| {
+            let fields = bar(world, paused);
+            fields.iter().find(|(name, _)| name == key).and_then(|(_, value)| value.as_str()).unwrap().to_string()
+        };
+        for (id, to) in [(7, "10"), (8, "3")] {
+            world.open(id, "A", Rect::new(50, 50, 600, 400), false);
+            world.send_to(to);
+        }
+        world.call(7);
+        assert_eq!(says(&world, false, "text"), "[1] 3 10! · (2)");
+        world.show("10");
+        world.open(9, "B", Rect::new(2000, 50, 600, 400), false);
+        assert_eq!(says(&world, true, "text"), "3 (10!) · [2] · paused");
+        assert_eq!(
+            (says(&world, false, "tip"), says(&world, false, "shown")),
+            ("Workspace 2, dwindle".into(), "2".into())
+        );
+    }
 
     #[test]
     fn says_what_is_where_in_words_a_script_can_read() {

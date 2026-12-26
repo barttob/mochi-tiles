@@ -189,6 +189,13 @@ pub fn keep(watch: u32, state: &Path) -> Result<(), String> {
     writeln!(out, "{WATCHING}").and_then(|()| out.flush()).map_err(|error| error.to_string())?;
     handle.wait();
     let since = Instant::now();
+    let done = put_back_of(watch, state, since);
+    crate::bar::ended(state, watch);
+    done
+}
+
+/// Puts back what process `watch`, which has ended, had changed.
+fn put_back_of(watch: u32, state: &Path, since: Instant) -> Result<(), String> {
     match read(state)? {
         // It put everything back itself, or a newer run has windows of its own.
         None => return Ok(()),

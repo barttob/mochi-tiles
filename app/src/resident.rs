@@ -36,6 +36,7 @@ use tiles_windows::moves::LocationWatch;
 use tiles_windows::{limits, state};
 
 use crate::ask::ask;
+use crate::bar::Bar;
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Colour, Front, Hide, Mover, MoverNews, Place, Wanted};
@@ -163,6 +164,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         reasons,
         kept,
         memory,
+        bar: Bar::start(),
         asked,
         watchers: Vec::new(),
         shortcuts,
@@ -349,6 +351,7 @@ struct Run {
     /// Whose each window of the world is, and what the settings said to do with it.
     kept: HashMap<Id, Kept>,
     memory: Memory,
+    bar: Bar,
     asked: Receiver<(Request, Answer)>,
     /// The processes that are told of each change.
     watchers: Vec<Watcher>,
@@ -710,6 +713,7 @@ impl Run {
         self.arrange();
         if !self.changing {
             self.memory.note(self.arrangement());
+            self.bar.note(status::bar(&self.world, self.paused));
         }
         if !self.watchers.is_empty() {
             let line = poke::reply_json(&Ok(self.status())).to_string();
