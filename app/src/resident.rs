@@ -1661,10 +1661,17 @@ impl Run {
         });
         self.listen_to_mouse(may_drag, window.waker());
         self.close_picker(&places);
+        // What follows the pointer is where that is at once, and so is what makes room for it.
+        let may_glide = self.config.motion.windows
+            && self.theme.as_ref().is_some_and(|theme| theme.motion)
+            && self.drag.is_none()
+            && held.is_none();
         let places = places.into_iter().filter_map(|(id, tile)| {
             let desk = self.world.desks().iter().find(|desk| desk.shows(id))?;
             let (smallest, restore) = (self.world.smallest(id), self.swept.contains(&id));
-            Some(Place { id, tile, smallest, screen: desk.screen.work, restore })
+            // The tabs of a group do not glide along.
+            let glides = may_glide && self.world.group_of(id).is_none();
+            Some(Place { id, tile, smallest, screen: desk.screen.work, restore, glides })
         });
         let places = places.collect();
         let own = front.map(WindowId::raw);

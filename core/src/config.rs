@@ -30,6 +30,7 @@ pub struct Config {
     pub layout: LayoutConfig,
     pub gaps: Gaps,
     pub mouse: Mouse,
+    pub motion: Motion,
     /// What is different about some workspaces, by name.
     #[serde(rename = "workspace")]
     pub workspaces: Workspaces,
@@ -50,6 +51,7 @@ impl Default for Config {
             layout: LayoutConfig::default(),
             gaps: Gaps::default(),
             mouse: Mouse::default(),
+            motion: Motion::default(),
             workspaces: Workspaces::new(),
             rules: Vec::new(),
             rule_lines: Vec::new(),
@@ -144,6 +146,13 @@ impl Default for Mouse {
     fn default() -> Self {
         Self { drag: true, focus: false, follow: false }
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Motion {
+    /// Windows glide to another place, if Mochi's own things move too.
+    pub windows: bool,
 }
 
 pub type Workspaces = BTreeMap<Spanned<String>, WorkspaceConfig>;
@@ -629,6 +638,9 @@ pub const TEMPLATE: &str = "\
 # focus = false                 # true: the window that the pointer comes to gets the keyboard
 # follow = false                # true: the pointer goes along when a shortcut goes to another window
 
+# [motion]
+# windows = false               # true: windows glide to another place. On trial
+
 # What is different about one workspace; a table for each. What is not given is as everywhere.
 # [workspace.mail]
 # screen = 1                    # where it belongs: 1 is the main one, then from left to right
@@ -683,6 +695,7 @@ mod tests {
         assert_eq!(line("[workspace.1]\ngaps = { inner = 4, outer = 65 }"), 2);
         assert_eq!(line("[workspace.1]\ngap = 4"), 2);
         assert_eq!(line("[gaps]\nalone = 0"), 2);
+        assert_eq!(line("[motion]\nwindows = 160"), 2);
         assert_eq!(line("\nmod = 'Hyper'"), 2);
         assert_eq!(line("mod = ''"), 1);
         assert_eq!(line("[mouse]\ndrag = 'Alt'"), 2);
@@ -822,7 +835,7 @@ mod tests {
         assert_eq!(is.layout.master.get_ref(), default.layout.master.get_ref());
         assert_eq!((is.layout.masters.get_ref(), is.layout.side), (&1, default.layout.side));
         assert_eq!(is.layout.columns.get_ref(), default.layout.columns.get_ref());
-        assert_eq!(is.mouse, default.mouse);
+        assert_eq!((&is.mouse, &is.motion), (&default.mouse, &default.motion));
         assert_eq!(is.gaps.inner.get_ref(), default.gaps.inner.get_ref());
         assert_eq!(is.gaps.outer.get_ref(), default.gaps.outer.get_ref());
         assert_eq!(is.gaps.alone, default.gaps.alone);

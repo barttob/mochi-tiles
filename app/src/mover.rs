@@ -4,16 +4,18 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use mochi_core::geometry::Rect;
+use mochi_windows::composition::wait_for_frame;
 use mochi_windows::placement;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::Waker;
 use tiles_core::Id;
 use tiles_core::layout::centred;
+use tiles_core::motion::{self, GLIDE};
 use tiles_windows::hiding::{Hiding, is_in_sight};
 use tiles_windows::state::{self, Border};
 
@@ -39,6 +41,8 @@ pub struct Place {
     pub screen: Rect,
     /// It was minimised by nobody who wanted that, and is to come back.
     pub restore: bool,
+    /// It may glide there from where it is.
+    pub glides: bool,
 }
 
 /// How the windows are to be. Those that are not named are left alone, in sight, and get their own border back.
@@ -106,9 +110,11 @@ impl Mover {
             let _ = ready.send(Ok(()));
             // Dropping the way back at the end puts every window back.
             let (asked, coloured, showing) = (HashMap::new(), HashMap::new(), HashMap::new());
+            let gliding = HashMap::new();
             let (hiding, hidden) = (Hiding::new(), HashMap::new());
             let (stubborn, pinned) = (HashSet::new(), HashSet::new());
-            Run { way_back, asked, coloured, hiding, hidden, showing, stubborn, pinned, news: tell, waker }.run(&jobs);
+            Run { way_back, asked, gliding, coloured, hiding, hidden, showing, stubborn, pinned, news: tell, waker }
+                .run(&jobs);
         };
         let thread = thread::Builder::new().name("tiles-mover".into()).spawn(run).map_err(|error| error.to_string())?;
         started.recv().map_err(|_| "the mover did not start")??;
@@ -142,6 +148,14 @@ impl Drop for Mover {
     }
 }
 
+/// A window on its way.
+struct Glide {
+    to: Rect,
+    /// How far from there it began.
+    start: (i32, i32),
+    began: Instant,
+}
+
 /// What a window was asked for last.
 struct Asked {
     place: Place,
@@ -156,6 +170,7 @@ struct Asked {
 struct Run {
     way_back: WayBack,
     asked: HashMap<Id, Asked>,
+    gliding: HashMap<Id, Glide>,
     /// The windows whose border is as we made it.
     coloured: HashMap<Id, Border>,
     hiding: Hiding,
@@ -177,6 +192,13 @@ impl Run {
             let again = self.showing.values().map(|(_, due)| *due);
             let due = self.asked.values().filter_map(|asked| asked.due).chain(again).min();
             let next = match due {
+                _ if !self.gliding.is_empty() => match jobs.try_recv() {
+                    Err(TryRecvError::Empty) => {
+                        self.glide();
+                        Err(RecvTimeoutError::Timeout)
+                    }
+                    job => job.map_err(|_| RecvTimeoutError::Disconnected),
+                },
                 Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
                 None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
@@ -217,6 +239,7 @@ impl Run {
 
     fn release(&mut self, windows: &[Id]) {
         for id in windows {
+            self.gliding.remove(id);
             self.asked.remove(id);
             self.coloured.remove(id);
             self.pinned.remove(id);
@@ -350,6 +373,14 @@ impl Run {
 
     fn bring(&mut self, places: Vec<Place>) {
         self.asked.retain(|id, _| places.iter().any(|place| place.id == *id));
+        self.gliding.retain(|id, glide| {
+            let stays = places.iter().any(|place| place.id == *id);
+            if !stays {
+                // Nobody looks after it from now on, so it must not stay halfway.
+                let _ = placement::place(WindowId::from_raw(*id), glide.to);
+            }
+            stays
+        });
         let mut wrong: Vec<(WindowId, Place, Rect)> = Vec::new();
         for place in places {
             let id = place.id;
@@ -382,17 +413,25 @@ impl Run {
         // Those that get smaller first, so that they do not cover each other on the way.
         let size = |rect: &Rect| i64::from(rect.width) * i64::from(rect.height);
         wrong.sort_by_key(|(_, place, now)| size(&place.tile) - size(now));
-        for (id, place, _) in wrong {
-            self.ask(id, place, None, 1);
+        for (id, place, now) in wrong {
+            // One that is new or was hidden is in its place at once.
+            let glides = place.glides && self.asked.contains_key(&place.id) && !self.hidden.contains_key(&place.id);
+            let middle = Rect::new(now.x + now.width / 2, now.y + now.height / 2, 1, 1);
+            let from = (glides && is_in_sight(id) && place.screen.overlaps(&middle)).then_some(now);
+            self.ask(id, place, None, 1, from);
         }
     }
 
-    fn ask(&mut self, id: WindowId, place: Place, size: Option<(i32, i32)>, tries: u8) {
+    /// Asks for the place, and has the window glide there if it is told `from` where.
+    fn ask(&mut self, id: WindowId, place: Place, size: Option<(i32, i32)>, tries: u8, from: Option<Rect>) {
         let target = target(&place, size);
         if state::look(id).is_ok_and(|now| now.maximised || now.snapped || now.minimised && place.restore) {
             state::unmaximise(id, target);
         }
-        if placement::place(id, target).is_err() {
+        self.gliding.remove(&id.raw());
+        let start = from.map_or((0, 0), |from| motion::start(from, target));
+        let first = Rect { x: target.x + start.0, y: target.y + start.1, ..target };
+        if placement::place(id, first).is_err() {
             self.asked.remove(&id.raw());
             // One that is gone is heard of anyway.
             if state::look(id).is_ok() {
@@ -400,7 +439,25 @@ impl Run {
             }
             return;
         }
-        self.asked.insert(id.raw(), Asked { place, size, tries, due: Some(Instant::now() + SETTLE), got: place.tile });
+        let mut due = Instant::now() + SETTLE;
+        if start != (0, 0) {
+            self.gliding.insert(id.raw(), Glide { to: target, start, began: Instant::now() });
+            due += GLIDE;
+        }
+        self.asked.insert(id.raw(), Asked { place, size, tries, due: Some(due), got: place.tile });
+    }
+
+    /// Takes the windows on their way a step on, one for each frame of the screen.
+    fn glide(&mut self) {
+        self.gliding.retain(|id, Glide { to, start, began }| {
+            let left = motion::left(*start, began.elapsed());
+            let (dx, dy) = left.unwrap_or_default();
+            let step = Rect { x: to.x + dx, y: to.y + dy, ..*to };
+            placement::place(WindowId::from_raw(*id), step).is_ok() && left.is_some()
+        });
+        if wait_for_frame().is_err() {
+            thread::sleep(Duration::from_millis(8));
+        }
     }
 
     /// Looks at the windows whose time is up, and asks again or accepts what is.
@@ -415,10 +472,10 @@ impl Run {
                 Some(got) if state::near(&got, &target(&place, size)) => self.settled(place, got),
                 // Its program insists on a size that it did not tell of: that one goes into the middle.
                 Some(got) if tries == TRIES && size.is_none() => {
-                    self.ask(window, place, Some((got.width, got.height)), TRIES);
+                    self.ask(window, place, Some((got.width, got.height)), TRIES, None);
                 }
                 Some(got) if tries == TRIES => self.settled(place, got),
-                Some(_) => self.ask(window, place, size, tries + 1),
+                Some(_) => self.ask(window, place, size, tries + 1, None),
             }
         }
     }

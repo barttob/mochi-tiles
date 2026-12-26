@@ -42,3 +42,4 @@ and hold here too unless one here says otherwise.
 | [0034](0034-next-window.md) | A key lights up where the next window opens, side by side | Accepted |
 | [0035](0035-groups.md) | A group is one tile: its other windows are hidden, and another process draws its tabs | Accepted; the drawing replaced by 0036 |
 | [0036](0036-tabs-in-software.md) | The tabs are drawn in software in the program itself, which takes 8 MB and not 57 | Accepted |
+| [0037](0037-gliding.md) | Windows may glide to another place, with their new size at once; off, until somebody likes it | On trial |

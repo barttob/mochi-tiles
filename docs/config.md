@@ -195,6 +195,12 @@ is. Resizing moves the edges nearest to the pointer.
 
 A click with `Mod` held still goes to the program, but a drag does not. Set `drag = false` if you need that, for painting for example.
 
+## [motion]
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `windows` | `false` | `true`: tiled windows glide to another place. On trial. Without `motion` in Mochi Shell's `[glaze]`, or with animations off in Windows, they do not |
+
 ## [workspace.<name>]
 
 What is different about one workspace, with a table for each, such as `[workspace.1]` or `[workspace.mail]`. What is not given is as
