@@ -145,12 +145,15 @@ impl Workspace {
     /// Takes a window out of its tile. The next one of its group has that then, or the one before.
     fn untile(&mut self, id: Id) {
         let mut heir = None;
-        if let Some(group) = self.groups.iter_mut().find(|group| group.contains(&id)) {
+        if let Some(nth) = self.groups.iter().position(|group| group.contains(&id)) {
+            let group = &mut self.groups[nth];
             let at = group.iter().position(|other| *other == id).unwrap_or_default();
             group.remove(at);
             heir = group.get(at).or(group.last()).copied();
-            // The last one left needs no tabs.
-            self.groups.retain(|group| group.len() > 1);
+            if group.len() < 2 {
+                // The last one left needs no tabs.
+                self.groups.remove(nth);
+            }
         }
         match heir {
             Some(heir) if self.tiled.contains(id) => self.replace(id, heir),
@@ -236,6 +239,15 @@ impl Workspace {
         if self.recent.contains(&id) {
             let float = self.close(id);
             self.minimised.push((id, float));
+        }
+    }
+
+    /// Has the window in use, and the one with the whole screen, be those of before another one opened.
+    pub(crate) fn go_on_with(&mut self, (used, fullscreen): (Option<Id>, Option<Id>)) {
+        if let Some(used) = used {
+            self.focus(used);
+            self.fullscreen = fullscreen;
+            self.keep_in_sight();
         }
     }
 
@@ -737,6 +749,14 @@ mod tests {
             "one that is left needs no tabs"
         );
         w.toggle_floating(2, &room);
+        w.focus(3);
+        w.toggle_group();
+        w.focus(2);
+        w.join(2, 1);
+        assert!(w.leave_group(2) && w.group_of(3) == Some(&[3]), "the group of another one stays");
+        w.focus(3);
+        w.toggle_group();
+        w.focus(2);
         w.join(2, 1);
         assert!(w.leave_group(2) && !w.leave_group(2) && w.places(&room).len() == 3);
         w.join(2, 1);

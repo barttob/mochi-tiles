@@ -197,9 +197,9 @@ impl World {
                 Some(false) if self.is_minimised(id) => {
                     // The one in use stays in use.
                     let workspace = self.space(at).0;
-                    let used = workspace.focused();
+                    let used = (workspace.focused(), workspace.fullscreen);
                     workspace.open(id, None);
-                    used.into_iter().for_each(|used| workspace.focus(used));
+                    workspace.go_on_with(used);
                 }
                 Some(false) => {}
             }
@@ -740,6 +740,9 @@ impl World {
 
     /// The same for a window that a rule says more of. With `quiet` nothing else is in use or shown than before.
     pub fn open_as(&mut self, id: Id, on: &str, place: Rect, floats: bool, how: &Opening) -> bool {
+        // A tile that is minimised or behind another tab has no side any more.
+        let has_tile = |id| self.workspace_of(id).is_some_and(|workspace| workspace.tiled.contains(id));
+        self.next = self.next.filter(|(tile, _)| has_tile(*tile));
         // Where the user said, also when it opened on another screen.
         let chosen = self.next.filter(|_| !floats && how.workspace.is_none() && !self.holds(id));
         let chosen = chosen.and_then(|(tile, _)| Some(self.desks[self.shown_with(tile)?].screen.name.clone()));
@@ -761,12 +764,12 @@ impl World {
             };
             let place = self.placed(id, to, place, how);
             let workspace = self.space(to).0;
-            let used = workspace.focused();
+            let used = (workspace.focused(), workspace.fullscreen);
             workspace.open(id, floats.then_some(place));
             self.put_next(id, to);
             let has_room = self.find_room(to, id, place);
-            if let Some(used) = used.filter(|_| how.quiet) {
-                self.space(to).0.focus(used);
+            if how.quiet {
+                self.space(to).0.go_on_with(used);
             }
             self.note_pinned(id, how.pinned);
             if !how.quiet && !self.show_window(id) {
@@ -920,10 +923,16 @@ impl World {
                     Some(under) => (under, Some(workspace)),
                     None => (workspace, None),
                 };
-                let from = hidden.iter_mut().chain(over).find(|other| other.floats(id).is_some());
+                // Also a minimised one, or it would come back to a workspace that its user has left.
+                let from = hidden.iter_mut().chain(over).find(|other| other.is_floating(id));
+                let minimised = from.as_ref().is_some_and(|from| from.is_minimised(id));
                 if let Some(place) = from.and_then(|from| from.close(id)) {
-                    to.floating.push((id, place));
-                    to.recent.push(id);
+                    if minimised {
+                        to.minimised.push((id, Some(place)));
+                    } else {
+                        to.floating.push((id, place));
+                        to.recent.push(id);
+                    }
                     moved = true;
                 }
             }
@@ -965,7 +974,9 @@ impl World {
             self.urgent.retain(|other| *other != id);
             self.pinned.retain(|other| *other != id);
             self.next = self.next.filter(|(tile, _)| *tile != id);
-            self.uncover_left(at.desk);
+            if at.hidden.is_none() {
+                self.uncover_left(at.desk);
+            }
             self.tidy();
         }
     }
@@ -1287,10 +1298,12 @@ impl World {
     /// which is as far from the screen's corner as it was when nobody says.
     fn send(&mut self, id: Id, from: usize, to: Spot, place: Option<Rect>) {
         let (old, new) = (self.desks[from].screen.work, self.desks[to.desk].screen.work);
-        let was = self.places().into_iter().find(|(other, _)| *other == id).map_or(new, |(_, place)| place);
+        let seen = self.places().into_iter().find(|(other, _)| *other == id).map(|(_, place)| place);
+        let float = self.desks[from].workspace.close(id);
+        // With the whole screen it is seen elsewhere than where it floats.
+        let was = float.or(seen).unwrap_or(new);
         let place = place.unwrap_or_else(|| carried(was, old, new));
-        let floats = self.desks[from].workspace.close(id).is_some();
-        self.space(to).0.open(id, floats.then_some(place));
+        self.space(to).0.open(id, float.is_some().then_some(place));
         self.find_room(to, id, place);
         self.uncover_left(from);
         self.gather_pinned();
@@ -1357,10 +1370,12 @@ pub(crate) fn order(name: &str) -> (u32, String) {
     name.parse().map_or_else(|_| (u32::MAX, name.to_lowercase()), |number| (number, String::new()))
 }
 
-/// Where a floating window goes when its screen changes from `from` to `to`: nowhere while it can still be seen, else as
-/// far from the corner as it was, and inside.
+/// Where a floating window goes when its screen changes from `from` to `to`: nowhere while it can still be taken
+/// hold of, else as far from the corner as it was, and inside.
 fn carried(place: Rect, from: Rect, to: Rect) -> Rect {
-    if from == to || place.overlaps(&to) {
+    // Without the middle of its title nobody could take hold of it.
+    let title = Rect::new(place.x + place.width / 2, place.y + (place.height / 2).min(16), 1, 1);
+    if from == to || title.overlaps(&to) {
         return place;
     }
     let within = |at: i32, size: i32, start: i32, space: i32| at.min(start + space - size).max(start);
@@ -1517,6 +1532,72 @@ mod tests {
         w.close(7);
         w.focus(2);
         assert!(w.send_to("mail") && w.group_of(3).is_none() && w.in_sight(3), "it goes alone");
+    }
+
+    #[test]
+    fn a_floating_window_whose_title_is_out_of_reach_comes_along() {
+        let mut w = world();
+        w.open(1, "B", Rect::new(-820, 100, 840, 500), true);
+        w.set_screens(vec![two().remove(0)]);
+        assert_eq!(at(&w, 1), Rect::new(620, 770, 840, 500), "twenty pixels of it are not enough");
+        w.set_screens(two());
+        assert_eq!(at(&w, 1), Rect::new(-820, 100, 840, 500));
+    }
+
+    #[test]
+    fn what_opens_quietly_leaves_the_whole_screen_to_who_has_it() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.toggle_fullscreen();
+        w.open_as(2, "A", Rect::default(), false, &Opening { quiet: true, ..Opening::default() });
+        assert_eq!((w.focused(), at(&w, 1), w.is_fullscreen(1)), (Some(1), two()[0].work, true));
+    }
+
+    #[test]
+    fn a_pinned_window_comes_back_to_where_its_user_is() {
+        let mut w = world();
+        let place = Rect::new(100, 100, 400, 300);
+        w.open(1, "A", place, true);
+        w.toggle_pinned();
+        w.minimise(1);
+        w.show("mail");
+        w.open(1, "", Rect::default(), false);
+        assert_eq!((w.current().workspace.name.as_str(), at(&w, 1), w.is_pinned(1)), ("mail", place, true));
+    }
+
+    #[test]
+    fn a_floating_window_with_the_whole_screen_keeps_its_size_when_sent() {
+        let mut w = world();
+        let place = Rect::new(300, 200, 640, 480);
+        w.open(1, "A", place, true);
+        w.toggle_fullscreen();
+        w.send_to("mail");
+        w.show("mail");
+        assert_eq!(at(&w, 1), place);
+    }
+
+    #[test]
+    fn an_empty_scratchpad_stays_when_another_window_closes() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::default(), false);
+        w.toggle("scratchpad");
+        w.close(1);
+        assert!(w.is_covered());
+        w.open(3, "A", Rect::default(), false);
+        assert_eq!(w.workspace_of(3).unwrap().name, "scratchpad");
+        w.close(3);
+        assert!(!w.is_covered(), "it goes with its own last one");
+    }
+
+    #[test]
+    fn a_chosen_place_goes_with_its_tile() {
+        let mut w = world();
+        w.open(1, "B", Rect::default(), false);
+        w.choose_next(None);
+        w.minimise(1);
+        w.open(2, "A", Rect::default(), false);
+        assert!(at(&w, 2).x > 0, "where it opened");
     }
 
     #[test]

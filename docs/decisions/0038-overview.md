@@ -23,4 +23,4 @@ by force while it was open. Keys and clicks were sent to its window; no real mou
 - Windows out of view (scrolled, behind a tab, minimised) are not in the picture.
 - Windows cannot be dragged from one workspace to another in it.
 - Once in seven tries a window that was sent to a workspace just after the start stayed where it was. `window.send` is for the window in front, which may have been another one for a moment; it did not happen
-  again, and the cause is not proven.
+  again. The likely cause is mended since (0039).

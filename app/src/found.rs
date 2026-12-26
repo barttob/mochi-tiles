@@ -137,6 +137,10 @@ fn go_on_with(
         if treat == Treat::Ignore || !is_asked(window, only) || !now.minimised && !is_in_sight {
             continue;
         }
+        if treat != old.said && now.minimised {
+            // It is new when it comes back, as while the program runs.
+            continue;
+        }
         if treat != old.said {
             anew.push((old.id, treat));
             (old.said, old.since) = (treat, None);

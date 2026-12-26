@@ -114,7 +114,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     let waker = window.waker();
     // The pipe has one owner in each session, and so has Mochi Tiles.
     let server = PipeServer::start_at(&tiles::pipe_name(), move |line| {
-        let ask = match Request::parse(&line) {
+        let ask = match Request::read(&line, crate::ask::now()) {
             Ok(Request::Run(Command::Quit)) => {
                 window::quit_thread(main);
                 return "ok".into();
@@ -123,7 +123,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
             Err(error) => return poke::reply_line(&Err(error)),
         };
         let (answer, reply) = Answer::channel();
-        let sent = asker.send((ask, answer)).is_ok();
+        let sent = asker.send((ask, answer, Instant::now())).is_ok();
         waker.wake();
         let reply = if sent { reply.recv_timeout(BUSY).ok() } else { None };
         poke::reply_line(&reply.unwrap_or_else(|| Err("Mochi Tiles is busy; try again".into())))
@@ -160,6 +160,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     // Whoever looks at a window goes on doing so, also when its workspace was not the one shown.
     heard.activated.set(toplevel::foreground().map(|front| toplevel::root_owner(front).raw()));
     let strays = HashMap::new();
+    let taken = kept.keys().copied().collect();
     let (press, presses) = mpsc::channel();
     let (choose, choices) = mpsc::channel();
     let (settled, heard_too) = (HashMap::new(), heard.clone());
@@ -184,6 +185,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         news,
         settled,
         strays,
+        taken,
         reasons,
         kept,
         memory,
@@ -211,7 +213,9 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         looks,
         turned: false,
         turning: false,
+        turns: 0,
         unsnapped: None,
+        snapped: HashSet::new(),
         quiet: HashMap::new(),
         last_front: None,
         starting: true,
@@ -422,6 +426,8 @@ struct Run {
     news: Receiver<MoverNews>,
     /// What each window was asked for last, and what came of it.
     settled: HashMap<Id, (Rect, Rect)>,
+    /// The windows that were ever arranged and may be changed still, also those that are forgotten for now.
+    taken: HashSet<Id>,
     /// How often windows left their tile by themselves, and when last.
     strays: HashMap<Id, (u8, Instant)>,
     /// What decided about each window of the world.
@@ -430,7 +436,8 @@ struct Run {
     kept: HashMap<Id, Kept>,
     memory: Memory,
     bar: Bar,
-    asked: Receiver<(Request, Answer)>,
+    /// With when: whoever asked was told that nothing came of it if that is too long ago.
+    asked: Receiver<(Request, Answer, Instant)>,
     /// The processes that are told of each change.
     watchers: Vec<Watcher>,
     shortcuts: Shortcuts,
@@ -468,8 +475,12 @@ struct Run {
     turned: bool,
     /// The Mover is at that. Until then Windows' window in front is not the one in use.
     turning: bool,
+    /// How often something was to come to the front.
+    turns: u64,
     /// The tile that Windows snapped last, and when.
     unsnapped: Option<(Id, Instant)>,
+    /// The tiles that Windows says are snapped.
+    snapped: HashSet<Id>,
     /// Windows that opened a moment ago, and are not to have the keyboard, by a rule.
     quiet: HashMap<Id, Instant>,
     /// The window in front before one of those came.
@@ -592,7 +603,9 @@ impl Run {
         }
         // Pop, which a command may come from, is in front until it has closed. Then nothing is for a moment.
         let front = toplevel::foreground().filter(|front| !is_pop(*front));
-        self.run_and_point(command, front.or(self.world.focused().map(WindowId::from_raw)))
+        // The one before Pop, also when it is none of ours: a command must not hit another window than its user was in.
+        let last = self.last_front.filter(|last| state::look(*last).is_ok());
+        self.run_and_point(command, front.or(last).or(self.world.focused().map(WindowId::from_raw)))
     }
 
     /// Has the pointer go along to where a command leads, if the settings want that.
@@ -962,7 +975,9 @@ impl Run {
         self.quiet.retain(|_, since| since.elapsed() < QUIET);
         let Some(front) = toplevel::foreground().map(toplevel::root_owner) else { return };
         if !self.quiet.contains_key(&front.raw()) {
-            self.last_front = Some(front);
+            if !is_pop(front) {
+                self.last_front = Some(front);
+            }
             return;
         }
         if self.heard.activated.get() == Some(front.raw()) {
@@ -984,6 +999,8 @@ impl Run {
         };
         if self.mouse.as_ref().is_none_or(|mouse| mouse.wants != wants) {
             self.mouse = None;
+            // The new one does not know that a button is held, and would never say that it was let go.
+            self.drag = None;
             let (tell, news) = mpsc::channel();
             let shared = OwnWindows::default();
             let watch = MouseWatch::start(wants.0, wants.1, shared.clone(), move |news| {
@@ -1144,7 +1161,7 @@ impl Run {
             self.theme = self.looks.try_iter().last().or(self.theme.take());
             // Only the last counts: it is what the file says now.
             let settings = self.changes.try_iter().last();
-            let asked: Vec<(Request, Answer)> = self.asked.try_iter().collect();
+            let asked: Vec<(Request, Answer, Instant)> = self.asked.try_iter().collect();
             if changed.is_empty() && news.is_empty() && settings.is_none() && asked.is_empty() {
                 break;
             }
@@ -1162,7 +1179,8 @@ impl Run {
                             self.ask_smallest(id, true);
                         }
                     }
-                    MoverNews::Front => self.turning = false,
+                    // Of an earlier one while another is under way it says nothing.
+                    MoverNews::Front(turn) => self.turning &= turn != self.turns,
                     MoverNews::Refused(id) => {
                         if let Some(place) = placement::frame(WindowId::from_raw(id)) {
                             self.world.float(id, place);
@@ -1171,7 +1189,7 @@ impl Run {
                     }
                 }
             }
-            for (ask, answer) in asked {
+            for (ask, answer, _) in asked.into_iter().filter(|(.., since)| since.elapsed() < BUSY) {
                 answer.send(match ask {
                     Request::Why => Ok(self.why()),
                     Request::State => Ok(self.status()),
@@ -1278,10 +1296,15 @@ impl Run {
 
     /// Goes to a window, wherever it is.
     fn bring(&mut self, id: Id) -> Result<(), String> {
+        // It is asked for, also when it opened a moment ago and was to stay behind.
+        self.quiet.remove(&id);
         if self.go_to_hidden(id) {
         } else if self.world.in_sight(id) {
             self.world.focus(id);
-            self.bring_focused_to_front();
+            if !toplevel::force_to_front(WindowId::from_raw(id)) {
+                // Or the next command would hit another window, and nobody would know why.
+                return Err("Windows did not let that window come to the front".into());
+            }
         } else if self.world.holds(id) || self.others.values().any(|world| world.holds(id)) {
             // Minimised, or on another virtual desktop, which Windows shows then. Its workspace follows.
             toplevel::force_to_front(WindowId::from_raw(id));
@@ -1456,6 +1479,11 @@ impl Run {
                 }
                 Ok(_) if tasks::is_app(window) || is_marked(window) => {
                     self.swept.remove(&id);
+                    if !tasks::is_app(window) && covered.is_none() {
+                        // A hidden window whose program is just taking it down is marked still. Nothing is heard when it is gone.
+                        self.covered.insert(id, Instant::now());
+                        own.set_timer(COVERED, COVERED_MS);
+                    }
                     // Programs say something else while they start than later on.
                     self.ask_smallest(id, false);
                     if self.world.is_minimised(id)
@@ -1488,13 +1516,19 @@ impl Run {
         }
         if now.is_err() {
             self.forget(id);
+            self.taken.remove(&id);
             self.heard.named.borrow_mut().remove(&id);
             return;
         }
         let Some(found) = examine(window, &self.config, self.only.as_deref(), &self.desktops) else { return };
         if found.treat == Treat::Ignore {
+            if self.taken.remove(&id) {
+                // It was tiled before its program hid it for a while.
+                self.mover.release(vec![id]);
+            }
             return;
         }
+        self.taken.insert(id);
         let on = monitors::of_window(window).map(|monitor| monitor.name).unwrap_or_default();
         self.ask_smallest(id, false);
         let how = if self.starting { found::at_start(&found.opening) } else { found.opening };
@@ -1630,7 +1664,11 @@ impl Run {
     /// no other half. The picker comes a moment later, when the tile is back already.
     fn close_picker(&mut self, places: &[(Id, Rect)]) {
         let snapped = |id: Id| state::look(WindowId::from_raw(id)).is_ok_and(|now| now.snapped);
-        let own = places.iter().map(|(id, _)| *id).find(|id| !self.world.is_floating(*id) && snapped(*id));
+        let tiles = places.iter().map(|(id, _)| *id).filter(|id| !self.world.is_floating(*id));
+        let now: HashSet<Id> = tiles.filter(|id| snapped(*id)).collect();
+        // Only when it happens: one that lies where it was snapped to stays snapped, and Alt+Tab looks like that picker.
+        let own = now.difference(&self.snapped).next().copied();
+        self.snapped = now;
         self.unsnapped = own.map(|id| (id, Instant::now())).or(self.unsnapped);
         let Some((id, _)) = self.unsnapped.filter(|(_, since)| since.elapsed() < PICKER) else { return };
         if toplevel::foreground().is_some_and(|front| AppWindow::of(front).class == "XamlExplorerHostIslandWindow") {
@@ -1679,10 +1717,11 @@ impl Run {
         let focused = self.world.focused().map_or(Front::Desktop, Front::Window);
         let to_front = std::mem::take(&mut self.turned).then_some(focused);
         self.turning |= to_front.is_some();
+        self.turns += u64::from(to_front.is_some());
         if self.paused {
             self.listen_to_mouse(None, window.waker());
             // Whoever goes to a hidden window, by the taskbar or Flip, gets it nevertheless.
-            return self.mover.arrange(Wanted { hidden, front: to_front, ..Wanted::default() });
+            return self.mover.arrange(Wanted { hidden, front: to_front, turn: self.turns, ..Wanted::default() });
         }
         // A game or video in front has its screen for itself.
         let alone = front
@@ -1741,7 +1780,7 @@ impl Run {
         let over = to_front.is_some() && self.world.is_covered();
         let pinned = self.others.values().chain([&self.world]).flat_map(World::pinned_floating).collect();
         let above = if over { self.world.current().workspace.recent().to_vec() } else { Vec::new() };
-        self.mover.arrange(Wanted { places, borders, hidden, front: to_front, above, pinned });
+        self.mover.arrange(Wanted { places, borders, hidden, front: to_front, turn: self.turns, above, pinned });
     }
 }
 

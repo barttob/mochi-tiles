@@ -100,6 +100,25 @@ impl Request {
         Self::run(command)
     }
 
+    /// Its line on the pipe, good until this time, milliseconds since 1970: whoever asked is told that nothing came of it when there is
+    /// no answer, and that has to be true. Only what changes something needs it, and `quit` has to be understood by older versions.
+    pub fn line(&self, until: u64) -> String {
+        match self {
+            Self::Bring(_) | Self::Run(_) if *self != Self::Run(Command::Quit) => format!("until {until} {self}"),
+            _ => self.to_string(),
+        }
+    }
+
+    /// Reads a line that came at `now`. The shell's do not say how long they are good for.
+    pub fn read(line: &str, now: u64) -> Result<Self, String> {
+        let timed = line.trim().strip_prefix("until ").and_then(|rest| rest.split_once(' '));
+        match timed {
+            Some((until, rest)) if until.parse::<u64>().is_ok_and(|until| now <= until) => Self::parse(rest),
+            Some(_) => Err("that was asked too long ago".into()),
+            None => Self::parse(line),
+        }
+    }
+
     /// The one that has a command done.
     pub fn run(command: &str) -> Result<Self, String> {
         let words: Vec<&str> = command.split_whitespace().collect();
@@ -418,6 +437,14 @@ mod tests {
             assert_eq!((Request::parse(line), wanted.to_string().as_str()), (Ok(wanted.clone()), line));
         }
         assert_eq!(Request::parse("quit"), Ok(Request::Run(Command::Quit)));
+        let close = Request::Run(Command::Close);
+        assert_eq!(
+            (Request::read(&close.line(900), 900), Request::read(&close.line(900), 901).is_err()),
+            (Ok(close), true)
+        );
+        assert_eq!(Request::Run(Command::Quit).line(5), "run tiles.quit", "an older version has to end too");
+        assert_eq!(Request::read("run window.focus 7", 900), Ok(Request::Bring(7)), "from the shell");
+        assert!(Request::read("until", 0).is_err() && Request::read("until x run window.close", 0).is_err());
         for wrong in [
             "",
             "run",

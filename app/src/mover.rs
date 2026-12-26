@@ -16,7 +16,7 @@ use mochi_windows::window::Waker;
 use tiles_core::Id;
 use tiles_core::layout::centred;
 use tiles_core::motion::{self, GLIDE};
-use tiles_windows::hiding::{Hiding, is_in_sight};
+use tiles_windows::hiding::{Hiding, is_in_sight, is_marked};
 use tiles_windows::state::{self, Border};
 
 use crate::way_back::{Change, WayBack};
@@ -53,10 +53,22 @@ pub struct Wanted {
     pub hidden: Vec<Hide>,
     /// To come to the front once all that is done, for one that is hidden cannot; `Desktop` when there is no window.
     pub front: Option<Front>,
+    /// The number of that, which comes back with the news of it.
+    pub turn: u64,
     /// Windows that belong right behind it, the first ones nearest.
     pub above: Vec<Id>,
     /// Those that stay above all others.
     pub pinned: Vec<Id>,
+}
+
+impl Wanted {
+    fn forget(&mut self, windows: &[Id]) {
+        self.places.retain(|place| !windows.contains(&place.id));
+        self.borders.retain(|(id, _)| !windows.contains(id));
+        self.hidden.retain(|hide| !windows.contains(&hide.id));
+        self.above.retain(|id| !windows.contains(id));
+        self.pinned.retain(|id| !windows.contains(id));
+    }
 }
 
 /// A window to be hidden.
@@ -87,8 +99,8 @@ pub enum MoverNews {
     Settled { id: Id, asked: Rect, got: Rect },
     /// Windows does not let us move it: its program runs as administrator.
     Refused(Id),
-    /// What was to come to the front was asked to.
-    Front,
+    /// What was to come to the front was asked to; with its number.
+    Front(u64),
 }
 
 pub struct Mover {
@@ -111,7 +123,9 @@ impl Mover {
             // Dropping the way back at the end puts every window back.
             let (asked, coloured, showing) = (HashMap::new(), HashMap::new(), HashMap::new());
             let gliding = HashMap::new();
-            let (hiding, hidden) = (Hiding::new(), HashMap::new());
+            // Also what a run before had hidden and could not show.
+            let left = way_back.windows().filter(|id| is_marked(*id)).map(|id| (id.raw(), false));
+            let (hiding, hidden) = (Hiding::new(), left.collect::<HashMap<_, _>>());
             let (stubborn, pinned) = (HashSet::new(), HashSet::new());
             Run { way_back, asked, gliding, coloured, hiding, hidden, showing, stubborn, pinned, news: tell, waker }
                 .run(&jobs);
@@ -209,14 +223,21 @@ impl Run {
                         match job {
                             Job::Arrange(mut wanted) => {
                                 if let Some(before) = newest.filter(|_| wanted.front.is_none()) {
-                                    (wanted.front, wanted.above) = (before.front, before.above);
+                                    (wanted.front, wanted.above, wanted.turn) =
+                                        (before.front, before.above, before.turn);
                                 }
                                 newest = Some(wanted);
                             }
-                            Job::Release(windows) => self.release(&windows),
+                            Job::Release(windows) => {
+                                // What was wanted before that must not take them again.
+                                if let Some(before) = &mut newest {
+                                    before.forget(&windows);
+                                }
+                                self.release(&windows);
+                            }
                         }
                     }
-                    if let Some(Wanted { places, borders, hidden, front, above, pinned }) = newest {
+                    if let Some(Wanted { places, borders, hidden, front, turn, above, pinned }) = newest {
                         self.bring(places);
                         // Those that come, first: the desktop would show in between.
                         self.uncover(&hidden);
@@ -224,7 +245,7 @@ impl Run {
                         self.colour(borders);
                         self.pin(&pinned);
                         if let Some(front) = front {
-                            self.to_front(front, &above);
+                            self.to_front(front, turn, &above);
                         }
                     }
                 }
@@ -247,8 +268,10 @@ impl Run {
             self.showing.remove(id);
         }
         let windows: Vec<WindowId> = windows.iter().map(|id| WindowId::from_raw(*id)).collect();
-        if let Err(error) = self.way_back.release(&windows) {
-            eprintln!("mochi-tiles: {error}");
+        match self.way_back.release(&windows) {
+            // Those that are not back at once are shown again and again until they are, like others that were hidden.
+            Ok(left) => self.hidden.extend(left.into_iter().filter(|id| is_marked(*id)).map(|id| (id.raw(), false))),
+            Err(error) => eprintln!("mochi-tiles: {error}"),
         }
     }
 
@@ -330,7 +353,7 @@ impl Run {
         }
     }
 
-    fn to_front(&self, front: Front, above: &[Id]) {
+    fn to_front(&self, front: Front, turn: u64, above: &[Id]) {
         let window = match front {
             Front::Window(id) => Some(WindowId::from_raw(id)),
             // Or keys would go on to a window that is hidden.
@@ -338,13 +361,16 @@ impl Run {
         };
         if let Some(window) = window {
             toplevel::force_to_front(window);
-            let mut last = window;
-            for next in above.iter().map(|id| WindowId::from_raw(*id)).filter(|id| *id != window) {
+            let is_topmost = |id: WindowId| state::look(id).is_ok_and(|now| now.topmost);
+            let (mut last, topmost) = (window, is_topmost(window));
+            let others = above.iter().map(|id| WindowId::from_raw(*id)).filter(|id| *id != window);
+            // Behind one that stays on top a window would stay there too, and the other way round it would not any more.
+            for next in others.filter(|id| is_topmost(*id) == topmost) {
                 state::put_behind(next, last);
                 last = next;
             }
         }
-        self.tell(MoverNews::Front);
+        self.tell(MoverNews::Front(turn));
     }
 
     fn colour(&mut self, borders: Vec<(Id, Border)>) {
@@ -394,7 +420,9 @@ impl Run {
             if known {
                 continue;
             }
-            if !minimised && state::near(&now, &target(&place, None)) {
+            // One that is still on its way elsewhere only happens to be here.
+            let rests = !self.gliding.contains_key(&id) && self.asked.get(&id).is_none_or(|asked| asked.due.is_none());
+            if !minimised && rests && state::near(&now, &target(&place, None)) {
                 self.settled(place, now);
             } else {
                 wrong.push((WindowId::from_raw(id), place, now));

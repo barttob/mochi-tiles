@@ -28,6 +28,8 @@ const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 const WAITS: [u64; 4] = [120, 120, 240, 480];
 /// How long the keeper of a run that died gets to finish before the next run does it: longer than all of `WAITS`.
 const KEEPER_TIME: Duration = Duration::from_millis(1500);
+/// How long the keeper tries to read what is written down.
+const PATIENCE: Duration = Duration::from_secs(3);
 /// What the keeper says once it watches.
 const WATCHING: &str = "watching";
 
@@ -111,17 +113,25 @@ impl WayBack {
         Ok(taken)
     }
 
-    /// Puts some windows back for good, and forgets those that are back. May wait for their programs, as `restore` does.
-    pub fn release(&mut self, windows: &[WindowId]) -> Result<(), String> {
+    /// Puts some windows back for good, and forgets those that are back. Returns the others. May wait for their programs, as
+    /// `restore` does.
+    pub fn release(&mut self, windows: &[WindowId]) -> Result<Vec<WindowId>, String> {
         let mut saved = self.saved.clone();
         let is_one = |was: &mut Was| windows.contains(&WindowId::from_raw(was.id));
         let ours: Vec<Was> = saved.windows.extract_if(.., is_one).filter(state::is_there).collect();
-        saved.windows.extend(put_back(ours));
+        let left = put_back(ours);
+        let ids = left.iter().map(|was| WindowId::from_raw(was.id)).collect();
+        saved.windows.extend(left);
         if saved != self.saved {
             write(&self.state, &saved)?;
             self.saved = saved;
         }
-        Ok(())
+        Ok(ids)
+    }
+
+    /// The windows written down, which at the start are those that a run before could not put back.
+    pub fn windows(&self) -> impl Iterator<Item = WindowId> + '_ {
+        self.saved.windows.iter().map(|was| WindowId::from_raw(was.id))
     }
 
     pub fn keeper(&self) -> u32 {
@@ -131,8 +141,23 @@ impl WayBack {
 
 impl Drop for WayBack {
     fn drop(&mut self) {
-        if let Err(error) = restore(&self.state) {
-            eprintln!("mochi-tiles: putting the windows back: {error}");
+        // From memory: the file may have been deleted, locked or damaged meanwhile.
+        self.saved.windows.retain(state::is_there);
+        let left = put_back(std::mem::take(&mut self.saved.windows));
+        if !left.is_empty() {
+            eprintln!("mochi-tiles: {} windows did not come back; `mochi-tiles restore` tries again", left.len());
+            self.saved.windows = left;
+            if let Err(error) = write(&self.state, &self.saved) {
+                eprintln!("mochi-tiles: {error}");
+            }
+            // The keeper tries once more, when this process has ended.
+            return;
+        }
+        match fs::remove_file(&self.state) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                eprintln!("mochi-tiles: cannot delete {}: {error}", self.state.display());
+            }
+            _ => {}
         }
         let _ = self.keeper.kill();
         let _ = self.keeper.wait();
@@ -196,7 +221,10 @@ pub fn keep(watch: u32, state: &Path) -> Result<(), String> {
 
 /// Puts back what process `watch`, which has ended, had changed.
 fn put_back_of(watch: u32, state: &Path, since: Instant) -> Result<(), String> {
-    match read(state)? {
+    let log_file = state.with_file_name("keeper.log");
+    let found =
+        read_patiently(state, since).inspect_err(|error| log(&log_file, &format!("process {watch} died; {error}")))?;
+    match found {
         // It put everything back itself, or a newer run has windows of its own.
         None => return Ok(()),
         Some((saved, wrong)) if saved.owner.pid != watch && wrong.is_empty() => return Ok(()),
@@ -211,8 +239,18 @@ fn put_back_of(watch: u32, state: &Path, since: Instant) -> Result<(), String> {
         }
         Err(error) => format!("process {watch} died; {error}"),
     };
-    log(&state.with_file_name("keeper.log"), &line);
+    log(&log_file, &line);
     done.map(drop)
+}
+
+/// Another program, such as a backup, may have the file open for a moment.
+fn read_patiently(state: &Path, since: Instant) -> Result<Option<(Saved, Vec<usize>)>, String> {
+    loop {
+        match read(state) {
+            Err(_) if since.elapsed() < PATIENCE => thread::sleep(Duration::from_millis(50)),
+            done => return done,
+        }
+    }
 }
 
 /// Asks the windows to be as they were until they are; returns those that are not in the end.

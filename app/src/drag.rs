@@ -99,9 +99,13 @@ impl Hold {
     pub fn follow(&mut self, world: &mut World, now: Rect, pointer: Option<At>) {
         let differs = |a: i32, b: i32| (a - b).abs() > 2;
         let resized = differs(now.width, self.start.width) || differs(now.height, self.start.height);
-        if resized {
+        let changed = |edge| differs(side(&now, edge), side(&self.start, edge));
+        // Pulled at one edge or corner, the opposite ones stay. If they do not, it was moved, and a screen with another scale made it
+        // larger or smaller.
+        let is_pulled = !(changed(Dir::Left) && changed(Dir::Right) || changed(Dir::Up) && changed(Dir::Down));
+        if resized && is_pulled {
             for edge in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
-                if differs(side(&now, edge), side(&self.start, edge)) && !self.edges.contains(&edge) {
+                if changed(edge) && !self.edges.contains(&edge) {
                     self.edges.push(edge);
                 }
             }
@@ -217,5 +221,8 @@ mod tests {
         assert_eq!((hold.moves(), hold.landing, at(&world, 1)), (true, Some(two), one));
         hold.follow(&mut world, Rect { x: 900, y: 50, ..one }, None);
         assert_eq!(hold.landing, None);
+        // Over a screen with another scale Windows gives it another size.
+        hold.follow(&mut world, Rect::new(700, 60, 1500, 1500), Some((1500, 500)));
+        assert_eq!((hold.moves(), hold.landing, at(&world, 1), at(&world, 2)), (true, Some(two), one, two));
     }
 }
