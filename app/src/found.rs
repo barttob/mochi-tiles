@@ -8,7 +8,7 @@ use mochi_windows::toplevel::{self, AppWindow, WindowId};
 use mochi_windows::{placement, process, tasks};
 use tiles_core::Id;
 use tiles_core::arrangement::{self, Kept};
-use tiles_core::config::{Config, Traits, Treat, program};
+use tiles_core::config::{Config, Opening, Traits, Treat, program};
 use tiles_core::why::Reason;
 use tiles_core::world::{Screen, World};
 use tiles_windows::desktops::{Desktops, On};
@@ -34,6 +34,8 @@ pub struct Found {
     pub title: String,
     pub treat: Treat,
     pub reason: Reason,
+    /// What else a rule says of it when it opens.
+    pub opening: Opening,
     /// Where it is now, as seen.
     pub place: Rect,
 }
@@ -58,7 +60,8 @@ pub fn examine(id: WindowId, config: &Config, only: Option<&str>, desktops: &Des
     let traits = Traits { exe: &exe, title: &title, class: &class, topmost: now.topmost, fixed };
     let (treat, reason) =
         if desktops.of(id) == On::All { (Treat::Ignore, Reason::Everywhere) } else { config.treat(traits) };
-    Some(Found { id, treat, reason, place: placement::frame(id)?, exe, title })
+    let opening = config.opening(traits);
+    Some(Found { id, treat, reason, opening, place: placement::frame(id)?, exe, title })
 }
 
 /// What to do with a window by the settings there were and by the new ones; also of a minimised one. None when it is gone.
@@ -164,6 +167,13 @@ fn is_asked(id: WindowId, only: Option<&str>) -> bool {
     only.is_none_or(is)
 }
 
+/// What counts of a rule for a window that was open before Mochi Tiles: its workspace, but the user has put it where it is and
+/// looks at another one.
+pub fn at_start(opening: &Opening) -> Opening {
+    let Opening { workspace, pinned, .. } = opening;
+    Opening { quiet: workspace.is_some(), workspace: workspace.clone(), pinned: *pinned, ..Opening::default() }
+}
+
 /// What would come of the windows that are open now if Mochi Tiles started, after a run that
 /// left `last`: the world, and what was found on each of
 /// `screens`. Changes nothing.
@@ -192,7 +202,8 @@ pub fn as_if_started(
             window.reason = reasons.get(&id).copied().unwrap_or(window.reason);
         } else if window.treat != Treat::Ignore {
             world.set_smallest(id, limits::smallest(window.id).unwrap_or_default());
-            if world.open(id, &on.name, window.place, window.treat == Treat::Float) {
+            let how = at_start(&window.opening);
+            if world.open_as(id, &on.name, window.place, window.treat == Treat::Float, &how) {
                 window.reason = Reason::NoRoom;
             }
         }

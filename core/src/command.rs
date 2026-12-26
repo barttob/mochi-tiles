@@ -18,6 +18,8 @@ pub enum Command {
     /// Goes to the window that asked for attention last.
     FocusUrgent,
     Float,
+    /// Has the window in use be on every workspace, above others, or on one again.
+    Pin,
     Fullscreen,
     Close,
     /// Turns the split the window in use is in.
@@ -117,7 +119,7 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 53] = [
+    pub const DEFAULTS: [(&str, &str); 54] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -132,6 +134,7 @@ impl Command {
         ("window.grow down", "Mod+Shift+Plus"),
         ("window.grow up", "Mod+Shift+Minus"),
         ("window.float", "Mod+V"),
+        ("window.pin", ""),
         ("window.fullscreen", "Mod+F"),
         ("window.close", "Mod+Q"),
         ("layout.turn", "Mod+T"),
@@ -174,12 +177,13 @@ impl Command {
     ];
 
     /// What each command does, for people and scripts: its name, what it takes, and the words.
-    pub const ABOUT: [(&str, &str, &str); 22] = [
+    pub const ABOUT: [(&str, &str, &str); 23] = [
         ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
         ("window.urgent", "", "Go to the window whose program asked for attention last"),
         ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
         ("window.grow", DIR, "Make the window wider (right), narrower (left), taller (down) or lower (up)"),
         ("window.float", "", "Take the window out of its tile, or put it back into one"),
+        ("window.pin", "", "Have the window float on every workspace, above others, or on one again"),
         ("window.fullscreen", "", "Give the window the whole screen, or take it back"),
         ("window.close", "", "Close the window, as its own button does"),
         ("window.send", WORKSPACE, "Send the window to a workspace, and stay"),
@@ -235,6 +239,7 @@ impl Command {
             "workspace.last" => (Self::LastWorkspace, false),
             "window.urgent" => (Self::FocusUrgent, false),
             "window.float" => (Self::Float, false),
+            "window.pin" => (Self::Pin, false),
             "window.fullscreen" => (Self::Fullscreen, false),
             "window.close" => (Self::Close, false),
             "layout.turn" => (Self::Turn, false),
@@ -278,6 +283,7 @@ impl fmt::Display for Command {
             Self::LastWorkspace => f.write_str("workspace.last"),
             Self::FocusUrgent => f.write_str("window.urgent"),
             Self::Float => f.write_str("window.float"),
+            Self::Pin => f.write_str("window.pin"),
             Self::Fullscreen => f.write_str("window.fullscreen"),
             Self::Close => f.write_str("window.close"),
             Self::Turn => f.write_str("layout.turn"),

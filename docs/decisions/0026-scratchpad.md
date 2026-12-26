@@ -7,6 +7,7 @@
 - **It leaves a tenth of the screen free on each side**, and its windows are tiled in what is left. What is under it stays where it is, in sight.
 - **It goes as soon as another window gets the keyboard**, by a click, a shortcut or Alt+Tab, and when its last window closes. In Hyprland it stays and keeps
   the keyboard. Windows has no layers: a window under it that is clicked would come up through it.
+- **It is a scratchpad from the start if a shortcut toggles it** (0027).
 - **It comes to the screen in use.** It is none of those that `workspace.next` goes through. `workspace.show <name>` shows it as any other, and then it is one until it
   is toggled again.
 - **A window that opens while it is there is on it**, which is how an empty one is filled.

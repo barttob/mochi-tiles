@@ -67,6 +67,8 @@ const UNSETTLED: Duration = Duration::from_secs(3);
 /// How often a program may move its window out of its tile within `STRAY` before the window floats.
 const STRAYS: u8 = 2;
 const STRAY: Duration = Duration::from_secs(5);
+/// For how long a window that opens without the keyboard is kept from taking it.
+const QUIET: Duration = Duration::from_secs(1);
 /// How often a window that the user drags is looked at on its way.
 const STEP: Duration = Duration::from_millis(15);
 /// How long after a window was snapped the windows to pick from may come.
@@ -186,6 +188,9 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         turned: false,
         turning: false,
         unsnapped: None,
+        quiet: HashMap::new(),
+        last_front: None,
+        starting: true,
         changing: false,
         changed: None,
         swept: HashSet::new(),
@@ -197,6 +202,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     if let Some(run) = run.borrow_mut().as_mut() {
         run.look_at_all();
         run.catch_up(window);
+        run.starting = false;
     }
     window.waker().wake();
     window::run_message_loop();
@@ -404,6 +410,12 @@ struct Run {
     turning: bool,
     /// The tile that Windows snapped last, and when.
     unsnapped: Option<(Id, Instant)>,
+    /// Windows that opened a moment ago, and are not to have the keyboard, by a rule.
+    quiet: HashMap<Id, Instant>,
+    /// The window in front before one of those came.
+    last_front: Option<WindowId>,
+    /// The windows that are open already are being looked at.
+    starting: bool,
     /// The screens are changing: what the world knows of them is not true now.
     changing: bool,
     /// When they last had changed.
@@ -614,6 +626,7 @@ impl Run {
                 }
             }
             Command::Float => floats_on = !self.world.toggle_floating(),
+            Command::Pin => self.world.toggle_pinned(),
             Command::Fullscreen => self.world.toggle_fullscreen(),
             Command::Turn => {
                 if !self.world.turn() {
@@ -623,7 +636,10 @@ impl Run {
             // The one in front itself, which may be a dialog of the world's window.
             Command::Close => front.into_iter().for_each(toplevel::close),
         }
-        self.note_floats(&floating, own.filter(|_| *command == Command::Float).map(WindowId::raw));
+        self.note_floats(
+            &floating,
+            own.filter(|_| matches!(command, Command::Float | Command::Pin)).map(WindowId::raw),
+        );
         if floats_on { Err("no tile is large enough for the window".into()) } else { Ok(()) }
     }
 
@@ -741,6 +757,23 @@ impl Run {
         let mut all: Vec<WindowId> = tasks::switch_windows(None).into_iter().rev().map(|window| window.id).collect();
         all.extend(self.world.all().map(WindowId::from_raw));
         self.heard.changed.borrow_mut().extend(all);
+    }
+
+    /// Gives the keyboard back when a window took it that opened a moment ago and is not to have it.
+    fn keep_quiet(&mut self) {
+        self.quiet.retain(|_, since| since.elapsed() < QUIET);
+        let Some(front) = toplevel::foreground().map(toplevel::root_owner) else { return };
+        if !self.quiet.contains_key(&front.raw()) {
+            self.last_front = Some(front);
+            return;
+        }
+        if self.heard.activated.get() == Some(front.raw()) {
+            self.heard.activated.set(None);
+        }
+        let before = self.last_front.filter(|before| state::look(*before).is_ok_and(|now| !now.minimised));
+        if let Some(before) = before.or_else(state::desktop) {
+            toplevel::force_to_front(before);
+        }
     }
 
     /// Hears the mouse as long as a window could be dragged. A press on one that is `None` here goes to its program.
@@ -915,6 +948,7 @@ impl Run {
                 });
             }
         }
+        self.keep_quiet();
         // Its program, or something else that finds hidden windows, brought it to the front.
         if let Some(id) = self.heard.activated.take()
             && !self.turning
@@ -999,6 +1033,7 @@ impl Run {
         self.reasons.remove(&id);
         self.swept.remove(&id);
         self.covered.remove(&id);
+        self.quiet.remove(&id);
     }
 
     /// Goes by other settings. Windows for which they say the same as before stay as they are, whatever became of them.
@@ -1179,7 +1214,15 @@ impl Run {
         }
         let on = monitors::of_window(window).map(|monitor| monitor.name).unwrap_or_default();
         self.ask_smallest(id, false);
-        let no_room = self.world.open(id, &on, found.place, found.treat == Treat::Float);
+        let how = if self.starting { found::at_start(&found.opening) } else { found.opening };
+        if how.quiet && !self.starting {
+            self.quiet.insert(id, Instant::now());
+        }
+        let shown = self.world.current().workspace.name.clone();
+        let no_room = self.world.open_as(id, &on, found.place, found.treat == Treat::Float, &how);
+        if self.world.current().workspace.name != shown && how.workspace.is_some() {
+            self.turn();
+        }
         self.reasons.insert(id, if no_room { Reason::NoRoom } else { found.reason });
         // Without knowing whose it is, it could be taken for another one later.
         if let Some((pid, started)) = owner(window) {
@@ -1337,7 +1380,7 @@ impl Run {
         if self.turned || self.turning {
             front = self.world.focused().map(WindowId::from_raw);
         }
-        if let Some(front) = front {
+        if let Some(front) = front.filter(|front| !self.quiet.contains_key(&front.raw())) {
             self.world.focus(front.raw());
         }
         let screen = &self.world.current().screen;
@@ -1401,8 +1444,9 @@ impl Run {
         let borders = self.theme.as_ref().map(|theme| borders(Borders::of(&theme.palette))).unwrap_or_default();
         // Its other windows may be behind those of the workspace under it.
         let over = to_front.is_some() && self.world.is_covered();
+        let pinned = self.others.values().chain([&self.world]).flat_map(World::pinned_floating).collect();
         let above = if over { self.world.current().workspace.recent().to_vec() } else { Vec::new() };
-        self.mover.arrange(Wanted { places, borders, hidden, front: to_front, above });
+        self.mover.arrange(Wanted { places, borders, hidden, front: to_front, above, pinned });
     }
 }
 

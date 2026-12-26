@@ -165,8 +165,62 @@ pub struct Rule {
     pub exe: Option<String>,
     pub title: Option<String>,
     pub class: Option<String>,
+    /// Without it, as if there were no rule.
     #[serde(rename = "do")]
-    pub treat: Treat,
+    pub treat: Option<Treat>,
+    /// The workspace it opens on.
+    pub workspace: Option<String>,
+    /// How large it is when it opens, DIPs. It floats then, as with the next.
+    pub size: Option<(f32, f32)>,
+    pub place: Option<Anchor>,
+    /// Whether it has the keyboard when it opens.
+    pub focus: Option<bool>,
+    /// Shown on every workspace and above other windows.
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// Where on its screen a window opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Anchor {
+    Centre,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Anchor {
+    /// Which side it is at, across and down: -1 is the left or upper one, 0 the middle.
+    pub(crate) fn sides(self) -> (i32, i32) {
+        match self {
+            Self::Centre => (0, 0),
+            Self::Left => (-1, 0),
+            Self::Right => (1, 0),
+            Self::Top => (0, -1),
+            Self::Bottom => (0, 1),
+            Self::TopLeft => (-1, -1),
+            Self::TopRight => (1, -1),
+            Self::BottomLeft => (-1, 1),
+            Self::BottomRight => (1, 1),
+        }
+    }
+}
+
+/// What a rule says of the moment a window opens. Later the user decides.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Opening {
+    pub workspace: Option<String>,
+    pub size: Option<(f32, f32)>,
+    pub place: Option<Anchor>,
+    /// It gets a place, but the keyboard stays where it is.
+    pub quiet: bool,
+    pub pinned: bool,
 }
 
 /// What a window is told apart by.
@@ -196,6 +250,36 @@ impl Rule {
         let exe = program(window.exe);
         let fits = |wanted: &Option<String>, has: &str| wanted.as_deref().is_none_or(|wanted| like(wanted, has));
         fits(&self.exe, exe) && fits(&self.title, window.title) && fits(&self.class, window.class)
+    }
+
+    /// Whether what it says makes sense only for a window that floats.
+    fn wants_float(&self) -> bool {
+        self.size.is_some() || self.place.is_some() || self.pinned
+    }
+
+    fn mistake(&self) -> Option<String> {
+        let says = self.treat.is_some() || self.workspace.is_some() || self.focus.is_some() || self.wants_float();
+        let good = |size: f32| (50.0..=10_000.0).contains(&size);
+        let wrong = if self.exe.is_none() && self.title.is_none() && self.class.is_none() {
+            "a rule needs exe, title or class"
+        } else if !says {
+            "a rule needs something to do, such as do = \"float\" or workspace = \"mail\""
+        } else if self.treat == Some(Treat::Tile) && self.wants_float() {
+            "size, place and pinned are for windows that float, not for do = \"tile\""
+        } else if self.treat == Some(Treat::Ignore)
+            && (self.workspace.is_some() || self.focus.is_some() || self.wants_float())
+        {
+            "a window that is ignored is left alone altogether"
+        } else if self.pinned && self.workspace.is_some() {
+            "a pinned window is on every workspace, and so on none of its own"
+        } else if self.workspace.as_ref().is_some_and(|name| !is_workspace(name)) {
+            return Some(format!("a workspace's name is one word of up to {LONGEST} letters"));
+        } else if self.size.is_some_and(|(width, height)| !good(width) || !good(height)) {
+            "size is a width and a height from 50 to 10000, such as [900, 600]"
+        } else {
+            return None;
+        };
+        Some(wrong.into())
     }
 }
 
@@ -255,9 +339,8 @@ impl Config {
             own.gaps.outer.as_ref().map_or(Ok(()), |outer| range(outer, "outer", 0.0, 64.0))?;
         }
         for rule in &config.rules {
-            let Rule { exe, title, class, .. } = rule.get_ref();
-            if exe.is_none() && title.is_none() && class.is_none() {
-                return Err(ConfigError::at(text, rule.span().start, "a rule needs exe, title or class"));
+            if let Some(mistake) = rule.get_ref().mistake() {
+                return Err(ConfigError::at(text, rule.span().start, mistake));
             }
         }
         config.rule_lines = config.rules.iter().map(|rule| line_of(text, rule.span().start)).collect();
@@ -331,6 +414,12 @@ impl Config {
         self.with_defaults(&Command::DEFAULTS, &self.keys, false)
     }
 
+    /// The workspaces that a shortcut has drop in over others.
+    pub fn scratchpads(&self) -> Vec<String> {
+        let name = |(_, command)| if let Command::Toggle(name) = command { Some(name) } else { None };
+        self.shortcuts().into_iter().filter_map(name).collect()
+    }
+
     /// The keys of a mode, without Escape, which ends every one. None when there is no such mode.
     pub fn mode(&self, name: &str) -> Option<Vec<(Hotkey, Command)>> {
         let own = self.modes.get(name).map(|mode| &mode.keys);
@@ -359,12 +448,30 @@ impl Config {
     /// and others tile.
     pub fn treat(&self, window: Traits) -> (Treat, Reason) {
         let rule = self.rules.iter().zip(&self.rule_lines).find(|(rule, _)| rule.get_ref().fits(window));
-        match rule {
-            Some((rule, line)) => (rule.get_ref().treat, Reason::Rule(*line)),
+        let says = rule.and_then(|(rule, line)| {
+            let rule = rule.get_ref();
+            Some((rule.treat.or(rule.wants_float().then_some(Treat::Float))?, *line))
+        });
+        match says {
+            Some((treat, line)) => (treat, Reason::Rule(line)),
             None if window.topmost => (Treat::Float, Reason::OnTop),
             None if window.fixed => (Treat::Float, Reason::Fixed),
             None => (Treat::Tile, Reason::Ordinary),
         }
+    }
+}
+
+impl Config {
+    /// What else the first rule that fits says of a window that opens.
+    pub fn opening(&self, window: Traits) -> Opening {
+        let rule = self.rules.iter().map(Spanned::get_ref).find(|rule| rule.fits(window));
+        rule.map_or_else(Opening::default, |rule| Opening {
+            workspace: rule.workspace.clone(),
+            size: rule.size,
+            place: rule.place,
+            quiet: rule.focus == Some(false),
+            pinned: rule.pinned,
+        })
     }
 }
 
@@ -398,6 +505,7 @@ pub const TEMPLATE: &str = "\
 # \"window.grow down\" = \"Mod+Shift+Plus\"  # taller
 # \"window.grow up\" = \"Mod+Shift+Minus\"   # lower
 # \"window.float\" = \"Mod+V\"               # out of its tile, or back into one
+# \"window.pin\" = \"\"                     # on every workspace and above others, or on one again
 # \"window.fullscreen\" = \"Mod+F\"
 # \"window.close\" = \"Mod+Q\"
 # \"layout.turn\" = \"Mod+T\"                # beside each other, or one above the other
@@ -464,6 +572,12 @@ pub const TEMPLATE: &str = "\
 # [[rule]]
 # exe = \"calculatorapp\"
 # do = \"float\"                  # tile | float | ignore
+# These count when the window opens. size, place and pinned have it float.
+# workspace = \"mail\"            # opens there
+# size = [900, 600]             # DIPs
+# place = \"centre\"              # centre, left, right, top, bottom, top-left, top-right, bottom-left, bottom-right
+# focus = false                 # the keyboard stays where it is
+# pinned = false                # true: on every workspace, above other windows
 ";
 
 #[cfg(test)]
@@ -478,6 +592,16 @@ mod tests {
         assert_eq!(line("[layout]\nmaster = 5"), 2);
         assert_eq!(line("[gaps]\n\n[[rule]]\ndo = 'float'"), 3);
         assert_eq!(line("[[rule]]\nexe = 'x'\ndo = 'hide'"), 3);
+        for wrong in [
+            "",
+            "do = 'tile'\npinned = true",
+            "do = 'ignore'\nworkspace = 'mail'",
+            "pinned = true\nworkspace = 'mail'",
+            "workspace = 'my mail'",
+            "size = [10, 600]",
+        ] {
+            assert_eq!(line(&format!("\n[[rule]]\nexe = 'x'\n{wrong}")), 2, "{wrong}");
+        }
         assert_eq!(line("[workspace.1]\nscreen = 0"), 2);
         assert_eq!(line("[workspace.1]\nlayout = 'master'\nscreen = -1"), 3);
         assert_eq!(line("[workspace.1]\nkeep = true\n[workspace.'my mail']\nkeep = true"), 3);
@@ -552,6 +676,21 @@ mod tests {
         assert_eq!(treat(r"C:\Apps\Code.EXE", "main.rs", "Tool1"), Treat::Tile);
         assert_eq!(treat(r"C:\Apps\encode.exe", "", "Tool1"), Treat::Ignore);
         assert_eq!(treat("", "", ""), Treat::Tile);
+        let more = "[[rule]]\nexe = 'a'\nworkspace = 'mail'\nfocus = false\n[[rule]]\nexe = 'b'\nsize = [300, 200]\npinned = true";
+        let more = Config::parse(more).unwrap();
+        let of = |exe, topmost| {
+            let window = Traits { exe, topmost, ..Traits::default() };
+            (more.treat(window), more.opening(window))
+        };
+        let (treat, a) = of("a.exe", false);
+        assert_eq!((treat, a.workspace.as_deref(), a.quiet), ((Treat::Tile, Reason::Ordinary), Some("mail"), true));
+        assert_eq!(of("a.exe", true).0, (Treat::Float, Reason::OnTop), "it says nothing of that");
+        let (treat, b) = of("b.exe", false);
+        assert_eq!(
+            (treat, b.size, b.pinned, b.quiet),
+            ((Treat::Float, Reason::Rule(5)), Some((300.0, 200.0)), true, false)
+        );
+        assert_eq!(of("c.exe", false).1, Opening::default());
         let on_top = |exe| config.treat(Traits { exe, topmost: true, ..Traits::default() }).0;
         assert_eq!((on_top("zen.exe"), on_top("code.exe")), (Treat::Float, Treat::Tile));
         let fixed = |exe| config.treat(Traits { exe, fixed: true, ..Traits::default() }).0;

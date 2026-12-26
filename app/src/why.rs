@@ -105,6 +105,9 @@ pub fn answer(known: &Known, note: Option<&str>) -> Fields {
     windows.sort_by_key(|window| Some(window.id) != front);
     let windows = windows.into_iter().map(|window| {
         let mut says = facts(known, window.id).say();
+        if known.world.is_pinned(window.id.raw()) {
+            says.push("pinned: on every workspace, above other windows".into());
+        }
         if known.world.is_urgent(window.id.raw()) {
             says.push("its program asks for attention".into());
         }

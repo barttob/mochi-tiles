@@ -83,6 +83,9 @@ Should a window ever get lost, `mochi-tiles restore` puts back every one that Mo
 Its settings are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)), and what you save there applies at once. Colours, corners and motion are Mochi
 Shell's: change them there.
 
+In `tiles.toml`, rules say which windows float, are left alone, open on a workspace of their own or stay in sight on all of them
+([docs/config.md](docs/config.md#rule)).
+
 ## For developers
 
 Start with [AGENTS.md](AGENTS.md). It is written for people and coding agents alike.

@@ -7,7 +7,7 @@ use mochi_core::geometry::Rect;
 use mochi_core::snap::Dir;
 
 use crate::Id;
-use crate::config::{Config, Gaps, LayoutConfig, Workspaces};
+use crate::config::{Anchor, Config, Gaps, LayoutConfig, Opening, Workspaces};
 use crate::layout::{Layout, Room, Smallest, beside};
 use crate::tree::Axis;
 use crate::workspace::Workspace;
@@ -119,8 +119,12 @@ pub struct World {
     /// What is different about some workspaces.
     pub(crate) own: Workspaces,
     smallest: Smallest,
+    /// The names of those that are scratchpads from the start.
+    scratchpads: Vec<String>,
     /// The windows whose programs ask for attention, the last one to ask last.
     urgent: Vec<Id>,
+    /// Those that are on every workspace that is shown, as long as they float.
+    pub(crate) pinned: Vec<Id>,
 }
 
 impl World {
@@ -142,7 +146,9 @@ impl World {
             gaps: config.gaps.clone(),
             own: config.workspaces.clone(),
             smallest: Smallest::new(),
+            scratchpads: config.scratchpads(),
             urgent: Vec::new(),
+            pinned: Vec::new(),
         }
     }
 
@@ -172,6 +178,7 @@ impl World {
         let old = std::mem::replace(&mut self.layout, config.layout.clone());
         let own = std::mem::replace(&mut self.own, config.workspaces.clone());
         self.gaps = config.gaps.clone();
+        self.scratchpads = config.scratchpads();
         let master = *config.layout.master.get_ref();
         for workspace in self.desks.iter_mut().flat_map(Desk::all_mut) {
             let name = workspace.name.as_str();
@@ -257,6 +264,7 @@ impl World {
         self.desks.iter_mut().for_each(Desk::uncover);
         let before = self.current().workspace.name.clone();
         if before == name {
+            self.gather_pinned();
             return true;
         }
         match self.spot_named(name) {
@@ -269,11 +277,13 @@ impl World {
             }
             None => {
                 self.current = self.place_for(name);
-                let next = self.new_workspace(name.into(), self.desks.len());
+                let mut next = self.new_workspace(name.into(), self.desks.len());
+                next.scratch = false;
                 self.desks[self.current].turn_to(next);
             }
         }
         self.last = Some(before);
+        self.gather_pinned();
         true
     }
 
@@ -283,6 +293,7 @@ impl World {
         let here = self.current();
         let is_over = here.under.is_some() && here.workspace.name == name;
         self.desks.iter_mut().for_each(Desk::uncover);
+        self.gather_pinned();
         if is_over {
             return true;
         }
@@ -324,6 +335,7 @@ impl World {
     fn uncover_others(&mut self) {
         let current = self.current;
         self.desks.iter_mut().enumerate().filter(|(at, _)| *at != current).for_each(|(_, desk)| desk.uncover());
+        self.gather_pinned();
     }
 
     /// Shows the workspace of a window that is on a hidden one. False when it is on none.
@@ -341,6 +353,7 @@ impl World {
     pub fn show_next(&mut self, forward: bool) -> bool {
         let was_covered = self.is_covered();
         self.desks.iter_mut().for_each(Desk::uncover);
+        self.gather_pinned();
         let desk = self.current();
         let all = desk.all().filter(|workspace| !workspace.scratch);
         let mut names: Vec<&str> = all.map(|workspace| workspace.name.as_str()).collect();
@@ -364,6 +377,8 @@ impl World {
             let made = self.new_workspace(name.into(), self.desks.len());
             self.add_hidden(self.place_for(name), made)
         });
+        // Wanted there, and not everywhere any more.
+        self.pinned.retain(|other| *other != id);
         self.send(id, self.current, to, None);
         true
     }
@@ -380,7 +395,8 @@ impl World {
             Some(at) => self.desks[self.current].hidden.remove(at),
             None => {
                 let taken: Vec<String> = self.workspaces().map(|workspace| workspace.name.clone()).collect();
-                self.new_workspace(fresh_name(&self.own, &taken, self.current), self.desks.len())
+                let name = fresh_name(&self.own, &taken, self.current);
+                Workspace { scratch: false, ..self.new_workspace(name, self.desks.len()) }
             }
         };
         let (from, area) = (self.desks[self.current].screen.work, self.desks[to].screen.work);
@@ -389,6 +405,7 @@ impl World {
         moved.stay();
         self.desks[to].turn_to(moved);
         self.current = to;
+        self.gather_pinned();
         true
     }
 
@@ -397,6 +414,7 @@ impl World {
         let layout = first_layout(&self.own, &self.layout, &name);
         let mut made = Workspace::new(name, layout, self.layout.master.get_ref() / 100.0);
         made.kept = is_kept(&self.own, &made.name);
+        made.scratch = self.scratchpads.contains(&made.name);
         made.waits = own_screen(&self.own, &made.name).is_some_and(|at| at >= screens);
         made
     }
@@ -509,7 +527,7 @@ impl World {
             let workspace = shown.unwrap_or_else(|| {
                 let name = empty.unwrap_or_else(|| fresh_name(&self.own, &taken, at));
                 taken.push(name.clone());
-                self.new_workspace(name, count)
+                Workspace { scratch: false, ..self.new_workspace(name, count) }
             });
             let hidden = here.chain(scratch).filter(|workspace| !workspace.is_spare()).collect();
             self.desks.push(Desk { screen, workspace, under: None, hidden });
@@ -530,6 +548,7 @@ impl World {
                 self.add_hidden(at, made);
             }
         }
+        self.gather_pinned();
         if let Some(name) = scratch {
             self.toggle(&name);
         }
@@ -549,6 +568,39 @@ impl World {
     /// it is tiled, or floats where it is when it is to or there is no room. One that is known stays on its workspace, as
     /// it was, and that is shown. True when it floats for want of room.
     pub fn open(&mut self, id: Id, on: &str, place: Rect, floats: bool) -> bool {
+        self.open_as(id, on, place, floats, &Opening::default())
+    }
+
+    /// The same for a window that a rule says more of. With `quiet` nothing else is in use or shown than before.
+    pub fn open_as(&mut self, id: Id, on: &str, place: Rect, floats: bool, how: &Opening) -> bool {
+        if !self.holds(id) && (how.quiet || how.workspace.is_some()) {
+            let screen = self.desks.iter().position(|desk| desk.screen.name == on).unwrap_or(self.current);
+            let to = match &how.workspace {
+                None => self.shown(screen),
+                Some(name) => self.spot_named(name).unwrap_or_else(|| {
+                    let made = self.new_workspace(name.clone(), self.desks.len());
+                    self.add_hidden(self.place_for(name), made)
+                }),
+            };
+            let place = if how.workspace.is_some() {
+                carried(place, self.desks[screen].screen.work, self.desks[to.desk].screen.work)
+            } else {
+                place
+            };
+            let place = self.placed(id, to, place, how);
+            let workspace = self.space(to).0;
+            let used = workspace.focused();
+            workspace.open(id, floats.then_some(place));
+            let has_room = self.find_room(to, id, place);
+            if let Some(used) = used.filter(|_| how.quiet) {
+                self.space(to).0.focus(used);
+            }
+            self.note_pinned(id, how.pinned);
+            if !how.quiet && !self.show_window(id) {
+                self.focus(id);
+            }
+            return !has_room;
+        }
         let known = self.in_sight(id);
         if let Some(name) = self.workspace_of(id).map(|workspace| workspace.name.clone()) {
             self.bring(&name);
@@ -557,8 +609,88 @@ impl World {
             self.current = at.unwrap_or(self.current);
             self.uncover_others();
         }
+        let place = self.placed(id, self.shown(self.current), place, how);
         self.here().0.open(id, floats.then_some(place));
-        !known && !self.find_room(self.shown(self.current), id, place)
+        let has_room = known || self.find_room(self.shown(self.current), id, place);
+        self.note_pinned(id, how.pinned);
+        self.gather_pinned();
+        // It may have gone from a scratchpad to the one under it.
+        self.focus(id);
+        !has_room
+    }
+
+    /// Where a window floats that opened at `place`, when a rule wants it larger or elsewhere.
+    fn placed(&self, id: Id, on: Spot, place: Rect, how: &Opening) -> Rect {
+        if how.size.is_none() && how.place.is_none() {
+            return place;
+        }
+        let screen = &self.desks[on.desk].screen;
+        let outer = screen.pixels(gaps_of(&self.own, &self.gaps, &self.workspace_at(on).name).1);
+        let Rect { x, y, width, height } = screen.work;
+        let area = Rect::new(x + outer, y + outer, width - 2 * outer, height - 2 * outer);
+        let least = self.smallest(id);
+        let size = how.size.map_or((place.width, place.height), |(width, height)| {
+            (screen.pixels(width).max(least.0), screen.pixels(height).max(least.1))
+        });
+        let along = |side: i32, start: i32, space: i32, size: i32| start + (space - size) * (side + 1) / 2;
+        let (width, height) = (size.0.min(area.width), size.1.min(area.height));
+        let at = how.place.map(Anchor::sides);
+        let x = at.map_or(place.x, |(across, _)| along(across, area.x, area.width, width));
+        let y = at.map_or(place.y, |(_, down)| along(down, area.y, area.height, height));
+        let inside = |at: i32, start: i32, space: i32, size: i32| at.min(start + space - size).max(start);
+        Rect::new(inside(x, area.x, area.width, width), inside(y, area.y, area.height, height), width, height)
+    }
+
+    fn note_pinned(&mut self, id: Id, pinned: bool) {
+        if pinned && !self.pinned.contains(&id) {
+            self.pinned.push(id);
+        }
+    }
+
+    /// The pinned windows that float and are not minimised.
+    pub fn pinned_floating(&self) -> impl Iterator<Item = Id> + '_ {
+        self.pinned.iter().copied().filter(|id| self.is_floating(*id))
+    }
+
+    pub fn is_pinned(&self, id: Id) -> bool {
+        self.pinned.contains(&id)
+    }
+
+    /// Has the window in use be on every workspace, where it floats, or only on the one shown again.
+    pub fn toggle_pinned(&mut self) {
+        let Some(id) = self.focused() else { return };
+        if self.is_pinned(id) {
+            self.pinned.retain(|other| *other != id);
+            return;
+        }
+        if !self.is_floating(id) {
+            self.toggle_floating();
+        }
+        self.pinned.push(id);
+        self.gather_pinned();
+    }
+
+    /// Has the pinned windows of hidden workspaces be on the one that their screen shows now, and tidies what they leave.
+    fn gather_pinned(&mut self) {
+        let mut moved = false;
+        for id in self.pinned.clone() {
+            for Desk { workspace, under, hidden, .. } in &mut self.desks {
+                // On a scratchpad it would go with that.
+                let (to, over) = match under {
+                    Some(under) => (under, Some(workspace)),
+                    None => (workspace, None),
+                };
+                let from = hidden.iter_mut().chain(over).find(|other| other.floats(id).is_some());
+                if let Some(place) = from.and_then(|from| from.close(id)) {
+                    to.floating.push((id, place));
+                    to.recent.push(id);
+                    moved = true;
+                }
+            }
+        }
+        if moved {
+            self.tidy();
+        }
     }
 
     /// Notes the smallest size a window takes, pixels.
@@ -587,6 +719,7 @@ impl World {
             self.space(at).0.close(id);
             self.smallest.remove(&id);
             self.urgent.retain(|other| *other != id);
+            self.pinned.retain(|other| *other != id);
             self.uncover_left(at.desk);
             self.tidy();
         }
@@ -782,7 +915,11 @@ impl World {
         let (workspace, room) = self.space(at);
         let Some(place) = workspace.floats(id) else { return true };
         workspace.toggle_floating(id, &room);
-        self.find_room(at, id, place)
+        let has_room = self.find_room(at, id, place);
+        if has_room {
+            self.pinned.retain(|other| *other != id);
+        }
+        has_room
     }
 
     pub fn toggle_fullscreen(&mut self) {
@@ -855,6 +992,7 @@ impl World {
     fn uncover_left(&mut self, desk: usize) {
         if self.desks[desk].workspace.is_empty() {
             self.desks[desk].uncover();
+            self.gather_pinned();
         }
     }
 
@@ -887,6 +1025,7 @@ impl World {
         self.space(to).0.open(id, floats.then_some(place));
         self.find_room(to, id, place);
         self.uncover_left(from);
+        self.gather_pinned();
     }
 }
 
@@ -1071,6 +1210,9 @@ mod tests {
             assert_eq!(w.workspaces().filter(|workspace| workspace.holds(*id)).count(), 1, "{id} is once: {told}");
             assert_eq!(w.is_minimised(*id), minimised.contains(id), "{told}");
         }
+        for id in &w.pinned {
+            assert!(w.in_sight(*id) || w.is_minimised(*id) || !w.is_floating(*id), "{id}: {told}");
+        }
         let places = w.places();
         let seen: BTreeSet<Id> = places.iter().map(|(id, _)| *id).collect();
         assert_eq!(seen.len(), places.len(), "one place for each: {told}");
@@ -1123,7 +1265,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(34);
+                let what = random.below(37);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -1133,7 +1275,20 @@ mod tests {
                         if random.below(2) == 0 {
                             w.set_smallest(next, (random.below(900) as i32, random.below(700) as i32));
                         }
-                        w.open(next, on, place, random.below(4) == 0);
+                        let how = Opening {
+                            workspace: (random.below(4) == 0).then(|| name.into()),
+                            quiet: random.below(4) == 0,
+                            place: (random.below(3) == 0).then_some(Anchor::BottomRight),
+                            pinned: false,
+                            size: None,
+                        };
+                        let used = (w.focused(), w.current().workspace.name.clone());
+                        w.open_as(next, on, place, random.below(4) == 0, &how);
+                        if !how.quiet {
+                            assert_eq!(w.focused(), Some(next), "{told}");
+                        } else if used.0.is_some() {
+                            assert_eq!((w.focused(), w.current().workspace.name.clone()), used, "{told}");
+                        }
                         open.insert(next);
                     }
                     0..=3 => {
@@ -1165,7 +1320,10 @@ mod tests {
                         let mut screens = two();
                         screens.push(third.clone());
                         screens.rotate_left(random.below(3));
-                        if !w.is_covered() && w.workspaces().all(|workspace| workspace.home().is_none()) {
+                        if !w.is_covered()
+                            && w.pinned.is_empty()
+                            && w.workspaces().all(|workspace| workspace.home().is_none())
+                        {
                             let now: Vec<Screen> = w.desks.iter().map(|desk| desk.screen.clone()).collect();
                             let mut back = w.clone();
                             back.set_screens(vec![screens[0].clone()]);
@@ -1188,7 +1346,8 @@ mod tests {
                     26 => {
                         let used = w.focused();
                         w.follow(&settings[random.below(3)]);
-                        assert_eq!(w.focused(), used, "{told}");
+                        // An empty one that goes to another screen has the pinned windows there on it.
+                        assert!(w.focused() == used || used.is_none() && !w.pinned.is_empty(), "{told}");
                     }
                     27 => {
                         w.call(some);
@@ -1197,6 +1356,7 @@ mod tests {
                     28 | 29 => {
                         w.drop_at(some, (random.below(7000) as i32 - 1500, random.below(1400) as i32));
                     }
+                    34 | 35 => w.toggle_pinned(),
                     31 | 32 => {
                         let (was, used) = (w.is_covered(), w.focused());
                         w.toggle(name);
@@ -1343,6 +1503,51 @@ mod tests {
         w.open(3, "B", Rect::default(), false);
         assert!(w.show("1") && !w.is_covered() && w.show("notes") && !w.is_covered(), "it can be shown as any other");
         assert!(!w.toggle("notes") && !w.is_covered(), "and then it is not laid over itself");
+    }
+
+    #[test]
+    fn a_pinned_window_is_on_every_workspace_until_it_is_tiled_or_sent_away() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        let how =
+            Opening { pinned: true, place: Some(Anchor::TopRight), size: Some((400.0, 300.0)), ..Opening::default() };
+        w.open_as(2, "A", Rect::new(0, 100, 900, 900), true, &how);
+        let (two, work) = (at(&w, 2), w.current().screen.work);
+        assert_eq!((two.right(), two.y, two.width, two.height), (work.right() - 8, work.y + 8, 400, 300));
+        w.focus(1);
+        w.show("5");
+        assert!(w.in_sight(2) && !w.in_sight(1) && at(&w, 2) == two);
+        w.show("1");
+        assert_eq!((w.focused(), w.workspaces().any(|workspace| workspace.name == "5")), (Some(1), false));
+        w.toggle("notes");
+        w.toggle("notes");
+        assert!(w.in_sight(2));
+        w.focus(2);
+        assert!(w.send_to("mail") && !w.in_sight(2) && !w.is_pinned(2));
+        w.toggle_pinned();
+        assert!(w.is_pinned(1) && w.is_floating(1));
+        w.toggle_floating();
+        assert!(!w.is_pinned(1) && !w.is_floating(1));
+    }
+
+    #[test]
+    fn a_window_opens_where_its_rule_says() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        let mail = |quiet| Opening { workspace: Some("mail".into()), quiet, ..Opening::default() };
+        w.open_as(2, "A", Rect::default(), false, &mail(true));
+        assert_eq!((w.focused(), w.hidden().collect::<Vec<_>>()), (Some(1), vec![(2, "mail")]));
+        w.open_as(3, "A", Rect::default(), false, &mail(false));
+        assert!(w.current().workspace.name == "mail" && w.focused() == Some(3) && w.in_sight(2));
+        w.open_as(4, "A", Rect::default(), false, &Opening { quiet: true, ..Opening::default() });
+        assert!(w.focused() == Some(3) && w.in_sight(4));
+        let notes = Opening { workspace: Some("scratchpad".into()), ..Opening::default() };
+        w.open_as(6, "A", Rect::default(), false, &notes);
+        assert!(w.is_covered() && w.focused() == Some(6) && w.in_sight(3), "it is one by its shortcut");
+        w.toggle("scratchpad");
+        let centre = Opening { place: Some(Anchor::Centre), ..Opening::default() };
+        w.open_as(5, "A", Rect::new(9, 99, 600, 400), true, &centre);
+        assert_eq!(at(&w, 5), Rect::new((3440 - 600) / 2, w.desks[0].screen.work.y + (1404 - 400) / 2, 600, 400));
     }
 
     #[test]

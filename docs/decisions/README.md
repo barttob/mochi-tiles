@@ -32,3 +32,4 @@ and hold here too unless one here says otherwise.
 | [0024](0024-dragging.md) | Mod and the mouse move and resize windows by any part of them, with a mouse hook that sends clicks on | Accepted |
 | [0025](0025-landing.md) | The place a dragged tile would get lights up; an edge dragged by hand resizes the tiles on both sides | Accepted |
 | [0026](0026-scratchpad.md) | A scratchpad is a workspace that drops in over another one, and goes when any other window is used | Accepted |
+| [0027](0027-rules.md) | Rules also say on which workspace a window opens, how large, where, without the keyboard, or pinned; only as it opens | Accepted |

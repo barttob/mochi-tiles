@@ -54,6 +54,8 @@ pub struct Wanted {
     pub front: Option<Front>,
     /// Windows that belong right behind it, the first ones nearest.
     pub above: Vec<Id>,
+    /// Those that stay above all others.
+    pub pinned: Vec<Id>,
 }
 
 /// A window to be hidden.
@@ -107,8 +109,9 @@ impl Mover {
             let _ = ready.send(Ok(()));
             // Dropping the way back at the end puts every window back.
             let (asked, coloured, showing) = (HashMap::new(), HashMap::new(), HashMap::new());
-            let (hiding, hidden, stubborn) = (Hiding::new(), HashMap::new(), HashSet::new());
-            Run { way_back, asked, coloured, hiding, hidden, showing, stubborn, news: tell, waker }.run(&jobs);
+            let (hiding, hidden) = (Hiding::new(), HashMap::new());
+            let (stubborn, pinned) = (HashSet::new(), HashSet::new());
+            Run { way_back, asked, coloured, hiding, hidden, showing, stubborn, pinned, news: tell, waker }.run(&jobs);
         };
         let thread = thread::Builder::new().name("tiles-mover".into()).spawn(run).map_err(|error| error.to_string())?;
         started.recv().map_err(|_| "the mover did not start")??;
@@ -165,6 +168,8 @@ struct Run {
     showing: HashMap<Id, (u8, Instant)>,
     /// Those that cannot be hidden.
     stubborn: HashSet<Id>,
+    /// Those that stay above others because of us.
+    pinned: HashSet<Id>,
     news: Sender<MoverNews>,
     waker: Waker,
 }
@@ -192,12 +197,13 @@ impl Run {
                             Job::Release(windows) => self.release(&windows),
                         }
                     }
-                    if let Some(Wanted { places, borders, hidden, front, above }) = newest {
+                    if let Some(Wanted { places, borders, hidden, front, above, pinned }) = newest {
                         self.bring(places);
                         // Those that come, first: the desktop would show in between.
                         self.uncover(&hidden);
                         self.hide(hidden);
                         self.colour(borders);
+                        self.pin(&pinned);
                         if let Some(front) = front {
                             self.to_front(front, &above);
                         }
@@ -216,6 +222,7 @@ impl Run {
         for id in windows {
             self.asked.remove(id);
             self.coloured.remove(id);
+            self.pinned.remove(id);
             self.hidden.remove(id);
             self.showing.remove(id);
         }
@@ -279,6 +286,27 @@ impl Run {
             } else {
                 self.stubborn.insert(id);
             }
+        }
+    }
+
+    fn pin(&mut self, pinned: &[Id]) {
+        self.pinned.retain(|id| {
+            let stays = pinned.contains(id);
+            if !stays {
+                state::set_topmost(WindowId::from_raw(*id), false);
+            }
+            stays
+        });
+        let new = pinned.iter().filter(|id| !self.pinned.contains(id)).map(|id| WindowId::from_raw(*id));
+        let new: Vec<WindowId> = new.filter(|id| state::look(*id).is_ok_and(|now| !now.topmost)).collect();
+        // As with every other change: nothing without its way back.
+        if new.is_empty() {
+            return;
+        }
+        let Ok(taken) = self.way_back.take(&new, Change::Any) else { return };
+        for id in taken {
+            state::set_topmost(id, true);
+            self.pinned.insert(id.raw());
         }
     }
 

@@ -31,6 +31,7 @@ pub fn status(
                 ("floating", Json::Bool(workspace.is_floating(id))),
                 ("fullscreen", Json::Bool(workspace.fullscreen() == Some(id))),
                 ("minimised", Json::Bool(workspace.is_minimised(id))),
+                ("pinned", Json::Bool(world.is_pinned(id))),
                 ("urgent", Json::Bool(world.is_urgent(id))),
             ])
         });
@@ -89,6 +90,7 @@ pub fn plain(fields: &Fields) -> String {
                 ("floating", "floats"),
                 ("fullscreen", "has the whole screen"),
                 ("minimised", "minimised"),
+                ("pinned", "pinned"),
                 ("urgent", "asks for attention"),
             ];
             let front = if window.get("id") == field("focused") { ", in front" } else { "" };

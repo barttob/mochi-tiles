@@ -33,6 +33,7 @@ command is taken from the default that had it. Several for one command have comm
 | `window.grow right`, `window.grow left` | Mod+Plus, Mod+Minus | wider, narrower; hold it to go on |
 | `window.grow down`, `window.grow up` | Mod+Shift+Plus, Mod+Shift+Minus | taller, lower |
 | `window.float` | Mod+V | takes the window out of its tile, or puts it back into one |
+| `window.pin` | none | has the window float on every workspace, above others; again, and it is an ordinary one |
 | `window.fullscreen` | Mod+F | the whole screen but for the taskbar and Mochi's Bar, or back |
 | `window.close` | Mod+Q | closes it, as its own button does |
 | `layout.turn` | Mod+T | the window and the one beside it go above each other, or back |
@@ -132,7 +133,7 @@ mochi-tiles watch | ForEach-Object {
 | `shown`, `in_use` | each screen shows one, and one of those is in use |
 | `scratchpad` | it drops in over others |
 | `urgent` | one of its windows asks for attention |
-| `windows` | the one used last first, minimised ones at the end; each with `id`, `program`, `floating`, `fullscreen`, `minimised` and `urgent` |
+| `windows` | the one used last first, minimised ones at the end; each with `id`, `program`, `floating`, `fullscreen`, `minimised`, `pinned` and `urgent` |
 
 ## [layout]
 
@@ -199,7 +200,14 @@ stay above others or cannot be resized.
 | --- | --- |
 | `exe` | the program's file name, without `.exe` |
 | `title`, `class` | the window's |
-| `do` | `"tile"`, `"float"` (it keeps its own place) or `"ignore"` (left alone altogether) |
+| `do` | `"tile"`, `"float"` (it keeps its own place) or `"ignore"` (left alone altogether). Without it, as if no rule fitted |
+| `workspace` | it opens there, and you go along |
+| `focus` | `false`: the keyboard stays where it is, and so does the workspace shown |
+| `size` | `[900, 600]`, DIPs. It floats, as with the next two |
+| `place` | `"centre"`, `"left"`, `"right"`, `"top"`, `"bottom"`, `"top-left"`, `"top-right"`, `"bottom-left"` or `"bottom-right"` of its screen |
+| `pinned` | `true`: it is on every workspace, above other windows |
+
+All but `do` count once, when the window opens.
 
 At least one of `exe`, `title` and `class` is needed, and all that are given must fit. `*` stands for any text; case does not
 matter.
@@ -208,6 +216,16 @@ matter.
 [[rule]]
 exe = "calculatorapp"
 do = "float"
+
+[[rule]]                # starts in the background
+exe = "thunderbird"
+workspace = "mail"
+focus = false
+
+[[rule]]                # a small video in the corner, wherever you go
+title = "Picture-in-Picture"
+pinned = true
+place = "bottom-right"
 
 [[rule]]                # settings windows float, the editor itself tiles
 exe = "code"

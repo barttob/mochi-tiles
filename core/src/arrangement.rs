@@ -65,6 +65,10 @@ fn write_world(world: &World, text: &mut String) {
     if let Some(last) = &world.last {
         let _ = writeln!(text, "last {last}");
     }
+    if !world.pinned.is_empty() {
+        let pinned: Vec<String> = world.pinned.iter().map(Id::to_string).collect();
+        let _ = writeln!(text, "pinned {}", pinned.join(" "));
+    }
     let mut shown: Vec<_> = world.shown.iter().collect();
     shown.sort();
     for (key, name) in shown {
@@ -178,6 +182,10 @@ fn read_world(text: &str, config: &Config) -> Option<World> {
         let mut words = rest.split_whitespace();
         match what {
             "last" => world.last = Some(words.next()?.into()),
+            "pinned" => {
+                world.pinned = words.map(|word| word.parse().ok()).collect::<Option<_>>()?;
+                continue;
+            }
             "showed" => {
                 let (name, key) = rest.split_once(' ')?;
                 world.shown.insert(key.into(), name.into());
@@ -216,6 +224,8 @@ fn read_world(text: &str, config: &Config) -> Option<World> {
         let hidden = workspaces.split_off(workspaces.len().min(1));
         world.desks.push(Desk { screen, workspace: workspaces.pop()?, under: None, hidden });
     }
+    let known: HashSet<Id> = world.all().collect();
+    world.pinned.retain(|id| known.contains(id));
     is_sound(&world).then_some(world)
 }
 
@@ -248,6 +258,7 @@ fn kept(words: &mut SplitWhitespace) -> Option<Kept> {
 fn begin(world: &mut World, mut words: SplitWhitespace) -> Option<Workspace> {
     // Whether its screen is there is known once the screens are.
     let mut workspace = world.new_workspace(words.next()?.into(), usize::MAX);
+    workspace.scratch = false;
     let mut screen = None;
     for word in words {
         match word.split_once('=') {
