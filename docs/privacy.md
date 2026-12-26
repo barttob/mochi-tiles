@@ -21,6 +21,7 @@ something is not listed here, Mochi Tiles does not do it.
 | `arrangement-<program>.state`, after `start --only <program>` | the same for that program |
 | `status.json` beside it: the names of your workspaces, which are shown and which ask for attention | for Mochi's Bar. It stays after quitting, without them |
 | `keeper.log` beside it: a line for each crash, with how many windows came back | to find out what went wrong |
+| `crashes\` beside it: a report for each time Mochi Tiles itself fails, with its version, which part it was, Windows' build, the time, the error and where in the code it happened. An error may quote what was being worked on, such as a window's title, so read one before you pass it on. The 20 newest are kept | to find out what went wrong. Nothing sends them; `mochi-tiles crashes` lists them |
 | `windows.broken` beside it, if `windows.state` was damaged | the same |
 
 `install` keeps the program in `%LOCALAPPDATA%\Programs\MochiTiles`, and tells Windows about it: the Start menu, the list of apps, your PATH, and what starts at sign-in if you want

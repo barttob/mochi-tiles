@@ -48,7 +48,7 @@ use crate::overlay::Overlay;
 use crate::shortcuts::{HELD, MODE, Shortcuts};
 use crate::watch::Watcher;
 use crate::why::{self, Known};
-use crate::{found, settings, view, way_back};
+use crate::{crash, found, settings, view, way_back};
 
 /// Looks at windows that moved, once they have been still for `STILL`.
 const LOOK: usize = 1;
@@ -207,6 +207,10 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         run.look_at_all();
         run.catch_up(window);
         run.starting = false;
+    }
+    if crash::is_news() {
+        eprintln!("mochi-tiles: it crashed since you last started it; `mochi-tiles crashes` says how");
+        show("Mochi Tiles crashed last time. `mochi-tiles crashes` says how");
     }
     window.waker().wake();
     window::run_message_loop();

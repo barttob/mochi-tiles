@@ -25,6 +25,7 @@ Usage:
   mochi-tiles watch                        the same as a line of JSON, now and after each change
   mochi-tiles check [file]                 say what is wrong with the settings
   mochi-tiles restore                      the same, also when it crashed or hangs
+  mochi-tiles crashes                      list the reports of crashes; they stay on this PC
   mochi-tiles render                       draw every layout as PNG files, with sample windows
       --light  --scale <percent>  --out <folder>
   mochi-tiles install                      install for this user, or update, and go on if it ran
@@ -58,6 +59,7 @@ pub enum Role {
         json: bool,
     },
     Watch,
+    Crashes,
     Render(Render),
     Check {
         config: Option<PathBuf>,
@@ -121,6 +123,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
         "commands" => Role::Commands { json: false },
         "state" => Role::State { json: false },
         "watch" => Role::Watch,
+        "crashes" => Role::Crashes,
         "render" => Role::Render(Render { light: false, scale: 1.0, out: r"target\render".into() }),
         "check" => Role::Check { config: None },
         "restore" => Role::Restore { state: None },

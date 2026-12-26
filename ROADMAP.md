@@ -116,8 +116,9 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 ### Before others get it
 - [x] Installer and uninstaller for one user ([0029](docs/decisions/0029-install.md)); not in the real places yet
 - [ ] Start at sign-in: written, to be tried
-- [ ] Signed updates after a click, and local crash reports (from `reference/tools/fresh/`, with this program's own names and **its own
-      signing key**)
+- [x] Local crash reports ([0030](docs/decisions/0030-crash-reports.md))
+- [ ] Signed updates after a click (from `reference/tools/fresh/`, with this program's own names and **its own signing key**); each
+      release keeps its symbol file
 - [x] Uninstalling and updating put every window back first
 - [ ] README with real pictures, and what to do when something goes wrong, `restore` first
 

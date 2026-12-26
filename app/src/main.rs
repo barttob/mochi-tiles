@@ -7,6 +7,7 @@
 mod args;
 mod ask;
 mod bar;
+mod crash;
 mod crash_test;
 mod drag;
 mod found;
@@ -34,6 +35,7 @@ use tiles_windows::dialog;
 fn main() -> ExitCode {
     mochi_windows::system::attach_parent_console();
     if is_setup() {
+        crash::install("setup");
         return match install::set_up() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -42,6 +44,7 @@ fn main() -> ExitCode {
             }
         };
     }
+    crash::install(&std::env::args().nth(1).unwrap_or_default());
     let role = match args::parse(std::env::args().skip(1)) {
         Ok(role) => role,
         Err(error) => {
@@ -69,6 +72,7 @@ fn main() -> ExitCode {
         Role::Render(options) => render::run(&options),
         Role::Check { config } => settings::read(config).map(|_| println!("ok")),
         Role::Start { config, only } => resident::start(config, only),
+        Role::Crashes => crash::list(),
         Role::Quit => {
             resident::quit().map(|ran| println!("{}", if ran { "every window is back" } else { "it does not run" }))
         }

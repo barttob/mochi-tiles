@@ -35,3 +35,4 @@ and hold here too unless one here says otherwise.
 | [0027](0027-rules.md) | Rules also say on which workspace a window opens, how large, where, without the keyboard, or pinned; only as it opens | Accepted |
 | [0028](0028-pointer.md) | The keyboard may follow the pointer, and the pointer the keyboard; both off by default | Accepted |
 | [0029](0029-install.md) | The program installs itself for one user, and changes nothing before every window is back | Accepted |
+| [0030](0030-crash-reports.md) | A process that fails leaves a report on this PC; nothing sends it | Accepted |

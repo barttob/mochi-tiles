@@ -39,4 +39,6 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
-strip = true
+# Names and lines for crash reports, in a file beside the program and not in it.
+debug = "line-tables-only"
+strip = false
