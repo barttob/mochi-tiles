@@ -51,6 +51,10 @@ const WORKSPACE: &str = "workspace";
 pub enum Request {
     /// What decided about each window.
     Why,
+    /// What is on each workspace.
+    State,
+    /// The same each time it changes, told to the process with this id.
+    Watch(u32),
     Run(Command),
     /// Goes to a window, wherever it is. The shell asks for it when somebody picks one that is hidden.
     Bring(Id),
@@ -60,10 +64,14 @@ impl Request {
     pub fn parse(line: &str) -> Result<Self, String> {
         match line.trim() {
             "why" => return Ok(Self::Why),
+            "state" => return Ok(Self::State),
             "quit" => return Ok(Self::Run(Command::Quit)),
             _ => {}
         }
-        let command = line.trim().strip_prefix("run ").ok_or("expected `run <command>`, `why` or `quit`")?;
+        if let Some(pid) = line.trim().strip_prefix("watch ").and_then(|pid| pid.parse().ok()) {
+            return Ok(Self::Watch(pid));
+        }
+        let command = line.trim().strip_prefix("run ").ok_or("expected `run <command>`, `state`, `why` or `quit`")?;
         Self::run(command)
     }
 
@@ -84,6 +92,8 @@ impl fmt::Display for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Why => f.write_str("why"),
+            Self::State => f.write_str("state"),
+            Self::Watch(pid) => write!(f, "watch {pid}"),
             Self::Run(command) => write!(f, "run {command}"),
             Self::Bring(id) => write!(f, "run window.focus {id}"),
         }
@@ -289,6 +299,8 @@ mod tests {
     fn requests_are_read_as_they_are_written() {
         for (line, wanted) in [
             ("why", Request::Why),
+            ("state", Request::State),
+            ("watch 42", Request::Watch(42)),
             ("run window.focus left", Request::Run(Command::Focus(Dir::Left))),
             ("run window.focus 66190", Request::Bring(66190)),
             ("run workspace.show 3", Request::Run(Command::Show("3".into()))),
@@ -296,9 +308,16 @@ mod tests {
             assert_eq!((Request::parse(line), wanted.to_string().as_str()), (Ok(wanted.clone()), line));
         }
         assert_eq!(Request::parse("quit"), Ok(Request::Run(Command::Quit)));
-        for wrong in
-            ["", "run", "run ", "window.close", "run window.focus 1 2", "run window.focus 99999999999999999999"]
-        {
+        for wrong in [
+            "",
+            "run",
+            "run ",
+            "window.close",
+            "run window.focus 1 2",
+            "watch",
+            "watch me",
+            "run window.focus 99999999999999999999",
+        ] {
             assert!(Request::parse(wrong).is_err(), "{wrong}");
         }
     }

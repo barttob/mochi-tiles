@@ -740,7 +740,7 @@ fn fresh_name(own: &Workspaces, taken: &[String], screen: usize) -> String {
 }
 
 /// Numbers by their value, then names by the alphabet.
-fn order(name: &str) -> (u32, String) {
+pub(crate) fn order(name: &str) -> (u32, String) {
     name.parse().map_or_else(|_| (u32::MAX, name.to_lowercase()), |number| (number, String::new()))
 }
 

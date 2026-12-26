@@ -80,6 +80,11 @@ impl Workspace {
         self.recent.iter().copied().chain(self.minimised.iter().map(|(id, _)| *id))
     }
 
+    /// Whether the window floats, or will once it is no longer minimised.
+    pub fn is_floating(&self, id: Id) -> bool {
+        self.floats(id).is_some() || self.minimised.iter().any(|(other, float)| *other == id && float.is_some())
+    }
+
     /// Whether it has no window, minimised ones counted.
     pub fn is_empty(&self) -> bool {
         self.recent.is_empty() && self.minimised.is_empty()

@@ -26,3 +26,4 @@ and hold here too unless one here says otherwise.
 | [0018](0018-attention.md) | A window that flashes is marked, and its workspace by that, until it has the keyboard; a shortcut goes there | Accepted |
 | [0019](0019-virtual-desktops.md) | Each virtual desktop has its own workspaces, found as they were left; hidden windows stay hidden with a mark of their own | Accepted |
 | [0020](0020-run.md) | `mochi-tiles run` does what a shortcut does and says whether anything came of it | Accepted |
+| [0021](0021-state-and-watch.md) | `state` gives the whole picture of the workspaces, and `watch` gives it again after each change | Accepted |

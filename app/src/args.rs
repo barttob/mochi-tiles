@@ -20,6 +20,9 @@ Usage:
       --json                               answer in JSON, also when it failed
   mochi-tiles commands                     list every command
       --json
+  mochi-tiles state                        say what is on each workspace
+      --json
+  mochi-tiles watch                        the same as a line of JSON, now and after each change
   mochi-tiles check [file]                 say what is wrong with the settings
   mochi-tiles restore                      the same, also when it crashed or hangs
   mochi-tiles render                       draw every layout as PNG files, with sample windows
@@ -47,6 +50,10 @@ pub enum Role {
     Commands {
         json: bool,
     },
+    State {
+        json: bool,
+    },
+    Watch,
     Render(Render),
     Check {
         config: Option<PathBuf>,
@@ -95,6 +102,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
         "why" => Role::Why { program: None, config: None },
         "run" => Role::Run { command: String::new(), json: false },
         "commands" => Role::Commands { json: false },
+        "state" => Role::State { json: false },
+        "watch" => Role::Watch,
         "render" => Role::Render(Render { light: false, scale: 1.0, out: r"target\render".into() }),
         "check" => Role::Check { config: None },
         "restore" => Role::Restore { state: None },
@@ -119,7 +128,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
             (Role::Why { program: program @ None, .. }, name) if !name.starts_with("--") => {
                 *program = Some(name.into())
             }
-            (Role::Run { json, .. } | Role::Commands { json }, "--json") => *json = true,
+            (Role::Run { json, .. } | Role::Commands { json } | Role::State { json }, "--json") => *json = true,
             (Role::Run { command, .. }, word) if !word.starts_with("--") => {
                 *command = format!("{command} {word}").trim_start().into();
             }
@@ -176,6 +185,7 @@ mod tests {
         assert_eq!((read("why notepad"), read("why a b").is_err()), (Ok(why), true));
         let run = Role::Run { command: "window.focus left".into(), json: true };
         assert_eq!((read("run window.focus left --json"), read("run --json").is_err()), (Ok(run), true));
+        assert_eq!((read("state --json"), read("watch --json").is_err()), (Ok(Role::State { json: true }), true));
         assert_eq!(read("restore"), Ok(Role::Restore { state: None }));
         assert_eq!(read("crash-test --runs 8"), Ok(Role::CrashTest { runs: 8 }));
         let keeper = Role::Keeper { watch: 42, state: "a.state".into() };

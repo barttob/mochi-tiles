@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mochi_core::geometry::Rect;
+use mochi_core::json::Json;
 use mochi_core::poke::{self, Answer, Fields};
 use mochi_core::snap::Dir;
 use mochi_glaze::Palette;
@@ -25,6 +26,7 @@ use tiles_core::Id;
 use tiles_core::arrangement::{self, Kept};
 use tiles_core::command::{Command, Request};
 use tiles_core::config::{Config, Treat, is_news};
+use tiles_core::status;
 use tiles_core::tree::Axis;
 use tiles_core::why::Reason;
 use tiles_core::world::{Screen, World};
@@ -38,6 +40,7 @@ use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Colour, Front, Hide, Mover, MoverNews, Place, Wanted};
 use crate::shortcuts::{HELD, Shortcuts};
+use crate::watch::Watcher;
 use crate::why::{self, Known};
 use crate::{found, settings, way_back};
 
@@ -161,6 +164,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         kept,
         memory,
         asked,
+        watchers: Vec::new(),
         shortcuts,
         borders: None,
         look,
@@ -346,6 +350,8 @@ struct Run {
     kept: HashMap<Id, Kept>,
     memory: Memory,
     asked: Receiver<(Request, Answer)>,
+    /// The processes that are told of each change.
+    watchers: Vec<Watcher>,
     shortcuts: Shortcuts,
     /// None until the look is read, a moment after the start.
     borders: Option<Borders>,
@@ -676,6 +682,11 @@ impl Run {
             for (ask, answer) in asked {
                 answer.send(match ask {
                     Request::Why => Ok(self.why()),
+                    Request::State => Ok(self.status()),
+                    Request::Watch(pid) => Watcher::new(pid).map(|watcher| {
+                        self.watchers.push(watcher);
+                        vec![("pid".into(), Json::Number(std::process::id().to_string()))]
+                    }),
                     Request::Bring(id) => self.bring(id).map(|()| Fields::new()),
                     Request::Run(command) => self.run_for_another(&command).map(|()| Fields::new()),
                 });
@@ -699,6 +710,10 @@ impl Run {
         self.arrange();
         if !self.changing {
             self.memory.note(self.arrangement());
+        }
+        if !self.watchers.is_empty() {
+            let line = poke::reply_json(&Ok(self.status())).to_string();
+            self.watchers.retain_mut(|watcher| watcher.note(&line));
         }
         // Noted while this thread was busy, when no message gets through.
         if !self.heard.changed.borrow().is_empty() {
@@ -816,6 +831,17 @@ impl Run {
         }
         // Those that were left alone may be ours now.
         self.look_at_all();
+    }
+
+    /// What is on each workspace of the virtual desktop shown.
+    fn status(&self) -> Fields {
+        let front = toplevel::foreground().map(|front| toplevel::root_owner(front).raw());
+        let focused = if self.turned || self.turning { self.world.focused() } else { front };
+        let program = |id| {
+            let identity = tasks::identity(WindowId::from_raw(id));
+            found::name(&identity.map(|identity| identity.exe).unwrap_or_default())
+        };
+        status::status(&self.world, focused.filter(|id| self.world.in_sight(*id)), self.paused, program)
     }
 
     fn why(&self) -> Fields {

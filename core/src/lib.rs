@@ -5,6 +5,7 @@ pub mod arrangement;
 pub mod command;
 pub mod config;
 pub mod layout;
+pub mod status;
 pub mod tree;
 pub mod way_back;
 pub mod why;

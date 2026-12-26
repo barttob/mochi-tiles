@@ -83,6 +83,32 @@ In Mochi's Pop, `tiles layout.next` with this in `mochi.toml` (with the full pat
 tiles = "mochi-tiles run {args}"
 ```
 
+### What is there
+
+`mochi-tiles state` says what is on each workspace, and `mochi-tiles state --json` says it for scripts. `mochi-tiles watch` prints the same JSON on one
+line, now and after each change, until Mochi Tiles ends.
+
+```powershell
+mochi-tiles watch | ForEach-Object {
+    $now = $_ | ConvertFrom-Json
+    ($now.workspaces | Where-Object in_use).name
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `paused` | whether `tiles.pause` is on |
+| `focused` | the id of the window with the keyboard; `null` when that is none of these |
+| `workspaces` | those of the virtual desktop shown: numbers first, then names |
+
+| Of a workspace | |
+| --- | --- |
+| `name`, `layout` | |
+| `screen` | its number, as `screen` in `[workspace.<name>]` |
+| `shown`, `in_use` | each screen shows one, and one of those is in use |
+| `urgent` | one of its windows asks for attention |
+| `windows` | the one used last first, minimised ones at the end; each with `id`, `program`, `floating`, `fullscreen`, `minimised` and `urgent` |
+
 ## [layout]
 
 | Option | Default | Values |

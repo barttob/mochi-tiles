@@ -16,6 +16,7 @@ mod resident;
 mod settings;
 mod shortcuts;
 mod view;
+mod watch;
 mod way_back;
 mod why;
 
@@ -38,6 +39,8 @@ fn main() -> ExitCode {
         Role::Why { program, config } => why::run(program.as_deref(), || settings::read(config)),
         // Its failures may have to be JSON too.
         Role::Run { command, json } => return ask::run(&command, json),
+        Role::State { json } => return ask::state(json),
+        Role::Watch => watch::run(),
         Role::Commands { json } => {
             ask::list(json);
             Ok(())

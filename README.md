@@ -39,7 +39,7 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt+Shift+E | put every window back and quit |
 
 [docs/config.md](docs/config.md#mod-and-keys) says how to change them. Scripts and Mochi's Pop can do the same with `mochi-tiles run workspace.show 2`;
-`mochi-tiles commands` lists what there is.
+`mochi-tiles commands` lists what there is, and `mochi-tiles state` says what is on each workspace.
 
 | Layout | What it does |
 | --- | --- |

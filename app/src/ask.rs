@@ -1,4 +1,4 @@
-//! The run and commands roles, and how a second Mochi Tiles asks the one that runs.
+//! The run, state and commands roles, and how a second Mochi Tiles asks the one that runs.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -7,12 +7,13 @@ use mochi_core::json::Json;
 use mochi_core::poke::{self, Fields, Reply};
 use mochi_windows::{pipe, tiles};
 use tiles_core::command::{Command, Request};
+use tiles_core::status;
 
 use crate::resident;
 
 /// How long to wait: longer than the one that runs does for itself, so that its reason arrives.
 const ANSWER: Duration = Duration::from_secs(3);
-const NOT_RUNNING: &str = "Mochi Tiles does not run; `mochi-tiles start` starts it";
+pub const NOT_RUNNING: &str = "Mochi Tiles does not run; `mochi-tiles start` starts it";
 
 /// Asks the Mochi Tiles that runs. None when none does.
 pub fn ask(request: &Request) -> Option<Reply> {
@@ -35,9 +36,19 @@ pub fn run(command: &str, json: bool) -> ExitCode {
         },
         request => ask(&request).unwrap_or_else(|| Err(NOT_RUNNING.into())),
     });
-    match &reply {
-        _ if json => println!("{}", poke::reply_json(&reply)),
-        Ok(_) => println!("ok"),
+    say(&reply, json, |_| "ok".into())
+}
+
+/// Says what is on each workspace.
+pub fn state(json: bool) -> ExitCode {
+    say(&ask(&Request::State).unwrap_or_else(|| Err(NOT_RUNNING.into())), json, status::plain)
+}
+
+/// Prints an answer and has the exit code say whether it is a good one.
+fn say(reply: &Reply, json: bool, plain: impl Fn(&Fields) -> String) -> ExitCode {
+    match reply {
+        _ if json => println!("{}", poke::reply_json(reply)),
+        Ok(fields) => println!("{}", plain(fields)),
         Err(error) => eprintln!("mochi-tiles: {error}"),
     }
     if reply.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
