@@ -131,7 +131,8 @@ fn facts(known: &Known, window: WindowId) -> Facts {
         return Facts::Minimised;
     }
     if world.is_out_of_view(id) {
-        return Facts::Scrolled;
+        let group = world.group_of(id).unwrap_or_default();
+        return if group.iter().any(|other| world.in_sight(*other)) { Facts::BehindTab } else { Facts::Scrolled };
     }
     if let Some(workspace) = world.workspace_of(id).filter(|_| !world.in_sight(id)) {
         return Facts::Hidden(workspace.name.clone());

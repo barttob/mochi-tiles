@@ -18,6 +18,8 @@ pub struct Room<'a> {
     pub area: Rect,
     /// What a window gets that is the only one to be seen, when that is more.
     pub alone: Option<Rect>,
+    /// The height of the tabs above a group, with the space under them.
+    pub tabs: i32,
     /// Between windows.
     pub gap: i32,
     /// No tile gets smaller than this while there is room, whatever its window would take.
@@ -127,6 +129,13 @@ impl Strip {
     pub(crate) fn set_width(&mut self, id: Id, width: f32) {
         self.widths.retain(|(other, _)| *other != id);
         self.widths.push((id, width));
+    }
+
+    /// Has `new` be as wide as `old` was, whose place it takes.
+    pub(crate) fn replace(&mut self, old: Id, new: Id) {
+        if let Some((id, _)) = self.widths.iter_mut().find(|(id, _)| *id == old) {
+            *id = new;
+        }
     }
 
     /// Goes no further than it has to for `at` to be in view.
@@ -441,7 +450,7 @@ mod tests {
     const AREA: Rect = Rect::new(-1920, 40, 1920, 1000);
 
     fn room(gap: i32, smallest: &Smallest) -> Room<'_> {
-        Room { area: AREA, alone: None, gap, floor: (0, 0), smallest }
+        Room { area: AREA, alone: None, tabs: 0, gap, floor: (0, 0), smallest }
     }
 
     fn of(share: f32) -> Master {

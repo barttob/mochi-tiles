@@ -21,7 +21,7 @@ Read on 2026-12-25.
 | Workspaces by number or name, made when gone to, gone when left empty | the same | 2 |
 | A workspace belongs to a screen; going to one shown elsewhere moves the focus there | the same | 2 |
 | Special workspace: a scratchpad that drops in over the others | `workspace.toggle notes` | 4 |
-| Groups: several windows in one tile, with tabs | tabs drawn in Mochi's look | 6 |
+| Groups: several windows in one tile, with tabs | done, with tabs drawn in Mochi's look | 6 |
 | Submaps: another set of shortcuts until Escape | modes, shown in an overlay; the other shortcuts stay | 3 |
 | Window rules: float, workspace, size, centred, without focus, pinned | `[[rule]]`, growing | 1 to 4 |
 | Workspace rules: gaps, layout, screen | `[workspace.<name>]` | 2 |

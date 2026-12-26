@@ -41,6 +41,50 @@ pub fn screen(screen: Rect, tiles: &[Tile], width: f32, theme: &Theme) -> (Vec<D
     (ops, height)
 }
 
+/// The tab of a group in a picture: its title, and whether its program asks for attention.
+pub type Tab = (String, bool);
+
+/// The tabs of a group, `width` by `height` DIPs, with the `shown` one lit and the one under the pointer a little.
+pub fn tabs(
+    tabs: &[Tab],
+    shown: usize,
+    under: Option<usize>,
+    (width, height): (f32, f32),
+    theme: &Theme,
+) -> Vec<DrawOp> {
+    const EDGE: f32 = 3.0;
+    const PAD: f32 = 10.0;
+    const DOT: f32 = 6.0;
+    let p = &theme.palette;
+    let bounds = RectF::new(0.0, 0.0, width, height);
+    let mut ops = DrawOp::wash(bounds, tab_radius(theme, height), theme);
+    let each = width / tabs.len().max(1) as f32;
+    for (at, (title, asks)) in tabs.iter().enumerate() {
+        let rect = RectF::new(at as f32 * each, 0.0, each, height).inset(EDGE);
+        let radius = (tab_radius(theme, height) - EDGE).max(0.0);
+        let fill = match under {
+            _ if at == shown => Some(p.accent.with_alpha(40)),
+            Some(under) if under == at => Some(p.raised.with_alpha(17)),
+            _ => None,
+        };
+        ops.extend(fill.map(|colour| DrawOp::Fill { rect, radius, colour }));
+        let mut text = RectF::new(rect.x + PAD, rect.y, (rect.w - 2.0 * PAD).max(0.0), rect.h);
+        if *asks {
+            let dot = RectF::new(text.x, rect.y + (rect.h - DOT) / 2.0, DOT, DOT);
+            ops.push(DrawOp::Fill { rect: dot, radius: DOT / 2.0, colour: p.accent });
+            text = RectF::new(text.x + DOT + 6.0, text.y, (text.w - DOT - 6.0).max(0.0), text.h);
+        }
+        let colour = if at == shown { p.text } else { p.text_muted };
+        let font = Font { family: theme.font.clone(), size: theme.text_size(TextSize::Body), bold: at == shown };
+        ops.push(DrawOp::Text { rect: text, text: title.clone(), font, colour, centre: true });
+    }
+    ops
+}
+
+pub fn tab_radius(theme: &Theme, height: f32) -> f32 {
+    (theme.radius * 0.8).min(height / 2.0)
+}
+
 /// The keys that fit; a mode with more has them in its settings.
 const KEYS: usize = 12;
 

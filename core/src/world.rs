@@ -15,6 +15,9 @@ use crate::workspace::Workspace;
 /// No tile gets smaller than this while there is room, DIPs: what is in it could hardly be used.
 const FLOOR: (f32, f32) = (320.0, 200.0);
 /// How much of the screen stays free on each side of a scratchpad.
+/// The height of the tabs above a group, and what is free under them, DIPs.
+const TABS: f32 = 28.0;
+const UNDER_TABS: f32 = 4.0;
 const AROUND: f32 = 0.1;
 
 /// A screen as Windows describes it.
@@ -44,6 +47,7 @@ impl Screen {
             area: Rect::new(x + across, y + down, width - 2 * across, height - 2 * down),
             // A scratchpad is smaller than the screen, and lies on others.
             alone: (!gaps.alone && !of.scratch).then_some(self.work),
+            tabs: self.pixels(TABS + UNDER_TABS),
             gap: self.pixels(gaps.inner),
             floor: (self.pixels(FLOOR.0), self.pixels(FLOOR.1)),
             smallest,
@@ -96,6 +100,17 @@ impl Desk {
             self.hidden.push(old);
         }
     }
+}
+
+/// The tabs of a group that can be seen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tabs {
+    /// Above the window shown, pixels.
+    pub place: Rect,
+    /// Its screen's.
+    pub scale: f32,
+    pub windows: Vec<Id>,
+    pub shown: Id,
 }
 
 /// Where a workspace is.
@@ -498,6 +513,63 @@ impl World {
         out
     }
 
+    /// The tabs of every group in sight. None are where a window has the whole screen.
+    pub fn tabs(&self) -> Vec<Tabs> {
+        let shown = self.desks.iter().flat_map(|desk| desk.in_sight().map(move |workspace| (&desk.screen, workspace)));
+        let shown = shown.filter(|(_, workspace)| !workspace.groups.is_empty() && workspace.fullscreen().is_none());
+        let of = |(screen, workspace): (&Screen, &Workspace)| {
+            let room = screen.room(workspace, gaps_of(&self.own, &self.gaps, &workspace.name), &self.smallest);
+            let tabs = |(id, tile): (Id, Rect)| {
+                let place = Rect { height: screen.pixels(TABS).min(tile.height), ..tile };
+                let windows = workspace.group_of(id)?.to_vec();
+                Some(Tabs { place, scale: screen.scale, windows, shown: id })
+            };
+            workspace.tiles(&room).into_iter().filter_map(tabs).collect::<Vec<_>>()
+        };
+        shown.flat_map(of).collect()
+    }
+
+    /// The windows that share a tile with this one, itself among them.
+    pub fn group_of(&self, id: Id) -> Option<&[Id]> {
+        self.workspace_of(id)?.group_of(id)
+    }
+
+    /// Makes the window in use a group, or gives those of its group tiles of their own. One without room floats.
+    pub fn toggle_group(&mut self) -> bool {
+        let Some(own) = self.focused().filter(|id| !self.is_floating(*id)) else { return false };
+        let at = self.shown(self.current);
+        let place = self.places().into_iter().find(|(id, _)| *id == own).map(|(_, place)| place).unwrap_or_default();
+        for id in self.here().0.toggle_group() {
+            self.find_room(at, id, place);
+        }
+        self.here().0.focus(own);
+        true
+    }
+
+    /// Has the window in use share the tile that way. False when there is none.
+    pub fn join(&mut self, dir: Dir) -> bool {
+        let Some(own) = self.focused().filter(|id| !self.is_floating(*id)) else { return false };
+        let (here, room) = self.here();
+        let Some(other) = here.toward(dir, &room) else { return false };
+        here.join(own, other);
+        true
+    }
+
+    /// Has the window in use leave its group for a tile of its own, or float when there is no room. False when it is in none.
+    pub fn leave_group(&mut self) -> bool {
+        let Some(own) = self.focused() else { return false };
+        let place = self.places().into_iter().find(|(id, _)| *id == own).map(|(_, place)| place).unwrap_or_default();
+        let left = self.here().0.leave_group(own);
+        if left {
+            self.find_room(self.shown(self.current), own, place);
+        }
+        left
+    }
+
+    pub fn next_tab(&mut self, forward: bool) -> bool {
+        self.here().0.next_tab(forward)
+    }
+
     /// The tiled windows in sight that have neither gaps nor a border, since nothing beside them has to be told apart.
     pub fn bare(&self) -> Vec<Id> {
         let of = |(screen, workspace): (&Screen, &Workspace)| {
@@ -657,7 +729,7 @@ impl World {
             }
             return !has_room;
         }
-        let known = self.in_sight(id);
+        let (known, was_here) = (self.in_sight(id), self.current);
         if let Some(name) = self.workspace_of(id).map(|workspace| workspace.name.clone()) {
             self.bring(&name);
         } else {
@@ -666,9 +738,15 @@ impl World {
             self.uncover_others();
         }
         let place = self.placed(id, self.shown(self.current), place, how);
+        // What opens while a group is in use joins it.
+        let group = self.focused().filter(|id| was_here == self.current && self.group_of(*id).is_some());
         self.here().0.open(id, floats.then_some(place));
-        if gets_tile {
-            self.put_next(id, self.shown(self.current));
+        if gets_tile
+            && !self.put_next(id, self.shown(self.current))
+            && let Some(group) = group
+            && !floats
+        {
+            self.here().0.join(id, group);
         }
         let has_room = known || self.find_room(self.shown(self.current), id, place);
         self.note_pinned(id, how.pinned);
@@ -678,14 +756,18 @@ impl World {
         !has_room
     }
 
-    /// Puts a window that has just opened where the user chose, if that is on its workspace. The choice is for one window.
-    fn put_next(&mut self, id: Id, at: Spot) {
-        let Some((tile, side)) = self.next.filter(|(tile, _)| self.spot_of(*tile) == Some(at)) else { return };
+    /// Puts a window that has just opened where the user chose, if that is on its workspace. The choice is for one window. False without
+    /// one.
+    fn put_next(&mut self, id: Id, at: Spot) -> bool {
+        let next = self.next.filter(|(tile, _)| self.spot_of(*tile) == Some(at));
+        let Some((tile, side)) = next else { return false };
         let (workspace, room) = self.space(at);
         if workspace.floats(id).is_none() {
             workspace.put_at(id, tile, side, &room);
             self.next = None;
+            return true;
         }
+        false
     }
 
     /// Chooses the side of the tile used last where the next window opens. The same side again takes it back, and without one it is
@@ -819,6 +901,10 @@ impl World {
     /// Has a tiled window that does not fit go where there is room for it, or float at `place`. False when there was none.
     fn find_room(&mut self, at: Spot, id: Id, place: Rect) -> bool {
         let (workspace, room) = self.space(at);
+        // The tile of a group may be too small for one of them.
+        if workspace.floats(id).is_none() && !workspace.fits(&room) {
+            workspace.leave_group(id);
+        }
         // Only the dwindle layout has more than one place for it.
         if workspace.floats(id).is_none() && !workspace.fits(&room) && !workspace.find_room(id, &room) {
             workspace.float(id, place);
@@ -1342,6 +1428,34 @@ mod tests {
     }
 
     #[test]
+    fn what_opens_while_a_group_is_in_use_joins_it() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::default(), false);
+        assert!(w.tabs().is_empty() && w.toggle_group());
+        w.open(3, "A", Rect::default(), false);
+        w.open(4, "A", Rect::new(100, 100, 400, 300), true);
+        let tabs = w.tabs().remove(0);
+        assert_eq!((tabs.windows, tabs.shown, w.is_floating(4)), (vec![2, 3], 3, true));
+        assert_eq!((tabs.place.height, at(&w, 3).y), (28, tabs.place.y + 32));
+        w.open(5, "A", Rect::default(), false);
+        assert_eq!(w.group_of(5), None, "a floating window was in use");
+        assert!(w.show_window(2) && w.focused() == Some(2) && !w.in_sight(3), "the taskbar goes to its tab");
+        w.toggle_fullscreen();
+        assert!(w.tabs().is_empty());
+        w.toggle_fullscreen();
+        w.open(6, "B", Rect::default(), false);
+        assert_eq!(w.group_of(6), None, "it opened on another screen");
+        w.focus(2);
+        w.set_smallest(7, (3000, 100));
+        w.open(7, "A", Rect::new(0, 0, 3000, 100), false);
+        assert_eq!((w.group_of(7), w.group_of(2)), (None, Some(&[2, 3][..])), "too large for it");
+        w.close(7);
+        w.focus(2);
+        assert!(w.send_to("mail") && w.group_of(3).is_none() && w.in_sight(3), "it goes alone");
+    }
+
+    #[test]
     fn a_place_without_room_cannot_be_chosen() {
         let mut w = World::new(vec![screen("A", 0, 0, 1000, 400, 1.0)], &Config::default()).unwrap();
         w.open(1, "A", Rect::default(), false);
@@ -1466,6 +1580,16 @@ mod tests {
             w.own.keys().all(|name| !is_kept(&w.own, name.get_ref()) || names.contains(name.get_ref().as_str())),
             "{told}"
         );
+        for workspace in w.workspaces() {
+            let mut all: Vec<Id> = workspace.groups.concat();
+            assert!(all.iter().all(|id| workspace.recent().contains(id) && workspace.floats(*id).is_none()), "{told}");
+            let one = |group: &Vec<Id>| group.iter().filter(|id| workspace.tiled.contains(**id)).count() == 1;
+            assert!(workspace.groups.iter().all(one), "one of each has the tile: {told}");
+            all.sort_unstable();
+            let count = all.len();
+            all.dedup();
+            assert_eq!(all.len(), count, "each is in one group: {told}");
+        }
         assert!(w.current < w.desks.len());
         let here = &w.current().workspace;
         assert!(w.focused().map_or(here.recent().is_empty(), |id| seen.contains(&id)), "{told}");
@@ -1505,7 +1629,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(42);
+                let what = random.below(47);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -1616,6 +1740,10 @@ mod tests {
                         w.set_layout(Layout::Scrolling);
                         w.change_columns(random.below(3) > 0);
                     }
+                    42 | 43 => drop(w.toggle_group()),
+                    44 => drop(w.join(dir)),
+                    45 => drop(w.leave_group()),
+                    46 => drop(w.next_tab(random.below(2) == 0)),
                     41 => {
                         let side = (random.below(2) == 0).then_some(dir);
                         assert!(w.choose_next(side) || w.next.is_none(), "{told}");

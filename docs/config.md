@@ -52,6 +52,11 @@ command is taken from the default that had it. Several for one command have comm
 | `workspace.next`, `workspace.previous` | Mod+Period, Mod+Comma | goes round the workspaces of the screen in use |
 | `workspace.last` | Mod+Backtick | the one in use before |
 | `workspace.move left` (`down`, `up`, `right`) | none | the whole workspace goes to the screen that way |
+| `group.toggle` | Mod+G | the window is a group: what opens while it is in use shares its tile, with tabs above. Again, and each window has a tile of its own |
+| `group.next`, `group.previous` | Mod+N, Mod+Shift+N | the next tab, or the one before |
+| `group.join left` (`down`, `up`, `right`) | none | the window shares the tile that way; `mode.start group` has keys for it |
+| `group.leave` | none | the window gets a tile of its own |
+| `mode.start group` | Mod+Shift+G | then an arrow or H, J, K, L joins the tile that way, and Space leaves the group |
 | `mode.start resize` (or another mode) | Mod+R | its keys count, below; again, and it ends |
 | `mode.end` | none | ends the mode, as Escape does |
 | `tiles.pause` | Mod+Shift+P | moves nothing and frees every other shortcut but the next, for a game or a program that needs them; again, and every window goes to its place |
@@ -78,7 +83,7 @@ A shortcut that another program has does nothing here, and the others work. Moch
 
 Keys that count only while the mode lasts, and need no modifier. The other shortcuts go on working. A pill at the bottom of the screen shows that it is on.
 
-`resize` is there already: Mod+R, then the arrows or H, J, K and L. A line in `keys` changes the keys of that command, as in `[keys]`. For a mode of your own:
+`resize` is there already: Mod+R, then the arrows or H, J, K and L. So is `group`: Mod+Shift+G, then the same keys to share the tile that way, or Space to leave it. A line in `keys` changes the keys of that command, as in `[keys]`. For a mode of your own:
 
 ```toml
 [keys]
@@ -140,7 +145,7 @@ mochi-tiles watch | ForEach-Object {
 | `shown`, `in_use` | each screen shows one, and one of those is in use |
 | `scratchpad` | it drops in over others |
 | `urgent` | one of its windows asks for attention |
-| `windows` | the one used last first, minimised ones at the end; each with `id`, `program`, `floating`, `fullscreen`, `minimised`, `scrolled` (in a column out of view), `pinned` and `urgent` |
+| `windows` | the one used last first, minimised ones at the end; each with `id`, `program`, `floating`, `fullscreen`, `minimised`, `scrolled` (in a column out of view, or behind another tab), `group` (the same number for all of one, else `null`), `pinned` and `urgent` |
 
 ## [layout]
 
@@ -184,7 +189,7 @@ side = "top"
 | `focus` | `false` | `true`: the window that the pointer comes to gets the keyboard, without a click |
 | `follow` | `false` | `true`: the pointer goes along when a shortcut goes to another window, workspace or screen |
 
-Let go of a tile in the middle of another one and they change places; near one of its sides, and it gets that half. On another screen it is
+Let go of a tile in the middle of another one and they change places; near one of its sides, and it gets that half; on the tabs of a group, and it joins that. On another screen it is
 tiled there. The place it would get lights up. Dragging a tile by its title does the same, and dragging an edge between two tiles resizes both, whatever `drag`
 is. Resizing moves the edges nearest to the pointer.
 

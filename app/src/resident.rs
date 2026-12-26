@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::PoisonError;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -46,7 +46,7 @@ use crate::drag::{Drag, Hold};
 use crate::found::{Before, compare, examine, owner, screens};
 use crate::memory::Memory;
 use crate::mover::{Front, Hide, Mover, MoverNews, Place, Wanted};
-use crate::overlay::Overlay;
+use crate::overlay::{Bar as TabsBar, Overlay, Press};
 use crate::shortcuts::{HELD, MODE, Shortcuts};
 use crate::watch::Watcher;
 use crate::why::{self, Known};
@@ -158,6 +158,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     // Whoever looks at a window goes on doing so, also when its workspace was not the one shown.
     heard.activated.set(toplevel::foreground().map(|front| toplevel::root_owner(front).raw()));
     let strays = HashMap::new();
+    let (press, presses) = mpsc::channel();
     let (settled, heard_too) = (HashMap::new(), heard.clone());
     let shortcuts = Shortcuts::register(window, config.shortcuts());
     let (tell, looks) = mpsc::channel();
@@ -195,6 +196,9 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         hold: None,
         landing: None,
         chosen: false,
+        tabs: None,
+        press,
+        presses,
         look,
         looks,
         turned: false,
@@ -310,6 +314,8 @@ struct Heard {
     urgent: RefCell<Vec<Id>>,
     /// The world's windows in sight.
     known: RefCell<HashSet<Id>>,
+    /// Windows whose titles are on tabs.
+    tabbed: RefCell<HashSet<Id>>,
     /// Windows looked at with a title, whose later titles change nothing.
     named: RefCell<HashSet<Id>>,
 }
@@ -346,6 +352,7 @@ impl Heard {
                         window.waker().wake();
                     }
                 }
+                WatchNews::Redrawn(id) if heard.tabbed.borrow().contains(&id.raw()) => window.waker().wake(),
                 WatchNews::Redrawn(_) => {}
             }
         });
@@ -433,6 +440,11 @@ struct Run {
     hold: Option<Hold>,
     /// Shows where a tile would land, and what it shows; None while none is moved.
     landing: Option<(Overlay, Option<Rect>)>,
+    /// The tabs of groups, the theme they are drawn in, and what they showed last with the window in front.
+    tabs: Option<(Overlay, Theme, Vec<TabsBar>, Option<Id>)>,
+    /// What is pressed on them.
+    press: Sender<Press>,
+    presses: Receiver<Press>,
     /// A place for the next window was just chosen.
     chosen: bool,
     look: LookWatch,
@@ -753,6 +765,28 @@ impl Run {
                     return Err("it shares no room with another window that way".into());
                 }
             }
+            Command::Group => {
+                if !self.world.toggle_group() {
+                    return Err("a window that floats cannot be in a group".into());
+                }
+            }
+            Command::Join(dir) => {
+                if !self.world.join(*dir) {
+                    return Err("there is no tile that way to share".into());
+                }
+            }
+            Command::LeaveGroup => {
+                if !self.world.leave_group() {
+                    return Err("the window shares its tile with no other".into());
+                }
+            }
+            Command::NextTab(forward) => {
+                if !self.world.next_tab(*forward) {
+                    return Err("the window shares its tile with no other".into());
+                }
+                // Once it can be seen.
+                self.turned = true;
+            }
             Command::Float => floats_on = !self.world.toggle_floating(),
             Command::Pin => self.world.toggle_pinned(),
             Command::Fullscreen => self.world.toggle_fullscreen(),
@@ -1029,6 +1063,47 @@ impl Run {
         }
     }
 
+    /// Shows the tabs of the groups in sight. Without any there is no process that draws them.
+    fn show_tabs(&mut self, window: Window) {
+        let mut bars = if self.paused { Vec::new() } else { self.world.tabs() };
+        let dragged = self.drag.as_ref().map(|drag| drag.id).or(self.heard.held.get());
+        // What is dragged is not under its tabs.
+        bars.retain(|bar| dragged != Some(bar.shown));
+        *self.heard.tabbed.borrow_mut() = bars.iter().flat_map(|bar| bar.windows.iter().copied()).collect();
+        if bars.is_empty() {
+            self.tabs = None;
+            return;
+        }
+        let tab = |id: Id| (id, (AppWindow::of(WindowId::from_raw(id)).title, self.world.is_urgent(id)));
+        let bar = |bar: tiles_core::world::Tabs| TabsBar {
+            place: bar.place,
+            scale: bar.scale,
+            shown: bar.shown,
+            tabs: bar.windows.into_iter().map(tab).collect(),
+        };
+        let bars: Vec<TabsBar> = bars.into_iter().map(bar).collect();
+        let theme = self.theme.clone().unwrap_or_else(mochi_look::quick);
+        // One that comes to the front leaves its tabs where they were, so they are told of that too.
+        let front = toplevel::foreground().map(WindowId::raw);
+        match &mut self.tabs {
+            Some((_, old, shown, before)) if *old == theme && *shown == bars && *before == front => {}
+            Some((overlay, old, shown, before)) if *old == theme => {
+                overlay.bars(&bars);
+                (*shown, *before) = (bars, front);
+            }
+            tabs => {
+                let (press, waker) = (self.press.clone(), window.waker());
+                let pressed = move |what| {
+                    let _ = press.send(what);
+                    waker.wake();
+                };
+                let overlay = Overlay::tabs(&theme, pressed);
+                overlay.bars(&bars);
+                *tabs = Some((overlay, theme, bars, front));
+            }
+        }
+    }
+
     /// Takes in all that was heard, and arranges the windows once for it.
     fn catch_up(&mut self, window: Window) {
         self.follow_desktop();
@@ -1081,6 +1156,16 @@ impl Run {
                 });
             }
         }
+        for press in self.presses.try_iter().collect::<Vec<_>>() {
+            match press {
+                Press::Tab(id) => drop(self.bring(id)),
+                Press::Turn(id, forward) if self.world.in_sight(id) => {
+                    self.world.focus(id);
+                    self.turned |= self.world.next_tab(forward);
+                }
+                Press::Turn(..) => {}
+            }
+        }
         self.keep_quiet();
         // Its program, or something else that finds hidden windows, brought it to the front.
         if let Some(id) = self.heard.activated.take()
@@ -1102,6 +1187,7 @@ impl Run {
         }
         // One may have been chosen, or have its window now.
         self.show_landing();
+        self.show_tabs(window);
         if std::mem::take(&mut self.chosen) {
             window.set_timer(CHOSEN, CHOSEN_MS);
         }

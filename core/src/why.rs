@@ -43,6 +43,8 @@ pub enum Facts {
     Hidden(String),
     /// In a column of the scrolling layout that is out of view.
     Scrolled,
+    /// In a group, behind another tab.
+    BehindTab,
     Minimised,
     /// A rule says to leave it alone.
     Ignored(Reason),
@@ -75,6 +77,7 @@ impl Facts {
             Self::Fullscreen => one("has the whole screen, by window.fullscreen or its own button"),
             Self::Hidden(name) => vec![format!("on workspace {name}, which is not shown")],
             Self::Scrolled => one("tiled (scrolling), in a column that is out of view"),
+            Self::BehindTab => one("tiled, in a group and behind another tab; group.next goes there"),
             Self::Minimised => one("minimised; it is taken care of when it comes back"),
             Self::Ignored(reason) => vec![format!("left alone{}", because(*reason, ","))],
             Self::CoversScreen => one("left alone while it covers a whole screen, as videos and games do"),

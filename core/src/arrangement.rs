@@ -118,6 +118,10 @@ fn write_workspace(world: &World, workspace: &Workspace, text: &mut String) {
         write_node(root, text);
         text.push('\n');
     }
+    for group in &workspace.groups {
+        let ids: Vec<String> = group.iter().map(Id::to_string).collect();
+        let _ = writeln!(text, "group {}", ids.join(" "));
+    }
     if workspace.strip.start > 0 {
         let _ = writeln!(text, "scrolled {}", workspace.strip.start);
     }
@@ -300,6 +304,7 @@ fn begin(world: &mut World, mut words: SplitWhitespace) -> Option<Workspace> {
 fn fill(workspace: &mut Workspace, what: &str, words: &mut SplitWhitespace) -> Option<()> {
     match what {
         "tiles" => workspace.tiled = Tree { root: Some(node(words, 0)?) },
+        "group" => workspace.groups.push(words.map(|word| word.parse().ok()).collect::<Option<_>>()?),
         "scrolled" => workspace.strip.start = number(words)?,
         "wide" => workspace.strip.set_width(number(words)?, number(words)?),
         "floats" => workspace.floating.push((number(words)?, rect(words)?)),
@@ -341,7 +346,13 @@ fn is_sound(world: &World) -> bool {
         })
         && world.workspaces().all(|workspace| {
             let mut placed = workspace.tiled.windows();
+            // One of each group has a tile, the others are behind it.
+            let shown = |group: &Vec<Id>| group.iter().filter(|id| placed.contains(id)).count() == 1;
+            let has_tiles = workspace.groups.iter().all(shown);
             placed.extend(workspace.floating.iter().map(|(id, _)| *id));
+            let behind: Vec<Id> =
+                workspace.groups.iter().flatten().copied().filter(|id| !placed.contains(id)).collect();
+            placed.extend(behind);
             let (mut placed, mut recent) = (placed, workspace.recent.clone());
             placed.sort_unstable();
             recent.sort_unstable();
@@ -351,6 +362,7 @@ fn is_sound(world: &World) -> bool {
                 && (1..=MASTERS).contains(&workspace.master.count)
                 && (1..=MASTERS).contains(&workspace.strip.columns)
                 && workspace.strip.widths.iter().all(|(_, width)| (0.001..=1000.0).contains(width))
+                && has_tiles
                 && placed == recent
                 && workspace.all().all(|id| ids.insert(id))
                 && workspace.fullscreen.is_none_or(|id| recent.binary_search(&id).is_ok())
@@ -359,6 +371,8 @@ fn is_sound(world: &World) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use mochi_core::snap::Dir;
+
     use super::*;
 
     fn screen(key: &str, x: i32, width: i32) -> Screen {
@@ -393,6 +407,7 @@ mod tests {
         }
         w.set_layout(Layout::Scrolling);
         assert!(w.change_columns(true) && w.grow(Axis::Across, 0.1) && w.is_out_of_view(10));
+        assert!(w.join(Dir::Left) && w.group_of(13) == Some(&[12, 13]));
         w.show("2");
         w
     }
@@ -483,6 +498,8 @@ mod tests {
             ("tile\n", "tile by-magic\n"),
             ("masters=2", "masters=0"),
             ("columns=3", "columns=10"),
+            ("group 12 13", "group 11 13"),
+            ("group 12 13", "group 13 13"),
             ("wide 13 ", "wide 13 -"),
             ("side=bottom", "side=under"),
         ] {

@@ -49,6 +49,9 @@ named `MochiTilesSetup.exe` installs with a double click.
 | Alt+R | resize with the arrows or H, J, K, L, until Escape |
 | Alt+V, Alt+F, Alt+Q | let it float, give it the whole screen, close it |
 | Alt+T, Alt+M | turn the split, next layout |
+| Alt+G | make the window a group: what opens next shares its tile, with tabs; again, and each has its own |
+| Alt+N, Alt+Shift+N | the next tab, the one before |
+| Alt+Shift+G | then an arrow: share the tile that way; Space: leave the group |
 | Alt+O | choose where the next window opens: the place lights up; again, the next side |
 | Alt+1 to 9 | go to that workspace; with Shift, take the window along |
 | Alt+Period, Alt+Comma, Alt+Backtick | next workspace, the one before it, the one used last |

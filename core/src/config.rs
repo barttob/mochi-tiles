@@ -69,13 +69,20 @@ struct ModeConfig {
     keys: Keys,
 }
 
-/// The mode that is there without settings, and its keys.
-const RESIZE: &str = "resize";
+/// The modes that are there without settings, and their keys.
+const MODES: [(&str, &[(&str, &str)]); 2] = [("resize", &RESIZE_KEYS), ("group", &GROUP_KEYS)];
 const RESIZE_KEYS: [(&str, &str); 4] = [
     ("window.grow left", "Left, H"),
     ("window.grow down", "Down, J"),
     ("window.grow up", "Up, K"),
     ("window.grow right", "Right, L"),
+];
+const GROUP_KEYS: [(&str, &str); 5] = [
+    ("group.join left", "Left, H"),
+    ("group.join down", "Down, J"),
+    ("group.join up", "Up, K"),
+    ("group.join right", "Right, L"),
+    ("group.leave", "Space"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -456,7 +463,7 @@ impl Config {
     /// The keys of a mode, without Escape, which ends every one. None when there is no such mode.
     pub fn mode(&self, name: &str) -> Option<Vec<(Hotkey, Command)>> {
         let own = self.modes.get(name).map(|mode| &mode.keys);
-        let defaults: &[_] = if name == RESIZE { &RESIZE_KEYS } else { &[] };
+        let defaults = MODES.iter().find(|(mode, _)| *mode == name).map_or(&[][..], |(_, keys)| *keys);
         (own.is_some() || !defaults.is_empty()).then(|| self.with_defaults(defaults, own.unwrap_or(&Keys::new()), true))
     }
 
@@ -585,14 +592,25 @@ pub const TEMPLATE: &str = "\
 # \"workspace.move down\" = \"\"
 # \"workspace.move up\" = \"\"
 # \"workspace.move right\" = \"\"
+# \"group.toggle\" = \"Mod+G\"             # a tile that several windows share, with tabs; what opens while it is in use joins it
+# \"group.next\" = \"Mod+N\"
+# \"group.previous\" = \"Mod+Shift+N\"
+# \"group.join left\" = \"\"              # shares the tile that way
+# \"group.join down\" = \"\"
+# \"group.join up\" = \"\"
+# \"group.join right\" = \"\"
+# \"group.leave\" = \"\"
+# \"mode.start group\" = \"Mod+Shift+G\"   # below
 # \"mode.start resize\" = \"Mod+R\"        # more keys until Escape, or until none was pressed for a while
 # \"mode.end\" = \"\"                       # as Escape does
 # \"tiles.pause\" = \"Mod+Shift+P\"          # moves nothing and frees the other shortcuts, until pressed again
 # \"tiles.quit\" = \"Mod+Shift+E\"           # puts every window back and ends, also while paused
 
-# Keys that count only while a mode lasts, here the one there is. A table for each: \"mode.start <name>\" starts it.
+# Keys that count only while a mode lasts, here the two there are. A table for each: \"mode.start <name>\" starts it.
 # [mode.resize]
 # keys = { \"window.grow left\" = \"Left, H\", \"window.grow down\" = \"Down, J\", \"window.grow up\" = \"Up, K\", \"window.grow right\" = \"Right, L\" }
+# [mode.group]
+# keys = { \"group.join left\" = \"Left, H\", \"group.join down\" = \"Down, J\", \"group.join up\" = \"Up, K\", \"group.join right\" = \"Right, L\", \"group.leave\" = \"Space\" }
 
 # [layout]
 # default = \"dwindle\"           # dwindle | master | monocle | scrolling
@@ -798,7 +816,7 @@ mod tests {
         };
         assert_eq!(sorted(&written), sorted(&Config::default()));
         let resize = |config: &Config| config.mode("resize").unwrap().len();
-        assert_eq!((written.modes.len(), resize(&written)), (1, resize(&Config::default())));
+        assert_eq!((written.modes.len(), resize(&written)), (2, resize(&Config::default())));
         let (is, default) = (&written, Config::default());
         assert_eq!((is.layout.default, is.rules.len(), is.workspaces.len()), (default.layout.default, 1, 1));
         assert_eq!(is.layout.master.get_ref(), default.layout.master.get_ref());

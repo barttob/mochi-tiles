@@ -133,7 +133,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 
 ## Phase 6: groups and motion
 
-- [ ] Groups: several windows in one tile, with tabs in Mochi's look
+- [x] Groups: several windows in one tile, with tabs in Mochi's look ([0035](docs/decisions/0035-groups.md))
+- [ ] The process that draws tabs takes less than 20 MB, or none is needed
 - [ ] Windows and workspaces move with Mochi's springs, if the experiments in `docs/windows.md` are good enough
 - [ ] A picture of all workspaces: a part of the shell's Spread, or here; decide with a record
 

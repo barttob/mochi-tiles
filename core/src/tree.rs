@@ -98,6 +98,13 @@ impl Tree {
         }
     }
 
+    /// Has `new`, which is not here, take the place of `old`.
+    pub fn replace(&mut self, old: Id, new: Id) {
+        if let Some(root) = self.root.as_mut() {
+            root.each(&mut |id| *id = if *id == old { new } else { *id });
+        }
+    }
+
     /// Where each window goes. All get their smallest size, if there is room for that.
     pub fn places(&self, room: &Room) -> Vec<(Id, Rect)> {
         let mut out = Vec::new();
@@ -359,7 +366,7 @@ mod tests {
     }
 
     fn room(smallest: &Smallest) -> Room<'_> {
-        Room { area: AREA, alone: None, gap: 10, floor: (0, 0), smallest }
+        Room { area: AREA, alone: None, tabs: 0, gap: 10, floor: (0, 0), smallest }
     }
 
     fn at(tree: &Tree, id: Id) -> Rect {

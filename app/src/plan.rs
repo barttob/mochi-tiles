@@ -39,7 +39,7 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
         for (window, tile) in windows.iter().zip(&tiles) {
             let to = match (tile, window.treat) {
                 (Some(tile), _) => place(tile.rect) + &too_small(world.smallest(window.id.raw()), tile.rect),
-                (None, _) if world.is_out_of_view(window.id.raw()) => "scrolled out of view".into(),
+                (None, _) if world.is_out_of_view(window.id.raw()) => "out of view".into(),
                 (None, _) if world.holds(window.id.raw()) && !world.in_sight(window.id.raw()) => {
                     let on = world.workspace_of(window.id.raw()).map_or("", |workspace| &workspace.name);
                     format!("on workspace {on}")

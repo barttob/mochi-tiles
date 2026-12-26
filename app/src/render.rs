@@ -24,7 +24,7 @@ pub fn run(options: &Render) -> Result<(), String> {
     let theme = mochi_look::sample(if options.light { Scheme::Light } else { Scheme::Dark });
     let area = Rect::new(GAP, GAP, SCREEN.width - 2 * GAP, SCREEN.height - 2 * GAP);
     let smallest = Smallest::new();
-    let room = Room { area, alone: None, gap: GAP, floor: (0, 0), smallest: &smallest };
+    let room = Room { area, alone: None, tabs: 0, gap: GAP, floor: (0, 0), smallest: &smallest };
     let draw = |name: String, layout: Layout, master: Master, count: usize| -> Result<(), String> {
         let mut workspace = Workspace::new("1", layout, master, Strip::default());
         (0..count).for_each(|id| workspace.open(id as Id, None));
@@ -52,6 +52,13 @@ pub fn run(options: &Render) -> Result<(), String> {
         let master = Master { side, count, ..Master::default() };
         draw(format!("master-{}-{count}-of-6", side.name()), Layout::Master, master, 6)?;
     }
+    let titles = ["Mochi Tiles - Browser", "main.rs - Editor", "Chat"];
+    let tabs = titles.map(|title| (title.to_string(), title == "Chat"));
+    let bar = view::tabs(&tabs, 1, Some(0), (WIDTH, 28.0), &theme);
+    let path = options.out.join("tabs.png");
+    let back = Some(theme.palette.surface.with_alpha(255));
+    render_png(&bar, WIDTH, 28.0, options.scale, back, &path).map_err(|error| error.to_string())?;
+    println!("{}", path.display());
     let measure = TextMeasurer::new().map_err(|error| error.to_string())?;
     let keys = Config::default().mode("resize").unwrap_or_default();
     let keys: Vec<String> = keys.iter().map(|(key, _)| key.to_string()).collect();
@@ -74,7 +81,7 @@ mod tests {
         for (scale, light) in [(1.0, false), (1.5, true), (2.0, false)] {
             let out = std::env::temp_dir().join(format!("mochi-tiles-render-{}-{scale}", std::process::id()));
             run(&Render { light, scale, out: out.clone() }).unwrap();
-            assert_eq!(std::fs::read_dir(&out).unwrap().count(), Layout::ALL.len() * 4 + MASTERS.len() + 1);
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), Layout::ALL.len() * 4 + MASTERS.len() + 2);
             std::fs::remove_dir_all(&out).unwrap();
         }
     }

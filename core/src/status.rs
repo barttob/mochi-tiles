@@ -32,6 +32,7 @@ pub fn status(
                 ("fullscreen", Json::Bool(workspace.fullscreen() == Some(id))),
                 ("minimised", Json::Bool(workspace.is_minimised(id))),
                 ("scrolled", Json::Bool(world.is_out_of_view(id))),
+                ("group", world.group_of(id).map_or(Json::Null, |group| number(group[0]))),
                 ("pinned", Json::Bool(world.is_pinned(id))),
                 ("urgent", Json::Bool(world.is_urgent(id))),
             ])
@@ -91,12 +92,18 @@ pub fn plain(fields: &Fields) -> String {
                 ("floating", "floats"),
                 ("fullscreen", "has the whole screen"),
                 ("minimised", "minimised"),
-                ("scrolled", "scrolled out of view"),
+                ("scrolled", "out of view"),
                 ("pinned", "pinned"),
                 ("urgent", "asks for attention"),
             ];
+            let group = if matches!(window.get("group"), Some(Json::Number(_))) { ", in a group" } else { "" };
             let front = if window.get("id") == field("focused") { ", in front" } else { "" };
-            out.push(format!("    {} {}{front}{}", show(window, "id"), show(window, "program"), is(window, &flags)));
+            out.push(format!(
+                "    {} {}{front}{group}{}",
+                show(window, "id"),
+                show(window, "program"),
+                is(window, &flags)
+            ));
         }
     }
     out.join("\n")
