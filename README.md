@@ -21,6 +21,9 @@ It goes into your account only, without administrator rights: the Start menu has
 
 `mochi-tiles uninstall`, or Windows' list of apps, puts every window back and removes it. Your settings stay, unless you say `--everything`.
 
+Want Mochi Shell and Mochi Files too? The [Mochi Suite installer](https://github.com/barttob/mochi-suite#install) installs whichever of the three you choose, all at once:
+[`MochiSuiteSetup.exe`](https://github.com/barttob/mochi-suite/releases/latest/download/MochiSuiteSetup.exe).
+
 ### Build it yourself
 
 You need [Rust](https://rustup.rs) 1.88 or newer and the MSVC build tools.
