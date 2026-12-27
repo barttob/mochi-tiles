@@ -12,6 +12,9 @@
   is toggled again.
 - **A window that opens while it is there is on it**, which is how an empty one is filled.
 - **Going to a hidden window of it, by Flip or the taskbar, has it drop in** instead of taking the screen for itself.
+- **For 100 ms after that the window from before cannot send it away again.** A switcher that closes has Windows bring that one back, 5 ms after the
+  scratchpad came in two of three tries with Flip. The window asked for is put in front again then, once, and not while a mouse button is down. Having Flip
+  close first was tried: then Tiles heard of the old window while it changed the workspace, and stayed on the old one in 6 of 25.
 - **The Mover puts its windows right behind the one in front** (`state::put_behind`): shown again, they would be behind those of the workspace under it.
 - **The next start begins without it**, unless one of its windows is in front, and remembers its windows.
 

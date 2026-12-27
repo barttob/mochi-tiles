@@ -79,6 +79,9 @@ const CHOSEN: usize = 7;
 const CHOSEN_MS: u32 = 30_000;
 /// For how long a window that opens without the keyboard is kept from taking it.
 const QUIET: Duration = Duration::from_secs(1);
+/// For how long after another program asked for a window the one before it is kept from coming back. Shorter than anybody chooses
+/// another one, and longer than a switcher takes to close.
+const HANDOVER: Duration = Duration::from_millis(100);
 /// How often a window that the user drags is looked at on its way.
 const STEP: Duration = Duration::from_millis(15);
 /// How long after a window was snapped the windows to pick from may come.
@@ -217,6 +220,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         unsnapped: None,
         snapped: HashSet::new(),
         quiet: HashMap::new(),
+        handed: None,
         last_front: None,
         starting: true,
         changing: false,
@@ -483,6 +487,8 @@ struct Run {
     snapped: HashSet<Id>,
     /// Windows that opened a moment ago, and are not to have the keyboard, by a rule.
     quiet: HashMap<Id, Instant>,
+    /// The window that another program asked for last, and when.
+    handed: Option<(Id, Instant)>,
     /// The window in front before one of those came.
     last_front: Option<WindowId>,
     /// The windows that are open already are being looked at.
@@ -659,6 +665,7 @@ impl Run {
     /// Does a command, or says why nothing came of it. What is done to a window is done to the one in `front`, and only if
     /// it is one of the world's: another could not be meant.
     fn run(&mut self, command: &Command, mut front: Option<WindowId>) -> Result<(), String> {
+        self.handed = None;
         if self.turned || self.turning {
             front = self.world.focused().map(WindowId::from_raw);
         }
@@ -989,6 +996,27 @@ impl Run {
         }
     }
 
+    /// Keeps the window that Flip or the taskbar asked for in front. When a switcher closes Windows brings back the window that was in
+    /// use before it, at times after the one asked for came. A scratchpad would go again for that.
+    fn keep_handed(&mut self) {
+        let Some((id, _)) = self.handed.filter(|(_, since)| since.elapsed() < HANDOVER) else {
+            self.handed = None;
+            return;
+        };
+        let front = toplevel::foreground().map(toplevel::root_owner);
+        let Some(front) = front.filter(|front| front.raw() != id && tasks::is_app(*front)) else { return };
+        // The Mover has it come to the front in a moment. A click is the user's own choice.
+        if self.turned || self.turning || !self.world.in_sight(id) || mouse::is_button_down() {
+            return;
+        }
+        // Once only, so that whoever insists gets the other one.
+        self.handed = None;
+        if self.heard.activated.get() == Some(front.raw()) {
+            self.heard.activated.set(None);
+        }
+        toplevel::force_to_front(WindowId::from_raw(id));
+    }
+
     /// Hears the mouse as long as a window could be dragged. With `None` no window is.
     fn listen_to_mouse(&mut self, windows: Option<HashSet<Id>>, waker: Waker) {
         let wants = (self.config.mouse.drag.then(|| self.config.modifiers()), self.config.mouse.focus);
@@ -1197,7 +1225,11 @@ impl Run {
                         self.watchers.push(watcher);
                         vec![("pid".into(), Json::Number(std::process::id().to_string()))]
                     }),
-                    Request::Bring(id) => self.bring(id).map(|()| Fields::new()),
+                    Request::Bring(id) => {
+                        let done = self.bring(id);
+                        self.handed = done.is_ok().then(|| (id, Instant::now()));
+                        done.map(|()| Fields::new())
+                    }
                     Request::Run(command) => self.run_for_another(&command).map(|()| Fields::new()),
                 });
             }
@@ -1229,6 +1261,7 @@ impl Run {
             }
         }
         self.keep_quiet();
+        self.keep_handed();
         // Its program, or something else that finds hidden windows, brought it to the front.
         if let Some(id) = self.heard.activated.take()
             && !self.turning
@@ -1296,6 +1329,7 @@ impl Run {
 
     /// Goes to a window, wherever it is.
     fn bring(&mut self, id: Id) -> Result<(), String> {
+        self.handed = None;
         // It is asked for, also when it opened a moment ago and was to stay behind.
         self.quiet.remove(&id);
         if self.go_to_hidden(id) {

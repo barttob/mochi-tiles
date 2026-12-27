@@ -194,7 +194,7 @@ impl Hook {
         }
         let Some((before, _)) = self.last.replace((at, Instant::now())) else { return };
         // A button that is down is dragging something of the program's.
-        if self.held.is_some() || [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|key| window::key_down(key.0)) {
+        if self.held.is_some() || is_button_down() {
             return;
         }
         // Both as they are now: that windows moved under a pointer that did not is no reason to go to another one.
@@ -227,6 +227,10 @@ impl Hook {
 /// The window at that point, whole and not a part of it.
 pub fn under((x, y): At) -> WindowId {
     WindowId::from_raw(unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) }.0 as isize)
+}
+
+pub fn is_button_down() -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|key| window::key_down(key.0))
 }
 
 /// Puts the pointer there, pixels.
