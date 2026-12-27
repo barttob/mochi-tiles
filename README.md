@@ -62,6 +62,7 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt+W | a picture of every workspace, to choose one: arrows and Enter, a digit, or a click |
 | Alt+S | the scratchpad: windows that drop in over the others, and go again; with Shift, send the window there |
 | Alt+U | the window whose program asked for attention last |
+| **Alt+I** | **show every shortcut**, as your settings have them; again, Escape or a click, and the list is gone |
 | Alt+Shift+P | pause, for a game or a program that needs these keys; again to go on |
 | Alt+Shift+E | put every window back and quit |
 

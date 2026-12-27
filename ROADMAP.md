@@ -138,6 +138,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] Measured whether windows can be moved for each frame (`docs/windows.md`)
 - [ ] Windows glide to another place: built and off by default; to be judged, then kept or taken out ([0037](docs/decisions/0037-gliding.md))
 - [ ] Workspaces move with Mochi's springs, if the experiments in `docs/windows.md` are good enough
+- [x] `tiles.shortcuts`: a list of the shortcuts in use ([0041](docs/decisions/0041-shortcut-list.md))
 - [x] A picture of all workspaces, here and not in the shell's Spread ([0038](docs/decisions/0038-overview.md))
 
 ## Phase 7: 1.0

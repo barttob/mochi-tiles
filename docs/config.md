@@ -60,6 +60,7 @@ command is taken from the default that had it. Several for one command have comm
 | `mode.start group` | Mod+Shift+G | then an arrow or H, J, K, L joins the tile that way, and Space leaves the group |
 | `mode.start resize` (or another mode) | Mod+R | its keys count, below; again, and it ends |
 | `mode.end` | none | ends the mode, as Escape does |
+| `tiles.shortcuts` | Mod+I | shows every shortcut in use, with yours and those of the modes; one that another program has is grey. Again, Escape, a click or any other shortcut, and the list is gone |
 | `tiles.pause` | Mod+Shift+P | moves nothing and frees every other shortcut but the next, for a game or a program that needs them; again, and every window goes to its place |
 | `tiles.quit` | Mod+Shift+E | puts every window back and ends, also while paused |
 

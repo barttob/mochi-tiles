@@ -1,4 +1,4 @@
-//! What is drawn over the screens: that a mode is on, where a dragged tile would land, and the picture of all workspaces. Drawing takes a graphics device: 20 to 60 MB that
+//! What is drawn over the screens: that a mode is on, where a dragged tile would land, the picture of all workspaces, and the list of shortcuts. Drawing takes a graphics device: 20 to 60 MB that
 //! Windows does not give back, and longer to make than a shortcut may take. So a process of its own draws, and is gone with what
 //! it shows.
 
@@ -16,10 +16,11 @@ use mochi_glaze::{Rgba, Theme};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::paint::Painter;
 use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
+use tiles_core::sheet::Section;
 use tiles_core::world::{Screen, Sight};
 
 use crate::overview::{self, Choice};
-use crate::view;
+use crate::{sheet, view};
 
 /// From the bottom of the screen, and how far it slides, DIPs.
 const ABOVE: f32 = 40.0;
@@ -43,6 +44,8 @@ enum Shows {
     Landing { screens: Rect },
     /// All workspaces, over a screen, to choose one from.
     Workspaces { sights: Vec<Sight>, work: Rect, scale: f32 },
+    /// The shortcuts, in the middle of a screen.
+    Shortcuts { sections: Vec<Section>, work: Rect, scale: f32 },
 }
 
 impl Overlay {
@@ -64,6 +67,16 @@ impl Overlay {
         chosen: impl Fn(Choice) + Send + 'static,
     ) -> Self {
         Self::start(&Shows::Workspaces { sights, work: screen.work, scale: screen.scale }, theme, chosen)
+    }
+
+    /// Leaves the keyboard where it is, and tells when it was clicked away.
+    pub fn shortcuts(
+        sections: Vec<Section>,
+        screen: &Screen,
+        theme: &Theme,
+        closed: impl Fn(Choice) + Send + 'static,
+    ) -> Self {
+        Self::start(&Shows::Shortcuts { sections, work: screen.work, scale: screen.scale }, theme, closed)
     }
 
     /// Lights up this place, and no other any more; `scale` is its screen's. Never waits.
@@ -93,7 +106,9 @@ fn tell(first: &str, more: &Receiver<String>, chosen: impl Fn(Choice) + Send + '
     if let Some(out) = child.stdout.take() {
         let read = move || {
             let lines = std::io::BufReader::new(out).lines().map_while(Result::ok);
-            lines.filter_map(|line| Choice::parse(&line)).for_each(chosen);
+            lines.filter_map(|line| Choice::parse(&line)).for_each(&chosen);
+            // However it ended: whoever has it on show has to know that it is not any more.
+            chosen(Choice::Left);
         };
         thread::Builder::new().name("tiles-chosen".into()).spawn(read)?;
     }
@@ -114,9 +129,10 @@ fn told(shows: &Shows, theme: &Theme) -> Json {
     let (words, Rect { x, y, width, height }, scale) = match shows {
         Shows::Words { words, work, scale } => (words.as_slice(), *work, *scale),
         Shows::Landing { screens } => (&[][..], *screens, 1.0),
-        Shows::Workspaces { work, scale, .. } => (&[][..], *work, *scale),
+        Shows::Workspaces { work, scale, .. } | Shows::Shortcuts { work, scale, .. } => (&[][..], *work, *scale),
     };
     let sights = if let Shows::Workspaces { sights, .. } = shows { overview::told(sights) } else { Json::Null };
+    let sections = if let Shows::Shortcuts { sections, .. } = shows { sheet::told(sections) } else { Json::Null };
     let mut theme = theme.clone();
     let wash = theme.wash.is_some();
     let bits = |colour: &mut Rgba| number(u32::from_be_bytes([colour.r, colour.g, colour.b, colour.a]));
@@ -125,6 +141,7 @@ fn told(shows: &Shows, theme: &Theme) -> Json {
         ("words", Json::Array(words.iter().map(|word| poke::text(word)).collect())),
         ("area", Json::Array([x, y, width, height].map(number).into())),
         ("workspaces", sights),
+        ("shortcuts", sections),
         ("scale", number(scale)),
         ("radius", number(theme.radius)),
         ("motion", Json::Bool(theme.motion)),
@@ -155,9 +172,11 @@ fn heard(line: &str) -> Option<(Shows, Theme)> {
         *colour = Rgba { r, g, b, a };
     }
     let scale = number(told.get("scale")?)? as f32;
-    let sights = told.get("workspaces").filter(|sights| **sights != Json::Null);
-    let shows = if let Some(sights) = sights {
+    let some = |key: &str| told.get(key).filter(|json| **json != Json::Null);
+    let shows = if let Some(sights) = some("workspaces") {
         Shows::Workspaces { sights: overview::heard(sights)?, work: area, scale }
+    } else if let Some(sections) = some("shortcuts") {
+        Shows::Shortcuts { sections: sheet::heard(sections)?, work: area, scale }
     } else if words.is_empty() {
         Shows::Landing { screens: area }
     } else {
@@ -187,6 +206,7 @@ pub fn role() -> Result<(), String> {
     let done = match heard(&line).ok_or("overlay is for Mochi Tiles itself to start")? {
         (Shows::Words { words, work, scale }, theme) => show_words(&words, work, scale, &theme),
         (Shows::Landing { screens }, theme) => show_landing(screens, &theme),
+        (Shows::Shortcuts { sections, work, scale }, theme) => show_shortcuts(&sections, work, scale, &theme),
         (Shows::Workspaces { sights, work, scale }, theme) => {
             let say = |line: &str| {
                 let mut out = std::io::stdout();
@@ -238,6 +258,43 @@ fn show_words(words: &[String; 3], work: Rect, s: f32, theme: &Theme) -> mochi_w
     let done = made.map(|(layer, _surface)| {
         let _ = shown.set(layer);
         // Nothing more comes; it ends when the mode does.
+        if listen(&window).is_some() {
+            window.show();
+            window::run_message_loop();
+        }
+    });
+    window.destroy();
+    done
+}
+
+/// Its window covers all of `work`, so that a click beside the list closes it too.
+fn show_shortcuts(sections: &[Section], work: Rect, scale: f32, theme: &Theme) -> mochi_windows::Result<()> {
+    let compositor = Compositor::for_current_thread()?;
+    let painter = Painter::new(&compositor)?;
+    let room = (work.width as f32 / scale - 2.0 * ABOVE, work.height as f32 / scale - 2.0 * ABOVE);
+    let look = sheet::look(sections, room, theme, painter.measurer());
+    let s = scale * look.shrink;
+    let (w, h) = ((look.size.0 * s).ceil(), (look.size.1 * s).ceil());
+    let (x, y) = (((work.width as f32 - w) / 2.0).round(), ((work.height as f32 - h) / 2.0).round());
+    let spec = WindowSpec { title: "Mochi Tiles shortcuts", kind: WindowKind::Overlay, rect: work };
+    let window = Window::create(&spec, |_, event| {
+        if matches!(event, WindowEvent::Wake | WindowEvent::Click { .. }) {
+            window::quit();
+        }
+    })?;
+    let made = (|| {
+        let layer = Layer::attach(&compositor, &window)?;
+        // Words over windows on glass are hard to read.
+        layer.add_panel(x, y, w, h, theme.radius * s, Fill::Solid(theme.palette.surface.with_alpha(255)))?;
+        let surface = painter.surface(w.max(1.0) as u32, h.max(1.0) as u32)?;
+        painter.draw(&surface, &look.ops, s)?;
+        layer.add_surface(&surface, x, y)?;
+        if theme.motion {
+            layer.reveal(SLIDE * scale, theme.springs.open)?;
+        }
+        Ok((layer, surface))
+    })();
+    let done = made.map(|_shown| {
         if listen(&window).is_some() {
             window.show();
             window::run_message_loop();
@@ -349,7 +406,10 @@ mod tests {
         let work = Rect::new(-1440, -634, 1440, 2560);
         let words = Shows::Words { words, work, scale: 1.5 };
         let workspaces = Shows::Workspaces { sights: Vec::new(), work, scale: 1.25 };
-        for (shows, wash) in [(words, true), (Shows::Landing { screens: work }, false), (workspaces, true)] {
+        let shortcuts = Shows::Shortcuts { sections: Vec::new(), work, scale: 2.0 };
+        for (shows, wash) in
+            [(words, true), (Shows::Landing { screens: work }, false), (workspaces, true), (shortcuts, true)]
+        {
             let mut theme = mochi_look::sample(Scheme::Light);
             theme.wash = theme.wash.filter(|_| wash);
             theme.radius = 7.5;

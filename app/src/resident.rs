@@ -29,6 +29,7 @@ use tiles_core::arrangement::{self, Kept};
 use tiles_core::command::{Command, Request};
 use tiles_core::config::{Config, ESCAPE, Treat, is_news};
 use tiles_core::layout::Layout;
+use tiles_core::sheet::sheet;
 use tiles_core::status;
 use tiles_core::tree::Axis;
 use tiles_core::why::Reason;
@@ -205,6 +206,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         landing: None,
         chosen: false,
         overview: None,
+        sheet: None,
         choose,
         choices,
         pictured: Instant::now(),
@@ -461,6 +463,8 @@ struct Run {
     landing: Option<(Overlay, Option<Rect>)>,
     /// The picture of all workspaces, while it is on show, and what comes of it.
     overview: Option<Overlay>,
+    /// The list of shortcuts, while it is on show, and the window that was in front then. Escape is ours meanwhile.
+    sheet: Option<(Overlay, Option<WindowId>)>,
     choose: Sender<(Choice, Instant)>,
     choices: Receiver<(Choice, Instant)>,
     /// When it was opened last.
@@ -584,6 +588,7 @@ impl Run {
     /// Nothing is moved until Windows has been quiet about its screens.
     fn screens_change(&mut self, window: Window) {
         self.changing = true;
+        self.close_sheet();
         window.set_timer(SCREENS, SCREENS_MS);
     }
 
@@ -675,6 +680,7 @@ impl Run {
         }
         // Whatever else is asked for, it is not what the picture shows any more.
         let is_picture = self.overview.take().is_some();
+        let was_sheet = self.close_sheet();
         let floating = self.floating();
         let mut floats_on = false;
         match command {
@@ -778,6 +784,13 @@ impl Run {
                     self.start_mode(name)?;
                 }
             }
+            Command::Shortcuts => {
+                if !was_sheet {
+                    self.open_sheet(front);
+                }
+            }
+            // Escape, which closed it.
+            Command::EndMode if was_sheet => {}
             Command::EndMode => return self.end_mode().map(drop).ok_or("no mode is on".into()),
             Command::Pause => self.set_paused(!self.paused),
             Command::Quit => window::quit(),
@@ -853,7 +866,7 @@ impl Run {
         let mut keys = self.config.mode(name).ok_or(format!("there is no [mode.{name}] in tiles.toml"))?;
         let words = view::mode(name, &keys.iter().map(|(key, _)| key.to_string()).collect::<Vec<_>>());
         keys.push((ESCAPE, Command::EndMode));
-        self.shortcuts.start_mode(keys);
+        self.shortcuts.start_mode(keys, true);
         let screen = self.world.current().screen.clone();
         let overlay = self.show_mode(&words, &screen);
         self.mode = Some(Mode { name: name.into(), words, screen, _overlay: overlay });
@@ -864,20 +877,46 @@ impl Run {
         Overlay::words(words, screen, &self.theme.clone().unwrap_or_else(mochi_look::quick))
     }
 
-    fn open_overview(&mut self) {
+    /// Tells what comes of an overlay that is opened now, and of no earlier one any more.
+    fn choosing(&mut self) -> impl Fn(Choice) + Send + 'static {
         let now = Instant::now();
         self.pictured = now;
         let (choose, waker) = (self.choose.clone(), self.waker);
-        let chosen = move |choice| {
+        move |choice| {
             let _ = choose.send((choice, now));
             waker.wake();
-        };
+        }
+    }
+
+    /// The window in use keeps the keyboard: a shortcut pressed while the list is there does what it says, and closes it.
+    fn open_sheet(&mut self, front: Option<WindowId>) {
+        self.end_mode();
+        let sections = sheet(&self.config, |key| self.shortcuts.is_taken(key));
+        let theme = self.theme.clone().unwrap_or_else(mochi_look::quick);
+        let closed = self.choosing();
+        let overlay = Overlay::shortcuts(sections, &self.world.current().screen, &theme, closed);
+        self.sheet = Some((overlay, front.map(toplevel::root_owner)));
+        self.shortcuts.start_mode(vec![(ESCAPE, Command::EndMode)], false);
+    }
+
+    /// False when it was not on show.
+    fn close_sheet(&mut self) -> bool {
+        let was = self.sheet.take().is_some();
+        if was {
+            self.shortcuts.end_mode();
+        }
+        was
+    }
+
+    fn open_overview(&mut self) {
+        let chosen = self.choosing();
         let theme = self.theme.clone().unwrap_or_else(mochi_look::quick);
         self.overview = Some(Overlay::workspaces(self.world.sights(), &self.world.current().screen, &theme, chosen));
     }
 
     /// Returns the name of the one that was on.
     fn end_mode(&mut self) -> Option<String> {
+        self.sheet = None;
         self.shortcuts.end_mode();
         self.mode.take().map(|mode| mode.name)
     }
@@ -1236,10 +1275,9 @@ impl Run {
         }
         for (choice, of) in self.choices.try_iter().collect::<Vec<_>>() {
             // Not of one that was closed meanwhile.
-            if self.overview.is_none() || of < self.pictured {
+            if of < self.pictured || self.close_sheet() || self.overview.take().is_none() {
                 continue;
             }
-            self.overview = None;
             match choice {
                 Choice::Workspace(name) => {
                     self.world.show(&name);
@@ -1732,6 +1770,13 @@ impl Run {
             self.end_mode();
         }
         let mut front = front.map(toplevel::root_owner);
+        // Somebody went on to another window.
+        if let (Some((_, of)), Some(front)) = (&self.sheet, front)
+            && *of != Some(front)
+            && tasks::is_app(front)
+        {
+            self.close_sheet();
+        }
         if self.turned || self.turning {
             front = self.world.focused().map(WindowId::from_raw);
         }

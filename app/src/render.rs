@@ -7,12 +7,13 @@ use mochi_windows::paint::{TextMeasurer, render_png};
 use tiles_core::Id;
 use tiles_core::config::Config;
 use tiles_core::layout::{Layout, Master, Room, Side, Smallest, Strip};
+use tiles_core::sheet::sheet as shortcuts;
 use tiles_core::workspace::Workspace;
 use tiles_core::world::Sight;
 
 use crate::args::Render;
-use crate::overview;
 use crate::view::{self, Tile};
+use crate::{overview, sheet};
 
 const SCREEN: Rect = Rect::new(0, 0, 2560, 1400);
 const WIDTH: f32 = 720.0;
@@ -80,6 +81,11 @@ pub fn run(options: &Render) -> Result<(), String> {
     render_png(&picture.ops, size.0, size.1, options.scale, back, &path).map_err(|error| error.to_string())?;
     println!("{}", path.display());
     let measure = TextMeasurer::new().map_err(|error| error.to_string())?;
+    let list = sheet::look(&shortcuts(&Config::default(), |_| false), (2.0 * WIDTH, 2.0 * WIDTH), &theme, &measure);
+    let path = options.out.join("shortcuts.png");
+    let scale = options.scale * list.shrink;
+    render_png(&list.ops, list.size.0, list.size.1, scale, back, &path).map_err(|error| error.to_string())?;
+    println!("{}", path.display());
     let keys = Config::default().mode("resize").unwrap_or_default();
     let keys: Vec<String> = keys.iter().map(|(key, _)| key.to_string()).collect();
     let (mut ops, width, height) = view::pill(&view::mode("resize", &keys), WIDTH, &theme, &measure);
@@ -101,7 +107,7 @@ mod tests {
         for (scale, light) in [(1.0, false), (1.5, true), (2.0, false)] {
             let out = std::env::temp_dir().join(format!("mochi-tiles-render-{}-{scale}", std::process::id()));
             run(&Render { light, scale, out: out.clone() }).unwrap();
-            assert_eq!(std::fs::read_dir(&out).unwrap().count(), Layout::ALL.len() * 4 + MASTERS.len() + 3);
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), Layout::ALL.len() * 4 + MASTERS.len() + 4);
             std::fs::remove_dir_all(&out).unwrap();
         }
     }

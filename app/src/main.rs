@@ -20,6 +20,7 @@ mod plan;
 mod render;
 mod resident;
 mod settings;
+mod sheet;
 mod shortcuts;
 mod tabs;
 mod view;

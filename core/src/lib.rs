@@ -6,6 +6,7 @@ pub mod command;
 pub mod config;
 pub mod layout;
 pub mod motion;
+pub mod sheet;
 pub mod status;
 pub mod tree;
 pub mod way_back;

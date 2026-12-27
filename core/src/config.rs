@@ -613,6 +613,7 @@ pub const TEMPLATE: &str = "\
 # \"mode.start group\" = \"Mod+Shift+G\"   # below
 # \"mode.start resize\" = \"Mod+R\"        # more keys until Escape, or until none was pressed for a while
 # \"mode.end\" = \"\"                       # as Escape does
+# \"tiles.shortcuts\" = \"Mod+I\"         # shows every shortcut in use; again, or Escape, and they are gone
 # \"tiles.pause\" = \"Mod+Shift+P\"          # moves nothing and frees the other shortcuts, until pressed again
 # \"tiles.quit\" = \"Mod+Shift+E\"           # puts every window back and ends, also while paused
 

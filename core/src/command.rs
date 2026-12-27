@@ -61,6 +61,8 @@ pub enum Command {
     /// Has the keys of a mode of the settings count until it ends.
     StartMode(String),
     EndMode,
+    /// Shows the shortcuts in use, or takes them away.
+    Shortcuts,
     /// Moves nothing and lets go of the other shortcuts, until it is asked for again.
     Pause,
     /// Puts every window back and ends.
@@ -156,7 +158,7 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 75] = [
+    pub const DEFAULTS: [(&str, &str); 76] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
@@ -230,12 +232,13 @@ impl Command {
         ("mode.start resize", "Mod+R"),
         ("mode.start group", "Mod+Shift+G"),
         ("mode.end", ""),
+        ("tiles.shortcuts", "Mod+I"),
         ("tiles.pause", "Mod+Shift+P"),
         ("tiles.quit", "Mod+Shift+E"),
     ];
 
     /// What each command does, for people and scripts: its name, what it takes, and the words.
-    pub const ABOUT: [(&str, &str, &str); 33] = [
+    pub const ABOUT: [(&str, &str, &str); 34] = [
         ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
         ("window.urgent", "", "Go to the window whose program asked for attention last"),
         ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
@@ -267,6 +270,7 @@ impl Command {
         ("group.leave", "", "Have the window leave its group for a tile of its own"),
         ("mode.start", "mode", "Have more keys count, as resize does, until Escape"),
         ("mode.end", "", "End the mode, as Escape does"),
+        ("tiles.shortcuts", "", "Show every shortcut in use, or take the list away"),
         ("tiles.pause", "", "Move nothing and let go of the shortcuts, or go on"),
         ("tiles.quit", "", "Put every window back and end"),
     ];
@@ -337,6 +341,7 @@ impl Command {
             "window.close" => (Self::Close, false),
             "layout.turn" => (Self::Turn, false),
             "layout.next" => (Self::NextLayout, false),
+            "tiles.shortcuts" => (Self::Shortcuts, false),
             "tiles.pause" => (Self::Pause, false),
             "tiles.quit" => (Self::Quit, false),
             _ => return Err(format!("'{name}' is not a command; `mochi-tiles commands` lists them")),
@@ -393,6 +398,7 @@ impl fmt::Display for Command {
             Self::StartMode(name) => write!(f, "mode.start {name}"),
             Self::EndMode => f.write_str("mode.end"),
             Self::NextLayout => f.write_str("layout.next"),
+            Self::Shortcuts => f.write_str("tiles.shortcuts"),
             Self::Pause => f.write_str("tiles.pause"),
             Self::Quit => f.write_str("tiles.quit"),
         }

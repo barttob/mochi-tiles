@@ -19,6 +19,8 @@ pub struct Shortcuts {
     all: Vec<(Hotkey, Command, bool)>,
     /// How many of them are always there. Those of a mode come after.
     base: usize,
+    /// The mode ends by itself.
+    ends: bool,
     /// Keys of shortcuts that are down since their first press.
     held: Vec<u16>,
     paused: bool,
@@ -28,7 +30,8 @@ pub struct Shortcuts {
 
 impl Shortcuts {
     pub fn register(window: Window, shortcuts: Vec<(Hotkey, Command)>) -> Self {
-        let mut all = Self { window, all: Vec::new(), base: 0, held: Vec::new(), paused: false, pop: false };
+        let mut all =
+            Self { window, all: Vec::new(), base: 0, ends: false, held: Vec::new(), paused: false, pop: false };
         all.replace(shortcuts);
         all
     }
@@ -51,11 +54,19 @@ impl Shortcuts {
     }
 
     /// Has these count too, and before the others, until the mode ends.
-    pub fn start_mode(&mut self, keys: Vec<(Hotkey, Command)>) {
+    /// With `ends` it ends by itself when none of them is pressed for a while.
+    pub fn start_mode(&mut self, keys: Vec<(Hotkey, Command)>, ends: bool) {
         self.end_mode();
         self.all.extend(keys.into_iter().map(|(key, command)| (key, command, false)));
         self.take();
-        self.window.set_timer(MODE, MODE_MS);
+        self.ends = ends;
+        self.wait_for_end();
+    }
+
+    fn wait_for_end(&self) {
+        if self.ends && self.all.len() > self.base {
+            self.window.set_timer(MODE, MODE_MS);
+        }
     }
 
     pub fn end_mode(&mut self) {
@@ -110,9 +121,17 @@ impl Shortcuts {
 
     /// The shortcuts that another program has, but for those of a mode.
     pub fn taken(&self) -> Vec<String> {
+        self.lost().map(|(key, command)| format!("{key} ({command})")).collect()
+    }
+
+    pub fn is_taken(&self, key: &Hotkey) -> bool {
+        self.lost().any(|(other, _)| other == key)
+    }
+
+    fn lost(&self) -> impl Iterator<Item = (&Hotkey, &Command)> {
         let all = self.all[..self.base].iter();
-        let taken = all.filter(|(key, command, ours)| !ours && is_wanted(key, command, self.paused, self.pop));
-        taken.map(|(key, command, _)| format!("{key} ({command})")).collect()
+        let lost = all.filter(|(key, command, ours)| !ours && is_wanted(key, command, self.paused, self.pop));
+        lost.map(|(key, command, _)| (key, command))
     }
 
     /// The command of a shortcut that arrived; None when its key is only held down still.
@@ -122,9 +141,7 @@ impl Shortcuts {
         keyboard::tap(vk::MASK);
         // One may still be on its way while it is let go of.
         let (key, command, _) = self.all.get(usize::try_from(id).ok()?).filter(|(.., ours)| *ours)?.clone();
-        if self.all.len() > self.base {
-            self.window.set_timer(MODE, MODE_MS);
-        }
+        self.wait_for_end();
         // The masking key makes Windows send held keys again, although it was asked not to.
         if self.held.contains(&key.vk) {
             return command.repeats().then_some(command);

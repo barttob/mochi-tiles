@@ -4,6 +4,7 @@
 use mochi_core::geometry::Rect;
 use mochi_glaze::{TextSize, Theme};
 use mochi_ui::{DrawOp, Font, Measure, RectF};
+use tiles_core::sheet::{arrow, capital};
 
 /// A window in a picture.
 #[derive(Clone, Debug)]
@@ -90,18 +91,10 @@ const KEYS: usize = 12;
 
 /// The words for a mode that is on: its name, its keys and how it ends.
 pub fn mode(name: &str, keys: &[String]) -> [String; 3] {
-    let arrow = |key: &String| match key.as_str() {
-        "Left" => "\u{2190}".into(),
-        "Up" => "\u{2191}".into(),
-        "Right" => "\u{2192}".into(),
-        "Down" => "\u{2193}".into(),
-        _ => key.clone(),
-    };
+    let arrow = |key: &String| arrow(key).map_or(key.clone(), str::to_string);
     let mut shown: Vec<String> = keys.iter().take(KEYS).map(arrow).collect();
     shown.extend((keys.len() > KEYS).then(|| "\u{2026}".into()));
-    let mut letters = name.chars();
-    let name = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
-    [name, shown.join("  "), "Esc ends".into()]
+    [capital(name), shown.join("  "), "Esc ends".into()]
 }
 
 /// Those words on a panel, and its size in DIPs, `widest` at most. The panel itself is the window's.

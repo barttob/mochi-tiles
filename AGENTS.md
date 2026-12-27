@@ -16,7 +16,7 @@ rules, `tiles.toml`), tested; `plan`, which shows what would happen to the windo
 layouts; the way back (`WayBack`, the keeper, `restore`), proven by `crash-test`; `start` and
 `quit`, the program that stays and tiles what opens. Its shortcuts are in `[keys]`,
 and it follows `tiles.toml` while it runs;
-`why`, which says what decided about each window; workspaces, whose windows `mover.rs` hides; `run`, which has it do any command; `state` and `watch`; modes; dragging with Alt held; a scratchpad; groups with tabs; a picture of all workspaces; `install` and `uninstall`; crash reports, which `crashes` lists.
+`why`, which says what decided about each window; workspaces, whose windows `mover.rs` hides; `run`, which has it do any command; `state` and `watch`; modes; dragging with Alt held; a scratchpad; groups with tabs; a picture of all workspaces; a list of the shortcuts; `install` and `uninstall`; crash reports, which `crashes` lists.
 Everything else is in the ROADMAP.
 
 ## Always give the windows back
@@ -67,7 +67,7 @@ window events, hotkeys, pipe ──News──▶ Controller ──▶ World (pur
 | Path | What |
 | --- | --- |
 |`app/`|`mochi-tiles.exe`: arguments, `resident.rs` (`start`, `quit`), `shortcuts.rs`, `mover.rs`, `found.rs`, `plan`, `why`, `settings.rs`, `render`, `check`, `restore`, the keeper, `crash.rs` (reports), `crash-test`, icon and manifest|
-|`core/`|`tiles-core`: `tree.rs` (dwindle), `motion.rs` (gliding), `layout.rs` (layouts, the room there is, neighbours), `why.rs` (reasons in words), `workspace.rs`, `world.rs` (every screen and window), `command.rs` (names and default shortcuts), `config.rs`, `way_back.rs` (what is written down)|
+|`core/`|`tiles-core`: `tree.rs` (dwindle), `motion.rs` (gliding), `layout.rs` (layouts, the room there is, neighbours), `why.rs` (reasons in words), `workspace.rs`, `world.rs` (every screen and window), `command.rs` (names and default shortcuts), `sheet.rs` (the shortcuts in words), `config.rs`, `way_back.rs` (what is written down)|
 |`windows/`|`tiles-windows`: this project's own Windows calls: `state.rs` (what a window is like, making it so again), `hiding.rs`, `cloak.rs`, `limits.rs` (the sizes a window takes), `moves.rs`, `paint.rs` (small windows in software)|
 | `look/` | `mochi-look`: Mochi's theme, live |
 | `mochi/`, `reference/` | From Mochi Shell. **Never edit**; see `docs/mochi.md` |
