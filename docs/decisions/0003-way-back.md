@@ -49,6 +49,15 @@ By hand, on the same kind of windows:
 
 The first version failed 8 of 12 runs; what it did not know is in `docs/windows.md` (a maximised window that is moved).
 
+## Explorer away
+
+Only Explorer takes a cloak off (0004). When it had crashed and this program ended before it was back, by force or by quitting, the keeper gave up after a
+second and the windows of hidden workspaces stayed out of sight until `restore`. Now **the keeper goes on for ten minutes, once a second, with the
+windows that are still cloaked**, and only those. It stops when `restore` or a new start has taken over.
+
+Tried by ending Explorer for 3 to 15 seconds: the cloaks stay on without it, and windows of hidden workspaces stay hidden. Killed, or asked to quit, while it was
+away: every window back about a second after it. Going to another workspace meanwhile shows nothing until it is back, and then the right windows.
+
 ## Limits
 
 - Windows does not say which colour a border has. Putting back gives Windows' own, so a colour the program chose is lost, and the test
@@ -57,7 +66,7 @@ The first version failed 8 of 12 runs; what it did not know is in `docs/windows.
 - The order of windows from front to back is not kept.
 - A program that hides its own window while it is hidden with a workspace gets it shown.
 - Whoever ends the whole process tree ends the keeper too. `restore` or the next start then does it.
-- Not tried: Explorer restarting, signing out, screens with different scales, a screen that goes away between (only simulated), and windows
+- Not tried: signing out, screens with different scales, a screen that goes away between (only simulated), and windows
   of programs run as administrator.
 
 ## Turned down

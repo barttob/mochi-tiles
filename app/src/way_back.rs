@@ -30,6 +30,9 @@ const WAITS: [u64; 4] = [120, 120, 240, 480];
 const KEEPER_TIME: Duration = Duration::from_millis(1500);
 /// How long the keeper tries to read what is written down.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// How long the keeper goes on trying to show windows that only Explorer can, which may have crashed too, and how often.
+const EXPLORER_TIME: Duration = Duration::from_secs(10 * 60);
+const EXPLORER_AGAIN: Duration = Duration::from_secs(1);
 /// What the keeper says once it watches.
 const WATCHING: &str = "watching";
 
@@ -240,7 +243,49 @@ fn put_back_of(watch: u32, state: &Path, since: Instant) -> Result<(), String> {
         Err(error) => format!("process {watch} died; {error}"),
     };
     log(&log_file, &line);
+    if done.as_ref().is_ok_and(|done| done.left > 0) {
+        let shown = uncover_later(watch, state)?;
+        if shown > 0 {
+            log(
+                &log_file,
+                &format!("{shown} hidden windows back once Explorer was, after {} s", since.elapsed().as_secs()),
+            );
+        }
+    }
     done.map(drop)
+}
+
+/// Goes on with the windows that are still cloaked, which only Explorer changes, until it is there. The others that did not come back are
+/// left alone: their user may have done something with them meanwhile. Returns how many came back.
+fn uncover_later(watch: u32, state: &Path) -> Result<usize, String> {
+    // Neither `restore` nor a new run has taken over.
+    let ours = || Ok::<_, String>(read(state)?.map(|(saved, _)| saved).filter(|saved| saved.owner.pid == watch));
+    let is_hidden = |was: &mut Was| {
+        let id = WindowId::from_raw(was.id);
+        state::is_there(was) && hiding::is_marked(id) && hiding::is_cloaked(id)
+    };
+    let (since, mut shown) = (Instant::now(), 0);
+    while since.elapsed() < EXPLORER_TIME {
+        let Some(mut saved) = ours()? else { break };
+        let hidden: Vec<Was> = saved.windows.extract_if(.., is_hidden).collect();
+        if hidden.is_empty() {
+            break;
+        }
+        let count = hidden.len();
+        let left = if state::desktop().is_some() { put_back(hidden) } else { hidden };
+        if left.len() < count && ours()?.is_some() {
+            shown += count - left.len();
+            saved.windows.extend(left);
+            saved.windows.retain(state::is_there);
+            if saved.windows.is_empty() {
+                let _ = fs::remove_file(state);
+            } else {
+                write(state, &saved)?;
+            }
+        }
+        thread::sleep(EXPLORER_AGAIN);
+    }
+    Ok(shown)
 }
 
 /// Another program, such as a backup, may have the file open for a moment.

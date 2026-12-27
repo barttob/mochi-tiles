@@ -66,7 +66,8 @@ not know it until it is shown. And a window that was maximised again took the ke
 - With `SW_HIDE` the dialogs of a window have to be hidden one by one. Workspaces have to do that (phase 2).
 - In 1 of the last 160 runs another window of the same program came to the front while they were put back. It may have been a last
   request of the process that died, which the program answered only then; that is not proven.
-- Not tried: Explorer restarting while windows are cloaked, other Windows builds, windows of programs run as administrator, other
+- Without Explorer nothing cloaked can be shown; what happens then is in 0003.
+- Not tried: other Windows builds, windows of programs run as administrator, other
   virtual desktops, and previews of hidden windows that draw with the graphics card.
 
 ## Turned down
