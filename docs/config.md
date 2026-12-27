@@ -32,7 +32,7 @@ command is taken from the default that had it. Several for one command have comm
 | `window.move left` (`down`, `up`, `right`) | Mod+Shift+H (J, K, L) | changes places with the window that way, or goes to the next screen |
 | `window.grow right`, `window.grow left` | Mod+Plus, Mod+Minus | wider, narrower; hold it to go on |
 | `window.grow down`, `window.grow up` | Mod+Shift+Plus, Mod+Shift+Minus | taller, lower |
-| `window.float` | Mod+V | takes the window out of its tile, or puts it back into one |
+| `window.float` | Mod+V | takes the window out of its tile, to the middle of the screen and no larger than 60% of it; or puts it back into one |
 | `window.pin` | none | has the window float on every workspace, above others; again, and it is an ordinary one |
 | `window.fullscreen` | Mod+F | the whole screen but for the taskbar and Mochi's Bar, or back |
 | `window.close` | Mod+Q | closes it, as its own button does |
@@ -61,6 +61,7 @@ command is taken from the default that had it. Several for one command have comm
 | `mode.start resize` (or another mode) | Mod+R | its keys count, below; again, and it ends |
 | `mode.end` | none | ends the mode, as Escape does |
 | `tiles.shortcuts` | Mod+I | shows every shortcut in use, with yours and those of the modes; one that another program has is grey. Again, Escape, a click or any other shortcut, and the list is gone |
+| `tiles.update` | none | looks for a new version, and asks whether to install it |
 | `tiles.pause` | Mod+Shift+P | moves nothing and frees every other shortcut but the next, for a game or a program that needs them; again, and every window goes to its place |
 | `tiles.quit` | Mod+Shift+E | puts every window back and ends, also while paused |
 
@@ -202,6 +203,12 @@ A click with `Mod` held still goes to the program, but a drag does not. Set `dra
 | Option | Default | What it does |
 | --- | --- | --- |
 | `windows` | `false` | `true`: tiled windows glide to another place. On trial. Without `motion` in Mochi Shell's `[glaze]`, or with animations off in Windows, they do not |
+
+## [updates]
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `daily` | `false` | looks at github.com once a day for a new version, and says so on Mochi's Blob. It installs nothing: `mochi-tiles update --install` or `tiles.update` does |
 
 ## [workspace.<name>]
 

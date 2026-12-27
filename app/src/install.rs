@@ -76,6 +76,11 @@ impl Places {
         self.exe().is_file()
     }
 
+    /// Whether this process is the installed program, and not a copy from somewhere else.
+    pub fn is_this_program(&self) -> bool {
+        self.is_installed() && std::env::current_exe().is_ok_and(|own| is_same(&own, &self.exe()))
+    }
+
     fn starts_at_sign_in(&self) -> bool {
         registry::get_string(&self.run_key, NAME).is_some()
     }
@@ -86,16 +91,18 @@ impl Places {
 pub fn install(places: &Places, sign_in: Option<bool>) -> Result<bool, String> {
     let own = std::env::current_exe().map_err(|error| format!("cannot find this program: {error}"))?;
     let ran = put_windows_back()?;
-    if !is_same(&own, &places.exe()) {
-        // The watching process ends a moment after the one it watched. Should it not, it is moved aside.
-        process::wait_for_exit_of(&places.exe(), ENDS);
-        copy(&own, &places.folder)?;
-    }
-    register(places, sign_in.unwrap_or_else(|| places.starts_at_sign_in()))?;
-    if ran {
-        launch(places)?;
-    }
-    Ok(ran)
+    let put = || {
+        if !is_same(&own, &places.exe()) {
+            // The watching process ends a moment after the one it watched. Should it not, it is moved aside.
+            process::wait_for_exit_of(&places.exe(), ENDS);
+            copy(&own, &places.folder)?;
+        }
+        register(places, sign_in.unwrap_or_else(|| places.starts_at_sign_in()))
+    };
+    let done = put();
+    // Also when that failed: the old one is whole then, and nobody asked for it to end.
+    let goes_on = if ran { launch(places) } else { Ok(()) };
+    done.and(goes_on).map(|()| ran)
 }
 
 /// Removes what `install` added, and with `everything` also the settings and what is remembered. The program's folder goes once this

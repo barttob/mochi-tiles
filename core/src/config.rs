@@ -31,6 +31,7 @@ pub struct Config {
     pub gaps: Gaps,
     pub mouse: Mouse,
     pub motion: Motion,
+    pub updates: Updates,
     /// What is different about some workspaces, by name.
     #[serde(rename = "workspace")]
     pub workspaces: Workspaces,
@@ -52,6 +53,7 @@ impl Default for Config {
             gaps: Gaps::default(),
             mouse: Mouse::default(),
             motion: Motion::default(),
+            updates: Updates::default(),
             workspaces: Workspaces::new(),
             rules: Vec::new(),
             rule_lines: Vec::new(),
@@ -153,6 +155,13 @@ impl Default for Mouse {
 pub struct Motion {
     /// Windows glide to another place, if Mochi's own things move too.
     pub windows: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Updates {
+    /// Looks once a day whether there is a new version, and says so. Without it only when asked.
+    pub daily: bool,
 }
 
 pub type Workspaces = BTreeMap<Spanned<String>, WorkspaceConfig>;
@@ -614,6 +623,7 @@ pub const TEMPLATE: &str = "\
 # \"mode.start resize\" = \"Mod+R\"        # more keys until Escape, or until none was pressed for a while
 # \"mode.end\" = \"\"                       # as Escape does
 # \"tiles.shortcuts\" = \"Mod+I\"         # shows every shortcut in use; again, or Escape, and they are gone
+# \"tiles.update\" = \"\"                   # looks for a new version, and asks whether to install it
 # \"tiles.pause\" = \"Mod+Shift+P\"          # moves nothing and frees the other shortcuts, until pressed again
 # \"tiles.quit\" = \"Mod+Shift+E\"           # puts every window back and ends, also while paused
 
@@ -642,6 +652,9 @@ pub const TEMPLATE: &str = "\
 
 # [motion]
 # windows = false               # true: windows glide to another place. On trial
+
+# [updates]
+# daily = false                 # true: looks at github.com once a day for a new version, and says so. Installs nothing by itself
 
 # What is different about one workspace; a table for each. What is not given is as everywhere.
 # [workspace.mail]
@@ -837,7 +850,7 @@ mod tests {
         assert_eq!(is.layout.master.get_ref(), default.layout.master.get_ref());
         assert_eq!((is.layout.masters.get_ref(), is.layout.side), (&1, default.layout.side));
         assert_eq!(is.layout.columns.get_ref(), default.layout.columns.get_ref());
-        assert_eq!((&is.mouse, &is.motion), (&default.mouse, &default.motion));
+        assert_eq!((&is.mouse, &is.motion, &is.updates), (&default.mouse, &default.motion, &default.updates));
         assert_eq!(is.gaps.inner.get_ref(), default.gaps.inner.get_ref());
         assert_eq!(is.gaps.outer.get_ref(), default.gaps.outer.get_ref());
         assert_eq!(is.gaps.alone, default.gaps.alone);

@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::process;
 use std::rc::Rc;
 use std::sync::PoisonError;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -53,7 +54,7 @@ use crate::shortcuts::{HELD, MODE, Shortcuts};
 use crate::tabs::{self, Press, Tabs};
 use crate::watch::Watcher;
 use crate::why::{self, Known};
-use crate::{crash, found, settings, view, way_back};
+use crate::{crash, found, settings, update, view, way_back};
 
 /// Looks at windows that moved, once they have been still for `STILL`.
 const LOOK: usize = 1;
@@ -78,6 +79,9 @@ const HOVER_MS: u32 = 40;
 /// For how long a place that was chosen for the next window is kept: one that is forgotten there would surprise.
 const CHOSEN: usize = 7;
 const CHOSEN_MS: u32 = 30_000;
+/// How often it is asked whether a day has passed since the last look for a new version, while the settings want that.
+const UPDATE: usize = 8;
+const UPDATE_MS: u32 = 6 * 60 * 60 * 1000;
 /// For how long a window that opens without the keyboard is kept from taking it.
 const QUIET: Duration = Duration::from_secs(1);
 /// For how long after another program asked for a window the one before it is kept from coming back. Shorter than anybody chooses
@@ -237,7 +241,11 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         run.look_at_all();
         run.catch_up(window);
         run.starting = false;
+        if run.config.updates.daily {
+            look_daily(window, true);
+        }
     }
+    update::tidy();
     if crash::is_news() {
         eprintln!("mochi-tiles: it crashed since you last started it; `mochi-tiles crashes` says how");
         show("Mochi Tiles crashed last time. `mochi-tiles crashes` says how");
@@ -295,6 +303,28 @@ fn show(text: &str) {
     let ask = move || pipe::send(&line, ANSWER);
     // Without the shell nobody shows it, which is no loss.
     let _ = thread::Builder::new().name("tiles-show".into()).spawn(ask);
+}
+
+/// Has a process of its own look, which also asks and downloads: this one neither waits nor goes online.
+fn look_for_update(way: &'static str) {
+    let look = move || {
+        let looks = std::env::current_exe().and_then(|exe| process::Command::new(exe).args(["update", way]).spawn());
+        // Not a word when nobody asked; the next one may start.
+        if looks.is_err() && way == "--ask" {
+            show("Mochi Tiles cannot look for a new version");
+        }
+    };
+    let _ = thread::Builder::new().name("tiles-update".into()).spawn(look);
+}
+
+/// Looks now and from time to time, or not any more.
+fn look_daily(window: Window, daily: bool) {
+    if daily {
+        look_for_update("--daily");
+        window.set_timer(UPDATE, UPDATE_MS);
+    } else {
+        window.kill_timer(UPDATE);
+    }
 }
 
 /// Says which shortcuts do nothing, since another program has them.
@@ -556,6 +586,7 @@ impl Run {
                 self.heard.changed.borrow_mut().extend(self.covered.keys().map(|id| WindowId::from_raw(*id)));
                 self.catch_up(window);
             }
+            WindowEvent::Timer(UPDATE) => look_for_update("--daily"),
             WindowEvent::DisplayChanged => self.screens_change(window),
             // After sleep everything is looked at again as well.
             WindowEvent::SettingChanged | WindowEvent::TimeChanged => {
@@ -792,6 +823,7 @@ impl Run {
             // Escape, which closed it.
             Command::EndMode if was_sheet => {}
             Command::EndMode => return self.end_mode().map(drop).ok_or("no mode is on".into()),
+            Command::Update => look_for_update("--ask"),
             Command::Pause => self.set_paused(!self.paused),
             Command::Quit => window::quit(),
             _ if own.is_none() => return Err("the window in front is none that Mochi Tiles arranges".into()),
@@ -1233,7 +1265,11 @@ impl Run {
                 break;
             }
             if let Some(settings) = settings {
+                let daily = self.config.updates.daily;
                 self.follow(settings);
+                if self.config.updates.daily != daily {
+                    look_daily(window, !daily);
+                }
             }
             changed.into_iter().for_each(|id| self.look_at(id, window));
             for news in news {

@@ -47,3 +47,4 @@ and hold here too unless one here says otherwise.
 | [0039](0039-review.md) | What a review of the code that touches windows found, and what changed | Accepted |
 | [0040](0040-releases.md) | A tag publishes a version; the C runtime is in the program | Accepted |
 | [0041](0041-shortcut-list.md) | A shortcut shows the list of shortcuts, over the screen and without taking the keyboard | Accepted |
+| [0042](0042-updates.md) | Updates are signed, looked for when asked, and installed after a click | Accepted |

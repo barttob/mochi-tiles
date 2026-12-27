@@ -18,4 +18,4 @@
 ## Limits
 
 - **The program is not signed**, so SmartScreen may warn. A certificate costs money every year.
-- Updates are downloaded by hand. Updates after a click need a signing key of their own (ROADMAP).
+- The first line of the notes is shown to those who update, so it has to say what is new without the rest ([0042](0042-updates.md)).

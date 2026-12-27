@@ -4,6 +4,9 @@ use std::path::PathBuf;
 
 use tiles_core::layout::Layout;
 
+use crate::release::Task;
+use crate::update::Way;
+
 pub const USAGE: &str = "\
 Usage:
   mochi-tiles start                        tile the open windows, and those that open, until quit
@@ -30,6 +33,8 @@ Usage:
       --light  --scale <percent>  --out <folder>
   mochi-tiles install                      install for this user, or update, and go on if it ran
       --sign-in <on|off>                   whether it starts when you sign in; without it as before
+  mochi-tiles update                       look for a new version at github.com
+      --install                            and install it, if there is one
   mochi-tiles uninstall                    put every window back and remove it, but keep the settings
       --everything                         the settings and what it remembers too
   mochi-tiles crash-test                   prove that windows come back, on windows it opens itself
@@ -71,6 +76,8 @@ pub enum Role {
     /// `place` is for trying it out, with a folder for everything.
     Install {
         sign_in: Option<bool>,
+        /// Says in a box, or by the shell, what came of it: an update has no terminal.
+        tell: bool,
         place: Option<PathBuf>,
     },
     Uninstall {
@@ -79,6 +86,12 @@ pub enum Role {
         ask: bool,
         place: Option<PathBuf>,
     },
+    Update {
+        way: Way,
+        place: Option<PathBuf>,
+    },
+    /// For whoever publishes Mochi Tiles.
+    Release(Task),
     CrashTest {
         runs: u32,
     },
@@ -127,7 +140,17 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
         "render" => Role::Render(Render { light: false, scale: 1.0, out: r"target\render".into() }),
         "check" => Role::Check { config: None },
         "restore" => Role::Restore { state: None },
-        "install" => Role::Install { sign_in: None, place: None },
+        "install" => Role::Install { sign_in: None, tell: false, place: None },
+        "update" => Role::Update { way: Way::Look, place: None },
+        "release" => {
+            let task = match (arguments.next().as_deref(), arguments.next()) {
+                (Some("keygen"), None) => Task::KeyGen,
+                (Some("copy-key"), None) => Task::CopyKey,
+                (Some("sign"), Some(file)) => Task::Sign(file.into()),
+                _ => return Err("release needs keygen, copy-key or sign <file>".into()),
+            };
+            Role::Release(task)
+        }
         "uninstall" => Role::Uninstall { everything: false, ask: false, place: None },
         "crash-test" => Role::CrashTest { runs: 100 },
         "keeper" => Role::Keeper { watch: 0, state: PathBuf::new() },
@@ -170,7 +193,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Role, String
                     _ => return Err("--sign-in is on or off".into()),
                 });
             }
-            (Role::Install { place, .. } | Role::Uninstall { place, .. }, "--in") => *place = Some(value()?.into()),
+            (Role::Install { tell, .. }, "--tell") => *tell = true,
+            (Role::Update { way: way @ Way::Look, .. }, "--install") => *way = Way::Install,
+            (Role::Update { way: way @ Way::Look, .. }, "--ask") => *way = Way::Ask,
+            (Role::Update { way: way @ Way::Look, .. }, "--daily") => *way = Way::Daily,
+            (Role::Install { place, .. } | Role::Uninstall { place, .. } | Role::Update { place, .. }, "--in") => {
+                *place = Some(value()?.into());
+            }
             (Role::Uninstall { everything, .. }, "--everything") => *everything = true,
             (Role::Uninstall { ask, .. }, "--ask") => *ask = true,
             (Role::Restore { state }, "--state") => *state = Some(value()?.into()),
@@ -219,8 +248,12 @@ mod tests {
         let run = Role::Run { command: "window.focus left".into(), json: true };
         assert_eq!((read("run window.focus left --json"), read("run --json").is_err()), (Ok(run), true));
         assert_eq!((read("state --json"), read("watch --json").is_err()), (Ok(Role::State { json: true }), true));
-        let install = Role::Install { sign_in: Some(false), place: None };
+        let install = Role::Install { sign_in: Some(false), tell: false, place: None };
         assert_eq!((read("install --sign-in off"), read("install --sign-in").is_err()), (Ok(install), true));
+        let update = Role::Update { way: Way::Install, place: None };
+        assert_eq!((read("update --install"), read("update --install --ask").is_err()), (Ok(update), true));
+        assert_eq!(read("release sign a.txt"), Ok(Role::Release(Task::Sign("a.txt".into()))));
+        assert!(read("release").is_err() && read("release sign").is_err());
         assert_eq!(read("restore"), Ok(Role::Restore { state: None }));
         assert_eq!(read("crash-test --runs 8"), Ok(Role::CrashTest { runs: 8 }));
         let keeper = Role::Keeper { watch: 42, state: "a.state".into() };

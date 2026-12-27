@@ -115,6 +115,11 @@ It shows `1 [2] 3! · (4)`: you are on 2, a window on 3 asks for attention, and 
 They are in `%APPDATA%\MochiTiles\tiles.toml` ([docs/config.md](docs/config.md)), and what you save there applies at once. Rules there say which windows float, are left
 alone, open on a workspace of their own or stay in sight on all of them. Colours, corners and motion are Mochi Shell's: change them there.
 
+### Updates
+
+`mochi-tiles update` looks for a new version and `mochi-tiles update --install` installs it: your windows go back, and are tiled again a moment later. The command `tiles.update` asks in a box,
+for a [shortcut](docs/config.md#mod-and-keys) or Mochi's Pop. To be told of new versions, put `daily = true` under `[updates]` in `tiles.toml`.
+
 ## When something goes wrong
 
 **A window is gone, or everything is in the wrong place:**
@@ -139,7 +144,7 @@ end it in Task Manager. Alt+Shift+E does the same as long as it works. Without i
 | It should not start at sign-in any more | `mochi-tiles install --sign-in off` |
 | It crashed | the windows come back by themselves. `mochi-tiles crashes` lists the reports, which stay on your PC |
 
-[docs/privacy.md](docs/privacy.md) lists everything it reads and keeps. It never goes online.
+[docs/privacy.md](docs/privacy.md) lists everything it reads and keeps. It goes online only to look for a new version, and only if you ask for that.
 
 ## For developers
 

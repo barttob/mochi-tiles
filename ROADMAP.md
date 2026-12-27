@@ -117,7 +117,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] Installer and uninstaller for one user ([0029](docs/decisions/0029-install.md)); CI tries it in the real places
 - [ ] Start at sign-in: written, to be tried
 - [x] Local crash reports ([0030](docs/decisions/0030-crash-reports.md))
-- [ ] Signed updates after a click (from `reference/tools/fresh/`, with this program's own names and **its own signing key**)
+- [ ] Signed updates after a click: written and tried with a key and a server for the test; the real key and two releases are left ([0042](docs/decisions/0042-updates.md)) (from `reference/tools/fresh/`, with this program's own names and **its own signing key**)
 - [ ] Releases from a tag, each with its symbol file ([0040](docs/decisions/0040-releases.md))
 - [x] Uninstalling and updating put every window back first
 - [x] README with pictures of the layouts, drawn by `render`, and what to do when something goes wrong, `restore` first

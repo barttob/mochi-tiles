@@ -228,6 +228,7 @@ fn words(command: &Command) -> (&'static str, String, Kind) {
         Command::StartMode(name) => ("Start the mode", name.clone(), Kind::Alone),
         Command::EndMode => alone("End the mode"),
         Command::Shortcuts => alone("Show or hide this list"),
+        Command::Update => alone("Look for a new version"),
         Command::Pause => alone("Pause, or go on"),
         Command::Quit => alone("Put every window back and quit"),
     }

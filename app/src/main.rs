@@ -11,18 +11,21 @@ mod crash;
 mod crash_test;
 mod drag;
 mod found;
+mod hex;
 mod install;
 mod memory;
 mod mover;
 mod overlay;
 mod overview;
 mod plan;
+mod release;
 mod render;
 mod resident;
 mod settings;
 mod sheet;
 mod shortcuts;
 mod tabs;
+mod update;
 mod view;
 mod watch;
 mod way_back;
@@ -34,6 +37,7 @@ use std::process::ExitCode;
 use args::Role;
 use install::Places;
 use tiles_windows::dialog;
+use update::Way;
 
 fn main() -> ExitCode {
     mochi_windows::system::attach_parent_console();
@@ -59,6 +63,8 @@ fn main() -> ExitCode {
     let in_a_box = match role {
         Role::Start { .. } => !dialog::has_output(),
         Role::Uninstall { ask, .. } => ask,
+        Role::Install { tell, .. } => tell,
+        Role::Update { way, .. } => way == Way::Ask,
         _ => false,
     };
     let done = match role {
@@ -80,8 +86,11 @@ fn main() -> ExitCode {
             resident::quit().map(|ran| println!("{}", if ran { "every window is back" } else { "it does not run" }))
         }
         Role::Restore { state } => restore(state),
-        Role::Install { sign_in, place } => Places::new(place).and_then(|places| {
+        Role::Install { sign_in, tell, place } => Places::new(place).and_then(|places| {
             let ran = install::install(&places, sign_in)?;
+            if tell {
+                update::tell(concat!("Mochi Tiles ", env!("CARGO_PKG_VERSION"), " is installed"));
+            }
             println!(
                 "Mochi Tiles is installed{}",
                 if ran { ", and runs again" } else { "; `mochi-tiles start` starts it" }
@@ -96,6 +105,8 @@ fn main() -> ExitCode {
             println!("Mochi Tiles is removed");
             Ok(())
         }),
+        Role::Update { way, place } => update::run(way, place),
+        Role::Release(task) => release::run(&task),
         Role::CrashTest { runs } => crash_test::run(runs),
         Role::Keeper { watch, state } => way_back::keep(watch, &state),
         Role::Overlay => overlay::role(),
