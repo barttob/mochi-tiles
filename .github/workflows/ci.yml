@@ -1,13 +1,27 @@
-# Checks every push and pull request. A tag such as v0.1.0 publishes that version (docs/decisions/0040-releases.md).
+# Checks every push and pull request. A push to main publishes the next version, a push to dev a preview
+# (docs/decisions/0043-branches.md).
 name: ci
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+# Releases go one at a time, so that two merges never take the same version.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'release' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   check:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The next version comes from the tags.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -19,6 +33,15 @@ jobs:
       - name: Test
         # Mochi's shared crates are tested where they are made.
         run: cargo test --workspace --exclude mochi-core --exclude mochi-glaze --exclude mochi-ui --exclude mochi-windows
+      - name: Version
+        id: version
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $preview = if ($env:GITHUB_REF -eq 'refs/heads/dev') { "preview.$env:GITHUB_RUN_NUMBER" } else { '' }
+          $version = scripts/version.ps1 -Preview $preview -Write
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Mochi Tiles $version"
       - name: Release build
         run: cargo build --release
       - name: Program size
@@ -73,42 +96,102 @@ jobs:
 
   release:
     needs: check
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
-    # Has the key that updates are signed with.
+    # Has the key that updates are signed with, and gives it only to main.
     environment: release
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           name: program
           path: program
-      - name: Publish
+      - name: Notes
+        id: notes
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $last = git tag -l 'v*' --merged HEAD --sort=-v:refname | Select-Object -First 1
+          # A subject that starts with "Internal: " is for those who work on Mochi Tiles, not for those who use it.
+          $changes = @(git log --no-merges --format=%s "$last..HEAD" | Where-Object { $_ -notlike 'Internal: *' })
+          if (-not $changes) { $changes = @('Small changes behind the scenes') }
+          $line = ($changes | Select-Object -First 3) -join '; '
+          if ($changes.Count -gt 3) { $line += "; and $($changes.Count - 3) more" }
+          $text = ($changes | ForEach-Object { "- $_" }) -join "`n"
+          $text += "`n`nIf you have 0.1.3 or newer, ``mochi-tiles update --install`` installs it. Otherwise download ``MochiTilesSetup.exe`` and " +
+            "run it. Windows may warn, since the program is not signed: *More info*, then *Run anyway*. The [README]" +
+            "(https://github.com/$env:GITHUB_REPOSITORY#readme) shows how to use it.`n`n" +
+            "[All changes](https://github.com/$env:GITHUB_REPOSITORY/compare/$last...$env:GITHUB_SHA)"
+          Set-Content notes.md $text -Encoding utf8
+          "line=$line" >> $env:GITHUB_OUTPUT
+      - name: Sign
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
           MOCHI_TILES_UPDATE_KEY: ${{ secrets.MOCHI_TILES_UPDATE_KEY }}
+          NOTES: ${{ steps.notes.outputs.line }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          if ((Get-Content Cargo.toml) -notcontains "version = `"$($tag.Substring(1))`"") { throw "Cargo.toml does not say $tag" }
+          if (-not $env:MOCHI_TILES_UPDATE_KEY) { throw 'The release environment has no secret MOCHI_TILES_UPDATE_KEY.' }
           New-Item -ItemType Directory dist | Out-Null
           Move-Item program/mochi-tiles.exe dist/MochiTilesSetup.exe
           Move-Item program/mochi_tiles.pdb dist/mochi_tiles.pdb
           Get-Content LICENSE, mochi/assets/fonts/OFL-*.txt | Set-Content dist/LICENSES.txt
           $sum = (Get-FileHash dist/MochiTilesSetup.exe -Algorithm SHA256).Hash.ToLower()
           "$sum  MochiTilesSetup.exe" | Set-Content dist/SHA256SUMS.txt
-          # What installed copies read. The first line of the notes is all that they show of what is new.
-          if (-not $env:MOCHI_TILES_UPDATE_KEY) { throw 'The release environment has no secret MOCHI_TILES_UPDATE_KEY.' }
+          # What installed copies read.
           $setup = Get-Item dist/MochiTilesSetup.exe
-          $notes = (Get-Content "docs/releases/$tag.md" -TotalCount 1) -replace '[*`]'
           $update = "$PWD/dist/mochi-tiles-update.txt"
-          $lines = "version=$($tag.Substring(1))", "url=https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($setup.Name)",
-            "size=$($setup.Length)", "sha256=$sum", "notes=$notes"
+          $lines = "version=$env:VERSION", "url=https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:VERSION/$($setup.Name)",
+            "size=$($setup.Length)", "sha256=$sum", "notes=$($env:NOTES -replace '[*`]')"
           [IO.File]::WriteAllText($update, ($lines -join "`n") + "`n")
           & $setup.FullName release sign $update 2>&1 | Out-String | Write-Host
           if (-not (Test-Path "$update.sig")) { throw 'The update could not be signed.' }
-          gh release create $tag (Get-ChildItem dist).FullName `
-            --verify-tag --title "Mochi Tiles $($tag.Substring(1))" --notes-file "docs/releases/$tag.md" --latest
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:VERSION" (Get-ChildItem dist).FullName `
+            --target $env:GITHUB_SHA --title "Mochi Tiles $env:VERSION" --notes-file notes.md --latest
           if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }
+
+  preview:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: windows-latest
+    concurrency:
+      group: publish-preview
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: program
+      - name: Publish the preview and remove the one before
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          Rename-Item mochi-tiles.exe MochiTilesSetup.exe
+          $tag = "preview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag MochiTilesSetup.exe mochi_tiles.pdb --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
+            --title "Mochi Tiles $env:VERSION" --notes "Built from commit $env:GITHUB_SHA on dev, for trying out." `
+            --prerelease --latest=false
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the preview failed; the one before stays.' }
+
+          $previews = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" `
+            --jq '.[] | select(.prerelease and (.draft | not)) | .tag_name'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list the previews.' }
+          foreach ($previous in $previews) {
+            if ($previous -cmatch '^preview-[0-9]+-[0-9]+$' -and $previous -ne $tag) {
+              gh release delete $previous --repo $env:GITHUB_REPOSITORY --cleanup-tag --yes
+              if ($LASTEXITCODE -ne 0) { throw "Could not delete preview $previous." }
+            }
+          }

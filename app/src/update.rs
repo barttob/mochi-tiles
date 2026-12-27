@@ -238,8 +238,10 @@ fn numbers(version: &str) -> Option<[u32; 3]> {
     all.try_into().ok()
 }
 
+/// Only a full release is ever offered. A preview, such as 0.1.4-preview.12, comes before the release of its numbers.
 fn is_newer(version: &str, than: &str) -> bool {
-    matches!((numbers(version), numbers(than)), (Some(new), Some(old)) if new > old)
+    let (old, is_preview) = than.split_once('-').map_or((than, false), |(numbers, _)| (numbers, true));
+    matches!((numbers(version), numbers(old)), (Some(new), Some(old)) if new > old || is_preview && new == old)
 }
 
 #[cfg(test)]
@@ -296,6 +298,8 @@ mod tests {
         for wrong in ["0.1.2", "0.1.1", "v9.0.0", "9.0", "9.0.0-beta", "9..0", "+9.0.0", ""] {
             assert!(!is_newer(wrong, "0.1.2"), "{wrong}");
         }
+        assert!(is_newer("0.1.4", "0.1.4-preview.12") && is_newer("0.1.5", "0.1.4-preview.12"));
+        assert!(!is_newer("0.1.3", "0.1.4-preview.12") && !is_newer("0.1.4-preview.13", "0.1.4-preview.12"));
     }
 
     #[test]

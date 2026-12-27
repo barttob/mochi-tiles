@@ -1,5 +1,8 @@
 # 0040: A tag makes a release
 
+Since [0043](0043-branches.md) a push to `main` publishes, not a tag, and the notes come from the commits. What is published, the C runtime and
+the checks are as here.
+
 ## Decision
 
 - **A tag `v<version>` publishes that version**, built and checked on GitHub: `MochiTilesSetup.exe`, its SHA-256, the licences of what is in it, and the symbol file for crash
@@ -9,13 +12,6 @@
   on every PC that builds it and would not have started on a new one. CI looks for it.
 - **CI installs and uninstalls it in the real places** at each push: the program's folder, the Start menu, the list of apps, PATH and the start at sign-in.
 
-## To make one
-
-1. Set `version` in `Cargo.toml` and write `docs/releases/v<version>.md`.
-2. Push that, and wait until CI is green.
-3. `git tag -a v<version> -m "Mochi Tiles <version>"`, then `git push origin v<version>`.
-
 ## Limits
 
 - **The program is not signed**, so SmartScreen may warn. A certificate costs money every year.
-- The first line of the notes is shown to those who update, so it has to say what is new without the rest ([0042](0042-updates.md)).

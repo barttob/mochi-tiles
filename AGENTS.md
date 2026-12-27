@@ -107,6 +107,9 @@ cargo run -- install --in <folder>                         # tries installing ou
 scripts/sync-mochi.ps1 -From <checkout of Mochi>           # the shared code
 ```
 
+**Branches and releases** (`docs/decisions/0043-branches.md`). Work on `dev`, never on `main`. Every push to `main` that passes CI is published as the next
+version, so merge `dev` into `main` only when the user asks for a release. A push to `dev` publishes a preview.
+
 ## Budgets
 
 | What | Limit |

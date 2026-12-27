@@ -27,8 +27,9 @@
 With two builds, 0.1.2 and 0.1.3, a key and a server for the test, and windows of its own: by command and by the box, in 2 to 3 seconds, with every tile as before; refused were a changed text, another key, another program, another address and an older version, and
 the one that ran went on. Daily looks once, and saying no, no network and an install that fails were tried too.
 
+From GitHub: a build that called itself 0.1.2 replaced itself with the published 0.1.3 in 1.5 seconds, in a folder for the test.
+
 ## Limits
 
-- Not tried from GitHub: that takes two releases with the key.
 - 0.1.2 and older cannot look for updates; the first version that can is installed by hand.
 - Nothing is seen while it downloads.
