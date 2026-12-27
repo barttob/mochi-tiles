@@ -4,8 +4,11 @@ use mochi_core::geometry::Rect;
 use mochi_core::snap::Dir;
 
 use crate::Id;
-use crate::layout::{Layout, MASTERS, Master, Room, Strip, beside};
+use crate::layout::{Layout, MASTERS, Master, Room, Strip, beside, centred};
 use crate::tree::{Axis, RATIO, Tree};
+
+/// How much of the screen a window gets at most, each way, when it is taken out of its tile.
+const LOOSE: f32 = 0.6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
@@ -300,10 +303,18 @@ impl Workspace {
     }
 
     /// Lets a tiled window float where it is, or tiles a floating one.
+    /// Takes a window out of its tile, or puts it back into one. It floats in the middle, no larger than `LOOSE` of the screen: where its
+    /// tile was, nobody could tell that anything happened.
     pub fn toggle_floating(&mut self, id: Id, room: &Room) {
-        if let Some((_, place)) = self.places(room).into_iter().find(|(other, _)| *other == id) {
+        if let Some((_, tile)) = self.places(room).into_iter().find(|(other, _)| *other == id) {
+            let least = room.least(id);
+            let most = |space: i32| (space as f32 * LOOSE) as i32;
+            let size = (
+                tile.width.min(most(room.area.width)).max(least.0),
+                tile.height.min(most(room.area.height)).max(least.1),
+            );
             self.untile(id);
-            self.floating.push((id, place));
+            self.floating.push((id, centred(size, room.area, room.area)));
         } else if self.floats(id).is_some() {
             self.floating.retain(|(other, _)| *other != id);
             self.tiled.insert(id, self.last_tiled());
@@ -636,9 +647,21 @@ mod tests {
         assert!(!w.shift(Dir::Left, &room(&Smallest::new())));
         w.toggle_floating(5, &room(&Smallest::new()));
         assert_eq!((w.places(&room(&Smallest::new())).len(), w.floats(5)), (3, None));
-        let tile = w.places(&room(&Smallest::new()))[2].1;
         w.toggle_floating(5, &room(&Smallest::new()));
-        assert_eq!((w.places(&room(&Smallest::new())).len(), w.focused(), w.floats(5)), (2, Some(5), Some(tile)));
+        assert_eq!((w.places(&room(&Smallest::new())).len(), w.focused()), (2, Some(5)));
+    }
+
+    #[test]
+    fn a_window_that_starts_to_float_is_seen_to() {
+        let floats = |count: Id, smallest: Smallest| {
+            let mut w = with(count);
+            w.toggle_floating(count, &room(&smallest));
+            w.floats(count).unwrap()
+        };
+        assert_eq!(floats(1, Smallest::new()), Rect::new(320, 180, 960, 540), "smaller than the whole screen");
+        // Its tile was 796 by 446, at the lower right.
+        assert_eq!(floats(3, Smallest::new()), Rect::new(402, 227, 796, 446), "a small one keeps its size");
+        assert_eq!(floats(1, Smallest::from([(1, (1200, 300))])), Rect::new(200, 180, 1200, 540), "what it needs");
     }
 
     #[test]
