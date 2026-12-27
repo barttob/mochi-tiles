@@ -4,7 +4,8 @@
 # Mochi Tiles
 
 A calm tiling window manager for Windows 11, lit by your wallpaper.<br>
-A companion to [Mochi Shell](https://github.com/barttob/mochi). It works without it too.
+A companion to [Mochi Shell](https://github.com/barttob/mochi). It works without it too.<br>
+**[Website](https://barttob.github.io/mochi-suite/#tiles)**
 </div>
 
 > [!NOTE]
