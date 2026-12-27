@@ -4,6 +4,7 @@ pub mod cloak;
 pub mod desktops;
 pub mod dialog;
 pub mod environment;
+pub mod games;
 pub mod hiding;
 pub mod limits;
 pub mod mouse;

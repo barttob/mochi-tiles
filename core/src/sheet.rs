@@ -185,6 +185,7 @@ fn words(command: &Command) -> (&'static str, String, Kind) {
     let alone = |what| (what, String::new(), Kind::Alone);
     match command {
         Command::Focus(dir) => side("Go to the window", dir),
+        Command::FocusFloating => alone("Go to the floating windows, and back"),
         Command::Move(Dir::Left) => ("Move the window", "left".into(), Kind::Side),
         Command::Move(Dir::Right) => ("Move the window", "right".into(), Kind::Side),
         Command::Move(Dir::Up) => ("Move the window", "up".into(), Kind::Side),

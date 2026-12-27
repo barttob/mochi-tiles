@@ -30,5 +30,5 @@
 ## Limits
 
 - When a screen comes back, its windows stay where they went. Going back is for phase 2.
-- No direction leads to a floating window; only opening one or a click does.
+- No direction leads to a floating window; opening one, a click or `window.focus floating` does.
 - The random runs have nine windows at most. With many more, new ones float (0011).

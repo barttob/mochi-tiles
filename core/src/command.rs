@@ -11,6 +11,8 @@ use crate::layout::{Layout, Side};
 pub enum Command {
     /// Goes to the window that way, or on to the next screen.
     Focus(Dir),
+    /// Goes to the next floating window, and after the last one back to the tiles.
+    FocusFloating,
     /// Has the window in use change places with the one that way, or go to the next screen.
     Move(Dir),
     /// Makes the window in use wider (right), narrower (left), taller (down) or lower (up).
@@ -160,11 +162,12 @@ const DIRS: [(Dir, &str); 4] = [(Dir::Left, "left"), (Dir::Right, "right"), (Dir
 
 impl Command {
     /// Every command with its default shortcut; an empty one has none.
-    pub const DEFAULTS: [(&str, &str); 77] = [
+    pub const DEFAULTS: [(&str, &str); 78] = [
         ("window.focus left", "Mod+H"),
         ("window.focus down", "Mod+J"),
         ("window.focus up", "Mod+K"),
         ("window.focus right", "Mod+L"),
+        ("window.focus floating", "Mod+Shift+V"),
         ("window.urgent", "Mod+U"),
         ("window.move left", "Mod+Shift+H"),
         ("window.move down", "Mod+Shift+J"),
@@ -242,7 +245,11 @@ impl Command {
 
     /// What each command does, for people and scripts: its name, what it takes, and the words.
     pub const ABOUT: [(&str, &str, &str); 35] = [
-        ("window.focus", DIR, "Go to the window that way, or on to the next screen; or to the window with that id"),
+        (
+            "window.focus",
+            "left|right|up|down|floating",
+            "Go to the window that way, or on to the next screen; to the next floating one; or to the one with that id",
+        ),
         ("window.urgent", "", "Go to the window whose program asked for attention last"),
         ("window.move", DIR, "Change places with the window that way, or go to the next screen"),
         ("window.grow", DIR, "Make the window wider (right), narrower (left), taller (down) or lower (up)"),
@@ -293,7 +300,10 @@ impl Command {
                 .ok_or(format!("{name} needs a workspace, such as 1 or mail"))
         };
         let (command, takes_one) = match name {
-            "window.focus" => (Self::Focus(dir()?), true),
+            "window.focus" if argument == Some("floating") => (Self::FocusFloating, true),
+            "window.focus" => {
+                (Self::Focus(dir().map_err(|_| "window.focus needs left, right, up, down or floating")?), true)
+            }
             "window.move" => (Self::Move(dir()?), true),
             "window.grow" => (Self::Grow(dir()?), true),
             "layout.use" => {
@@ -374,6 +384,7 @@ impl fmt::Display for Command {
         let word = |dir: &Dir| DIRS.iter().find(|(other, _)| other == dir).map_or("", |(_, word)| word);
         match self {
             Self::Focus(dir) => write!(f, "window.focus {}", word(dir)),
+            Self::FocusFloating => f.write_str("window.focus floating"),
             Self::Move(dir) => write!(f, "window.move {}", word(dir)),
             Self::Grow(dir) => write!(f, "window.grow {}", word(dir)),
             Self::Show(name) => write!(f, "workspace.show {name}"),

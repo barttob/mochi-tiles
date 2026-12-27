@@ -52,6 +52,7 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt and the right button | resize it |
 | Alt+R | resize with the arrows or H, J, K, L, until Escape |
 | Alt+V, Alt+F, Alt+Q | let it float, give it the whole screen, close it |
+| Alt+Shift+V | go to the next floating window, and after the last one back to the tiles |
 | Alt+T, Alt+M | turn the split, next layout |
 | Alt+G | make the window a group: what opens next shares its tile, with tabs; again, and each has its own |
 | Alt+N, Alt+Shift+N | the next tab, the one before |
@@ -63,7 +64,7 @@ Without `--only`, `start` tiles the windows of every program.
 | Alt+S | the scratchpad: windows that drop in over the others, and go again; with Shift, send the window there |
 | Alt+U | the window whose program asked for attention last |
 | **Alt+I** | **show every shortcut**, as your settings have them; again, Escape or a click, and the list is gone |
-| Alt+Shift+P | pause, for a game or a program that needs these keys; again to go on |
+| Alt+Shift+P | pause, for a program that needs these keys; again to go on. A game with the whole screen gets them by itself |
 | Alt+Shift+E | put every window back and quit |
 
 [docs/config.md](docs/config.md#mod-and-keys) says how to change them. Scripts and Mochi's Pop can do the same with `mochi-tiles run workspace.show 2`;

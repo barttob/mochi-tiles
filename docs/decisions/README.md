@@ -45,6 +45,8 @@ and hold here too unless one here says otherwise.
 | [0037](0037-gliding.md) | Windows may glide to another place, with their new size at once; off, until somebody likes it | On trial |
 | [0038](0038-overview.md) | A picture of all workspaces is part of this program; finding a window stays with the shell's Spread | Accepted |
 | [0039](0039-review.md) | What a review of the code that touches windows found, and what changed | Accepted |
-| [0040](0040-releases.md) | A tag publishes a version; the C runtime is in the program | Accepted |
+| [0040](0040-releases.md) | A tag publishes a version; the C runtime is in the program | Accepted; the tag replaced by 0043 |
 | [0041](0041-shortcut-list.md) | A shortcut shows the list of shortcuts, over the screen and without taking the keyboard | Accepted |
 | [0042](0042-updates.md) | Updates are signed, looked for when asked, and installed after a click | Accepted |
+| [0043](0043-branches.md) | Work is on `dev`; a push to `main` publishes the next version, one to `dev` a preview | Accepted |
+| [0044](0044-games.md) | While a game has a whole screen it gets the keys; Windows' own list says what a game is | Accepted |

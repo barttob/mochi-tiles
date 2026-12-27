@@ -28,11 +28,12 @@ command is taken from the default that had it. Several for one command have comm
 | Command | Default | What it does |
 | --- | --- | --- |
 | `window.focus left` (`down`, `up`, `right`) | Mod+H (J, K, L) | goes to the window that way, or on to the next screen |
+| `window.focus floating` | Mod+Shift+V | goes to the next floating window of the workspace, and after the last one back to the tiles |
 | `window.urgent` | Mod+U | goes to the window whose program asked for attention last, on whatever workspace; again, to the one before |
 | `window.move left` (`down`, `up`, `right`) | Mod+Shift+H (J, K, L) | changes places with the window that way, or goes to the next screen |
 | `window.grow right`, `window.grow left` | Mod+Plus, Mod+Minus | wider, narrower; hold it to go on |
 | `window.grow down`, `window.grow up` | Mod+Shift+Plus, Mod+Shift+Minus | taller, lower |
-| `window.float` | Mod+V | takes the window out of its tile, to the middle of the screen and no larger than 60% of it; or puts it back into one |
+| `window.float` | Mod+V | takes the window out of its tile, to the middle of the screen and no larger than 60% of it; or puts it back into one. One that floats only because there was no room gets a tile by itself when another window closes or goes elsewhere, unless you moved it |
 | `window.pin` | none | has the window float on every workspace, above others; again, and it is an ordinary one |
 | `window.fullscreen` | Mod+F | the whole screen but for the taskbar and Mochi's Bar, or back |
 | `window.close` | Mod+Q | closes it, as its own button does |
@@ -203,6 +204,14 @@ A click with `Mod` held still goes to the program, but a drag does not. Set `dra
 | Option | Default | What it does |
 | --- | --- | --- |
 | `windows` | `false` | `true`: tiled windows glide to another place. On trial. Without `motion` in Mochi Shell's `[glaze]`, or with animations off in Windows, they do not |
+
+## [games]
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `shortcuts` | `false` | `true`: the shortcuts work also while a game has the whole screen. Otherwise the game gets the keys, and only `tiles.pause` and `tiles.quit` stay |
+
+What a game is, Windows says. A video in a browser is none. For a game that Windows does not know, pause with Mod+Shift+P.
 
 ## [updates]
 

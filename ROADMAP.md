@@ -38,7 +38,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 
 ### Done when
 - [x] 100 ends by force (`Stop-Process -Force`) at random moments leave every window visible and where it was
-- [ ] The same after Explorer restarts, after signing out and in, and with the watching process ended as well (then with `restore`)
+- [x] The same after Explorer restarts, and with the watching process ended as well (then with `restore`)
+- [ ] The same after signing out and in
 - [x] Every limit found is in `docs/windows.md` or a decision record
 
 | If this fails | Then |
@@ -117,8 +118,8 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] Installer and uninstaller for one user ([0029](docs/decisions/0029-install.md)); CI tries it in the real places
 - [ ] Start at sign-in: written, to be tried
 - [x] Local crash reports ([0030](docs/decisions/0030-crash-reports.md))
-- [ ] Signed updates after a click: written and tried with a key and a server for the test; the real key and two releases are left ([0042](docs/decisions/0042-updates.md)) (from `reference/tools/fresh/`, with this program's own names and **its own signing key**)
-- [ ] Releases from a tag, each with its symbol file ([0040](docs/decisions/0040-releases.md))
+- [x] Signed updates after a click ([0042](docs/decisions/0042-updates.md)) (from `reference/tools/fresh/`, with this program's own names and **its own signing key**)
+- [ ] Releases from `main` and previews from `dev`, each with its symbol file ([0043](docs/decisions/0043-branches.md))
 - [x] Uninstalling and updating put every window back first
 - [x] README with pictures of the layouts, drawn by `render`, and what to do when something goes wrong, `restore` first
 - [ ] A real picture of a desktop in the README, taken by whoever's desktop it is

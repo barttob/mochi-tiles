@@ -156,6 +156,8 @@ pub struct World {
     urgent: Vec<Id>,
     /// Those that are on every workspace that is shown, as long as they float.
     pub(crate) pinned: Vec<Id>,
+    /// Those that float only until there is room for them.
+    waiting: Vec<Id>,
     /// The tile, and its side, where the next window opens.
     next: Option<(Id, Dir)>,
 }
@@ -182,6 +184,7 @@ impl World {
             scratchpads: config.scratchpads(),
             urgent: Vec::new(),
             pinned: Vec::new(),
+            waiting: Vec::new(),
             next: None,
         }
     }
@@ -909,6 +912,7 @@ impl World {
         if !self.is_floating(id) {
             self.toggle_floating();
         }
+        self.stay_floating(id);
         self.pinned.push(id);
         self.gather_pinned();
     }
@@ -962,14 +966,55 @@ impl World {
         // Only the dwindle layout has more than one place for it.
         if workspace.floats(id).is_none() && !workspace.fits(&room) && !workspace.find_room(id, &room) {
             workspace.float(id, place);
+            self.wait(id);
             return false;
         }
         true
     }
 
+    fn wait(&mut self, id: Id) {
+        if !self.waiting.contains(&id) {
+            self.waiting.push(id);
+        }
+    }
+
+    /// Has a floating window get a tile as soon as there is room, as one does that found none when it opened.
+    pub fn wait_for_room(&mut self, id: Id) {
+        if let Some(at) = self.spot_of(id).filter(|at| self.workspace_at(*at).is_floating(id)) {
+            self.wait(id);
+            self.seat(at);
+        }
+    }
+
+    /// The user gave a floating window its place, so it does not wait for a tile any more.
+    pub fn stay_floating(&mut self, id: Id) {
+        self.waiting.retain(|other| *other != id);
+    }
+
+    /// Tiles the windows of a workspace that waited for room, those that waited longest first, as far as there is some now. Nobody
+    /// else's arrangement changes for one that still finds none.
+    fn seat(&mut self, at: Spot) {
+        for id in self.waiting.clone() {
+            let (workspace, room) = self.space(at);
+            // One that has the whole screen would lose it to a tile that is in use.
+            if workspace.floats(id).is_none() || workspace.fullscreen().is_some() {
+                continue;
+            }
+            let before = workspace.clone();
+            workspace.toggle_floating(id, &room);
+            if workspace.fits(&room) || workspace.find_room(id, &room) {
+                self.stay_floating(id);
+            } else {
+                *workspace = before;
+            }
+        }
+    }
+
     pub fn close(&mut self, id: Id) {
         if let Some(at) = self.spot_of(id) {
             self.space(at).0.close(id);
+            self.stay_floating(id);
+            self.seat(at);
             self.smallest.remove(&id);
             self.urgent.retain(|other| *other != id);
             self.pinned.retain(|other| *other != id);
@@ -1128,6 +1173,13 @@ impl World {
         true
     }
 
+    /// Goes to the next window that floats on the workspace in use, and after the last one back to the tiles. False when there is no
+    /// other.
+    pub fn focus_floating(&mut self) -> bool {
+        let next = self.current().workspace.next_floating();
+        next.inspect(|id| self.go_to(*id)).is_some()
+    }
+
     /// Has the window in use change places with the one in direction `dir`; at the edge, and when it floats, it goes to
     /// the next screen that way. False when there is neither.
     pub fn shift(&mut self, dir: Dir) -> bool {
@@ -1178,6 +1230,7 @@ impl World {
         let has_room = self.find_room(at, id, place);
         if has_room {
             self.pinned.retain(|other| *other != id);
+            self.stay_floating(id);
         }
         has_room
     }
@@ -1199,6 +1252,7 @@ impl World {
 
     /// Has a window float where it is, for one that does not stay in its tile.
     pub fn float(&mut self, id: Id, place: Rect) {
+        self.stay_floating(id);
         if let Some(at) = self.spot_of(id) {
             self.space(at).0.float(id, place);
         }
@@ -1302,9 +1356,15 @@ impl World {
         let float = self.desks[from].workspace.close(id);
         // With the whole screen it is seen elsewhere than where it floats.
         let was = float.or(seen).unwrap_or(new);
+        // Taken there by its floating place, it keeps that.
+        let may_wait = place.is_none();
         let place = place.unwrap_or_else(|| carried(was, old, new));
         self.space(to).0.open(id, float.is_some().then_some(place));
         self.find_room(to, id, place);
+        self.seat(self.shown(from));
+        if may_wait {
+            self.seat(to);
+        }
         self.uncover_left(from);
         self.gather_pinned();
     }
@@ -1736,6 +1796,8 @@ mod tests {
             assert_eq!(all.len(), count, "each is in one group: {told}");
         }
         assert!(w.current < w.desks.len());
+        let floats = |id: &Id| w.workspace_of(*id).is_some_and(|workspace| workspace.is_floating(*id));
+        assert!(w.waiting.iter().all(floats), "{:?} wait: {told}", w.waiting);
         let here = &w.current().workspace;
         assert!(w.focused().map_or(here.recent().is_empty(), |id| seen.contains(&id)), "{told}");
         assert!(w.desks.iter().enumerate().all(|(at, desk)| desk.under.is_none() || at == w.current), "{told}");
@@ -1774,7 +1836,7 @@ mod tests {
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
-                let what = random.below(47);
+                let what = random.below(48);
                 let name = ["1", "2", "3", "7", "mail"][random.below(5)];
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
@@ -1889,6 +1951,10 @@ mod tests {
                     44 => drop(w.join(dir)),
                     45 => drop(w.leave_group()),
                     46 => drop(w.next_tab(random.below(2) == 0)),
+                    47 => {
+                        let used = w.focused();
+                        assert_eq!(w.focus_floating(), w.focused() != used, "{told}");
+                    }
                     41 => {
                         let side = (random.below(2) == 0).then_some(dir);
                         assert!(w.choose_next(side) || w.next.is_none(), "{told}");
@@ -1937,6 +2003,70 @@ mod tests {
         assert_eq!((w.smallest(1), w.smallest(2)), ((600, 0), (0, 0)));
         w.toggle_floating();
         assert!(w.is_floating(12), "there is still no room for it");
+    }
+
+    #[test]
+    fn a_window_that_found_no_room_gets_a_tile_when_there_is_some() {
+        let full = || {
+            let mut w = World::new(vec![screen("A", 0, 0, 1000, 700, 1.0)], &Config::default()).unwrap();
+            let mut waits = Vec::new();
+            for id in 1.. {
+                if w.open(id, "A", Rect::new(200, 100, 640, 480), false) {
+                    waits.push(id);
+                }
+                if waits.len() == 2 {
+                    break;
+                }
+            }
+            (w, waits[0], waits[1])
+        };
+        let (mut w, first, second) = full();
+        let tiles = |w: &World| w.places().into_iter().filter(|(id, _)| !w.is_floating(*id)).collect::<Vec<_>>();
+        w.close(1);
+        assert_eq!((w.is_floating(first), w.is_floating(second), w.focused()), (false, true, Some(second)));
+        let before = tiles(&w);
+        w.wait_for_room(second);
+        assert_eq!((w.is_floating(second), tiles(&w)), (true, before), "nothing moves for one that finds none");
+        w.focus(2);
+        w.minimise(2);
+        assert!(w.is_floating(second), "that one comes back");
+        w.focus(3);
+        assert!(w.send_to("mail") && !w.is_floating(second), "one that goes elsewhere leaves room too");
+
+        let (mut w, first, second) = full();
+        w.moved(first, Rect::new(10, 10, 640, 480));
+        w.stay_floating(first);
+        w.close(1);
+        assert!(w.is_floating(first) && !w.is_floating(second), "its user gave it a place");
+        let (mut w, first, second) = full();
+        w.focus(second);
+        w.send_to("mail");
+        assert!(!w.is_floating(second) && w.is_floating(first), "there is room where it goes");
+        w.focus(2);
+        w.toggle_fullscreen();
+        w.close(1);
+        assert!(w.is_fullscreen(2) && w.is_floating(first));
+    }
+
+    #[test]
+    fn the_keyboard_goes_round_the_floating_windows_and_back() {
+        let mut w = world();
+        let place = Rect::new(100, 100, 400, 300);
+        assert!(!w.focus_floating());
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "A", Rect::default(), false);
+        assert!(!w.focus_floating(), "none floats");
+        w.open(3, "A", place, true);
+        w.open(4, "A", place, true);
+        w.open(5, "B", place, true);
+        w.focus(1);
+        let mut round = || w.focus_floating().then(|| w.focused().unwrap());
+        assert_eq!([round(), round(), round(), round()], [4, 3, 1, 4].map(Some), "to the tile it came from");
+        w.close(1);
+        w.close(2);
+        assert!(w.focus_floating() && w.focused() == Some(3) && w.focus_floating() && w.focused() == Some(4));
+        w.close(3);
+        assert!(!w.focus_floating() && w.focused() == Some(4));
     }
 
     #[test]

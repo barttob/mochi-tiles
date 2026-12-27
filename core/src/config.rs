@@ -31,6 +31,7 @@ pub struct Config {
     pub gaps: Gaps,
     pub mouse: Mouse,
     pub motion: Motion,
+    pub games: Games,
     pub updates: Updates,
     /// What is different about some workspaces, by name.
     #[serde(rename = "workspace")]
@@ -53,6 +54,7 @@ impl Default for Config {
             gaps: Gaps::default(),
             mouse: Mouse::default(),
             motion: Motion::default(),
+            games: Games::default(),
             updates: Updates::default(),
             workspaces: Workspaces::new(),
             rules: Vec::new(),
@@ -155,6 +157,13 @@ impl Default for Mouse {
 pub struct Motion {
     /// Windows glide to another place, if Mochi's own things move too.
     pub windows: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Games {
+    /// Whether the shortcuts stay ours while a game has a whole screen. Pausing and quitting always do.
+    pub shortcuts: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -553,6 +562,7 @@ pub const TEMPLATE: &str = "\
 # \"window.focus down\" = \"Mod+J\"
 # \"window.focus up\" = \"Mod+K\"
 # \"window.focus right\" = \"Mod+L\"
+# \"window.focus floating\" = \"Mod+Shift+V\"  # goes to the next floating window, and after the last one back to the tiles
 # \"window.urgent\" = \"Mod+U\"              # goes to the window that asked for attention last
 # \"window.move left\" = \"Mod+Shift+H\"     # changes places with the window that way, or goes to the next screen
 # \"window.move down\" = \"Mod+Shift+J\"
@@ -653,6 +663,9 @@ pub const TEMPLATE: &str = "\
 # [motion]
 # windows = false               # true: windows glide to another place. On trial
 
+# [games]
+# shortcuts = false             # true: the shortcuts work also while a game has the whole screen
+
 # [updates]
 # daily = false                 # true: looks at github.com once a day for a new version, and says so. Installs nothing by itself
 
@@ -711,6 +724,7 @@ mod tests {
         assert_eq!(line("[workspace.1]\ngap = 4"), 2);
         assert_eq!(line("[gaps]\nalone = 0"), 2);
         assert_eq!(line("[motion]\nwindows = 160"), 2);
+        assert_eq!(line("[games]\nshortcuts = 'on'"), 2);
         assert_eq!(line("\nmod = 'Hyper'"), 2);
         assert_eq!(line("mod = ''"), 1);
         assert_eq!(line("[mouse]\ndrag = 'Alt'"), 2);

@@ -24,14 +24,24 @@ pub struct Shortcuts {
     /// Keys of shortcuts that are down since their first press.
     held: Vec<u16>,
     paused: bool,
+    /// A game has a whole screen, and every key but those that work while paused.
+    game: bool,
     /// Mochi's Pop is open, which has Alt and the digits for its rows.
     pop: bool,
 }
 
 impl Shortcuts {
     pub fn register(window: Window, shortcuts: Vec<(Hotkey, Command)>) -> Self {
-        let mut all =
-            Self { window, all: Vec::new(), base: 0, ends: false, held: Vec::new(), paused: false, pop: false };
+        let mut all = Self {
+            window,
+            all: Vec::new(),
+            base: 0,
+            ends: false,
+            held: Vec::new(),
+            paused: false,
+            game: false,
+            pop: false,
+        };
         all.replace(shortcuts);
         all
     }
@@ -92,6 +102,16 @@ impl Shortcuts {
         self.take();
     }
 
+    /// While a game has a whole screen it gets the keys. True when that changed.
+    pub fn set_game(&mut self, game: bool) -> bool {
+        let changed = self.game != game;
+        if changed {
+            self.game = game;
+            self.take();
+        }
+        changed
+    }
+
     /// While Pop is open its keys are free for it.
     pub fn set_pop(&mut self, open: bool) {
         if self.pop != open {
@@ -106,7 +126,7 @@ impl Shortcuts {
         let of_mode: Vec<Hotkey> = self.all[self.base..].iter().map(|(key, ..)| *key).collect();
         for (id, (key, command, ours)) in self.all.iter_mut().enumerate() {
             let hidden = id < self.base && of_mode.contains(key);
-            let wanted = !hidden && is_wanted(key, command, self.paused, self.pop);
+            let wanted = !hidden && is_wanted(key, command, self.paused || self.game, self.pop);
             if *ours && !wanted {
                 hotkey::unregister(&self.window, id as i32);
                 *ours = false;
@@ -130,7 +150,8 @@ impl Shortcuts {
 
     fn lost(&self) -> impl Iterator<Item = (&Hotkey, &Command)> {
         let all = self.all[..self.base].iter();
-        let lost = all.filter(|(key, command, ours)| !ours && is_wanted(key, command, self.paused, self.pop));
+        let lost =
+            all.filter(|(key, command, ours)| !ours && is_wanted(key, command, self.paused || self.game, self.pop));
         lost.map(|(key, command, _)| (key, command))
     }
 

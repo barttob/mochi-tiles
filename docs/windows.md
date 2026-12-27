@@ -59,6 +59,7 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
 - `SetForegroundWindow` of a cloaked window may be refused or may **take the cloak off** (0014): look at each arrangement whether what was hidden
   is. Restoring a minimised one takes its cloak off, without anyone asking.
 - Programs do not notice being cloaked, so they go on drawing: Edge at 180 frames a second.
+- Cloaks outlive Explorer, and without it none can be taken off (0003).
 - **Never believe that a cloak is off without looking** (`is_cloaked`), above all of a window that was hidden with `SW_HIDE` too (0004).
 - A window's dialogs are cloaked with it. `SW_HIDE` leaves them standing.
 - `DWMWA_CLOAKED` is 2 for our cloak and for the one of another virtual desktop alike. Only the marks tell them apart
@@ -114,6 +115,8 @@ Windows are cloaked, and hidden with `SW_HIDE` where Explorer refuses; what was 
 
 - A game or video in fullscreen is not to be touched, nor are the others on its screen while it is there.
   `appbar::fullscreen_on` tells.
+- Windows keeps a list of the games it has seen, `HKCU\System\GameConfigStore\Children`, with `MatchedExeFullPath` (0044). TUNIC, which covers its screen without
+  exclusive fullscreen, is told by that only.
 - "Fullscreen" as a command here means: the window over the whole work area, its tile kept for it.
 
 ## Looks

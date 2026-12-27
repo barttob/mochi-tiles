@@ -162,6 +162,11 @@ fn go_on_with(
             }
         }
     }
+    for (id, reason) in &before.reasons {
+        if *reason == Reason::NoRoom {
+            world.wait_for_room(*id);
+        }
+    }
     world
 }
 

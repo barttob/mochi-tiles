@@ -302,7 +302,6 @@ impl Workspace {
         false
     }
 
-    /// Lets a tiled window float where it is, or tiles a floating one.
     /// Takes a window out of its tile, or puts it back into one. It floats in the middle, no larger than `LOOSE` of the screen: where its
     /// tile was, nobody could tell that anything happened.
     pub fn toggle_floating(&mut self, id: Id, room: &Room) {
@@ -392,6 +391,16 @@ impl Workspace {
         let at = order.iter().position(|id| *id == own)?;
         let next = if matches!(dir, Dir::Left | Dir::Up) { at.checked_sub(1)? } else { at + 1 };
         order.get(next).copied()
+    }
+
+    /// The next floating window from the one in use, the one that floated last first, and after them the tiled one used last. None
+    /// when there is no other.
+    pub fn next_floating(&self) -> Option<Id> {
+        let own = self.focused()?;
+        let at = self.floating.iter().position(|(id, _)| *id == own).unwrap_or(self.floating.len());
+        let last = self.floating.last().map(|(id, _)| *id);
+        let next = if at > 0 { Some(self.floating[at - 1].0) } else { self.last_tiled().or(last) };
+        next.filter(|next| *next != own)
     }
 
     /// Has the window in use change places with the one in direction `dir`. False at the edge, and when it floats.

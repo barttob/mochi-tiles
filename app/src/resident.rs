@@ -46,6 +46,7 @@ use crate::ask::ask;
 use crate::bar::Bar;
 use crate::drag::{Drag, Hold};
 use crate::found::{Before, compare, examine, owner, screens};
+use crate::games::Games;
 use crate::memory::Memory;
 use crate::mover::{Front, Hide, Mover, MoverNews, Place, Wanted};
 use crate::overlay::Overlay;
@@ -201,6 +202,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         asked,
         watchers: Vec::new(),
         shortcuts,
+        games: Games::new(window.waker()),
         theme: None,
         mode: None,
         mouse: None,
@@ -275,7 +277,9 @@ pub fn quit() -> Result<bool, String> {
     }
     if way_back::default_state()?.exists() {
         return Err(
-            "some windows did not come back, because their program hangs or wants another size; `mochi-tiles restore` tries again".into()
+            "some windows are not back yet: their program hangs or wants another size, or Explorer is away, and then they come as soon as it \
+             is there; `mochi-tiles restore` tries again"
+                .into()
         );
     }
     Ok(true)
@@ -477,6 +481,7 @@ struct Run {
     /// The processes that are told of each change.
     watchers: Vec<Watcher>,
     shortcuts: Shortcuts,
+    games: Games,
     /// None until the look is read, a moment after the start.
     theme: Option<Theme>,
     /// The keys of [mode.<name>] count now.
@@ -729,6 +734,12 @@ impl Run {
                 if !went {
                     return Err("there is no window or screen that way".into());
                 }
+            }
+            Command::FocusFloating => {
+                if !self.world.focus_floating() {
+                    return Err("no other window floats on this workspace".into());
+                }
+                self.bring_focused_to_front();
             }
             Command::FocusUrgent => match self.all_urgent().last() {
                 Some(id) => return self.bring(*id),
@@ -1148,6 +1159,9 @@ impl Run {
                         drag.end(&mut self.world, at);
                         ended = true;
                     }
+                    if let Some(id) = self.drag.as_ref().map(|drag| drag.id).filter(|id| floating.contains(id)) {
+                        self.keep_floating(id);
+                    }
                     self.note_floats(&floating, None);
                 }
             }
@@ -1334,6 +1348,7 @@ impl Run {
                 Press::Turn(..) => {}
             }
         }
+        self.note_seated();
         self.keep_quiet();
         self.keep_handed();
         // Its program, or something else that finds hidden windows, brought it to the front.
@@ -1704,6 +1719,10 @@ impl Run {
         }
         let whole = self.world.is_fullscreen(id);
         if self.world.is_floating(id) && !whole && !now.maximised {
+            let was = self.world.places().into_iter().find(|(other, _)| *other == id);
+            if by_user && was.is_some_and(|(_, was)| !state::near(&was, &place)) {
+                self.keep_floating(id);
+            }
             self.world.moved(id, place);
             return;
         }
@@ -1742,6 +1761,26 @@ impl Run {
             if count > STRAYS {
                 self.world.float(id, place);
                 self.reasons.insert(id, Reason::Strayed);
+            }
+        }
+    }
+
+    /// The user gave a floating window its place, which it keeps from now on.
+    fn keep_floating(&mut self, id: Id) {
+        self.world.stay_floating(id);
+        if let Some(reason) = self.reasons.get_mut(&id).filter(|reason| **reason == Reason::NoRoom) {
+            *reason = Reason::ByHand;
+        }
+    }
+
+    /// Those that found no room before may have a tile now, for the reason that any other has one.
+    fn note_seated(&mut self) {
+        let mut waited: Vec<Id> = Vec::new();
+        waited.extend(self.reasons.iter().filter(|(_, reason)| **reason == Reason::NoRoom).map(|(id, _)| *id));
+        for id in waited {
+            let has_tile = self.worlds().any(|world| world.workspace_of(id).is_some_and(|on| !on.is_floating(id)));
+            if has_tile && let Some([(_, reason), _]) = compare(WindowId::from_raw(id), &self.config, &self.config) {
+                self.reasons.insert(id, reason);
             }
         }
     }
@@ -1843,8 +1882,13 @@ impl Run {
             .filter(|front| !self.world.holds(front.raw()) || self.world.in_sight(front.raw()))
             .and_then(|front| Some((front, placement::frame(front)?)))
             .filter(|(front, place)| self.covers_a_screen(front.raw(), place))
-            .and_then(|(front, _)| monitors::of_window(front))
-            .filter(|monitor| appbar::fullscreen_on(monitor.rect));
+            .and_then(|(front, _)| Some((front.raw(), monitors::of_window(front)?)))
+            .filter(|(_, monitor)| appbar::fullscreen_on(monitor.rect));
+        let game = self.games.is_one(alone.as_ref().map(|(front, _)| *front)) && !self.config.games.shortcuts;
+        if self.shortcuts.set_game(game) && game {
+            self.end_mode();
+        }
+        let alone = alone.map(|(_, monitor)| monitor);
         let alone = alone.and_then(|monitor| self.world.desks().iter().find(|desk| desk.screen.name == monitor.name));
         // One that is moved is where the pointer takes it.
         let dragged = self.drag.as_ref().map(|drag| (drag.id, drag.place));

@@ -17,8 +17,9 @@ pub enum Reason {
     Fixed,
     /// Its user has it shown on every virtual desktop.
     Everywhere,
-    /// The user asked for it.
+    /// The user asked for it, or gave it a place.
     ByHand,
+    /// It gets a tile once there is one.
     NoRoom,
     /// Its program moved it out of its tile again and again.
     Strayed,
@@ -96,8 +97,8 @@ fn because(reason: Reason, comma: &str) -> String {
         Reason::OnTop => "it stays above other windows".into(),
         Reason::Fixed => "its size cannot be changed".into(),
         Reason::Everywhere => "it is shown on all desktops, and no workspace may hide it".into(),
-        Reason::ByHand => "you asked for it with window.float".into(),
-        Reason::NoRoom => "there was no tile large enough for it; window.float tries again".into(),
+        Reason::ByHand => "you had it float; window.float tiles it".into(),
+        Reason::NoRoom => "there was no tile large enough for it; it gets one when there is room".into(),
         Reason::Strayed => "its program, or another one such as Snap, kept moving it out of its tile".into(),
         Reason::Refused => "Windows does not let us move it, which means that it runs as administrator".into(),
     };

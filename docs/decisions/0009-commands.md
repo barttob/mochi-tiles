@@ -40,6 +40,6 @@ Release build, build 26300, beside a running Mochi Shell, on five tiles and a fl
 
 - What is said about a taken shortcut goes to the terminal only. Someone who starts it otherwise does not see it.
 - In a game in fullscreen the shortcuts are still taken until someone pauses.
-- No shortcut goes to a floating window.
+- No direction goes to a floating window; `window.focus floating` goes round them.
 - The times are for five windows, not for the twenty of the budget.
 - Not tried: a person at the keyboard for a day, and another layout than Polish and US.

@@ -11,6 +11,7 @@ mod crash;
 mod crash_test;
 mod drag;
 mod found;
+mod games;
 mod hex;
 mod install;
 mod memory;
