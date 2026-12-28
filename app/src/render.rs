@@ -67,7 +67,7 @@ pub fn run(options: &Render) -> Result<(), String> {
         (0..count).for_each(|id| workspace.open(id as Id, None));
         let (in_use, urgent) = (name == "1", name == "chat");
         let windows = workspace.places(&room);
-        Sight { name: name.into(), screen: 1, work: SCREEN, in_use, urgent, windows }
+        Sight { name: name.into(), label: name.into(), screen: 1, work: SCREEN, in_use, urgent, windows }
     };
     let sights = [
         sight("1", Layout::Dwindle, 3),

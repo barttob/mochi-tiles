@@ -86,6 +86,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
       was only said to be gone ([0015](docs/decisions/0015-screens.md)); a real cable, dock and sleep are still to be tried
 - [x] A set of workspaces for each virtual desktop of Windows ([0019](docs/decisions/0019-virtual-desktops.md))
 - [x] `[workspace.<name>]`: screen, layout, gaps, kept when empty ([0016](docs/decisions/0016-workspace-settings.md))
+- [x] Numbers of its own for each screen, for who wants them ([0045](docs/decisions/0045-separate-numbers.md))
 - [x] Pop keeps Alt+1 to Alt+9 for its rows while it is open (`docs/mochi.md`)
 - [x] The shell's Flip and taskbar find windows on hidden workspaces: marks and `window.focus` on the pipe (`docs/mochi.md`; the
       shell's part is done)
@@ -102,7 +103,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [x] `status.json` for Mochi's custom Bit, and the settings for it in the README ([0022](docs/decisions/0022-bar.md)); not seen on
       a Bar yet
 - [x] Modes, shown while they last ([0023](docs/decisions/0023-modes.md))
-- [ ] In the shell: a Bit for workspaces and a source for Pop, once the custom Bit has shown what is needed
+- [x] In the shell: a Bit for workspaces, with dots and icons, and `tiles.run` for Pop
 
 ## Phase 4: the mouse and the scratchpad
 
@@ -119,7 +120,7 @@ written. What a finished change needs is in [AGENTS.md](AGENTS.md#a-change-is-fi
 - [ ] Start at sign-in: written, to be tried
 - [x] Local crash reports ([0030](docs/decisions/0030-crash-reports.md))
 - [x] Signed updates after a click ([0042](docs/decisions/0042-updates.md)) (from `reference/tools/fresh/`, with this program's own names and **its own signing key**)
-- [ ] Releases from `main` and previews from `dev`, each with its symbol file ([0043](docs/decisions/0043-branches.md))
+- [ ] Releases from `main` (to be tried) and previews from `dev`, each with its symbol file ([0043](docs/decisions/0043-branches.md))
 - [x] Uninstalling and updating put every window back first
 - [x] README with pictures of the layouts, drawn by `render`, and what to do when something goes wrong, `restore` first
 - [ ] A real picture of a desktop in the README, taken by whoever's desktop it is

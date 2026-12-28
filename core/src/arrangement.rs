@@ -11,10 +11,13 @@ use crate::Id;
 use crate::command::is_workspace;
 use crate::config::{Config, Treat};
 use crate::layout::{Layout, MASTERS, Side};
-use crate::tree::{Axis, Node, RATIO, Tree};
+use crate::tree::{Axis, Node, RATIO, Tree, Way};
 use crate::why::Reason;
 use crate::workspace::{Away, Workspace};
 use crate::world::{Desk, Screen, World, first_columns, first_layout, first_master, own_screen};
+
+/// Far more screens than there can be.
+const SCREENS: usize = 1000;
 
 const HEADER: &str = "mochi-tiles-arrangement 2";
 /// No tree of windows is this deep, but a damaged file could be.
@@ -62,6 +65,9 @@ pub fn write(worlds: &[(&str, &World)], windows: &[Kept]) -> String {
 }
 
 fn write_world(world: &World, text: &mut String) {
+    for (key, number) in world.numbers.iter().filter(|_| world.split) {
+        let _ = writeln!(text, "number {number} {key}");
+    }
     if let Some(last) = &world.last {
         let _ = writeln!(text, "last {last}");
     }
@@ -155,11 +161,13 @@ fn write_workspace(world: &World, workspace: &Workspace, text: &mut String) {
 fn write_node(node: &Node, text: &mut String) {
     match node {
         Node::Window(id) => drop(write!(text, " {id}")),
-        Node::Split { axis, ratio, halves } => {
-            let way = match axis {
-                Some(Axis::Across) => "across",
-                Some(Axis::Down) => "down",
-                None => "free",
+        Node::Split { way, ratio, halves } => {
+            let way = match way {
+                Way::Kept(Axis::Across) => "across",
+                Way::Kept(Axis::Down) => "down",
+                Way::Tight(Axis::Across) => "tight-across",
+                Way::Tight(Axis::Down) => "tight-down",
+                Way::Shape => "free",
             };
             let _ = write!(text, " {way} {ratio}");
             halves.iter().for_each(|half| write_node(half, text));
@@ -202,6 +210,16 @@ fn read_world(text: &str, config: &Config) -> Option<World> {
         let mut words = rest.split_whitespace();
         match what {
             "last" => world.last = Some(words.next()?.into()),
+            "number" => {
+                let (number, key) = rest.split_once(' ')?;
+                let number = number.parse().ok().filter(|number| (1..=SCREENS).contains(number))?;
+                if world.numbers.iter().any(|(other, taken)| other == key || *taken == number) {
+                    return None;
+                }
+                world.numbers.push((key.into(), number));
+                world.split = true;
+                continue;
+            }
             "pinned" => {
                 world.pinned = words.map(|word| word.parse().ok()).collect::<Option<_>>()?;
                 continue;
@@ -278,7 +296,7 @@ fn kept(words: &mut SplitWhitespace) -> Option<Kept> {
 fn begin(world: &mut World, mut words: SplitWhitespace) -> Option<Workspace> {
     // Whether its screen is there is known once the screens are.
     let mut workspace = world.new_workspace(words.next()?.into(), usize::MAX);
-    workspace.scratch = false;
+    (workspace.scratch, workspace.waits) = (false, false);
     let mut screen = None;
     for word in words {
         match word.split_once('=') {
@@ -322,10 +340,12 @@ fn fill(workspace: &mut Workspace, what: &str, words: &mut SplitWhitespace) -> O
 }
 
 fn node(words: &mut SplitWhitespace, depth: usize) -> Option<Node> {
-    let axis = match words.next()? {
-        "across" => Some(Axis::Across),
-        "down" => Some(Axis::Down),
-        "free" => None,
+    let way = match words.next()? {
+        "across" => Way::Kept(Axis::Across),
+        "down" => Way::Kept(Axis::Down),
+        "tight-across" => Way::Tight(Axis::Across),
+        "tight-down" => Way::Tight(Axis::Down),
+        "free" => Way::Shape,
         id => return Some(Node::Window(id.parse().ok()?)),
     };
     let ratio: f32 = number(words)?;
@@ -333,7 +353,7 @@ fn node(words: &mut SplitWhitespace, depth: usize) -> Option<Node> {
         return None;
     }
     let halves = Box::new([node(words, depth + 1)?, node(words, depth + 1)?]);
-    Some(Node::Split { axis, ratio, halves })
+    Some(Node::Split { way, ratio, halves })
 }
 
 /// Whether everything holds that the rest of the program relies on.

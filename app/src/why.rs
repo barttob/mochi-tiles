@@ -135,7 +135,7 @@ fn facts(known: &Known, window: WindowId) -> Facts {
         return if group.iter().any(|other| world.in_sight(*other)) { Facts::BehindTab } else { Facts::Scrolled };
     }
     if let Some(workspace) = world.workspace_of(id).filter(|_| !world.in_sight(id)) {
-        return Facts::Hidden(workspace.name.clone());
+        return Facts::Hidden(world.full(&workspace.name));
     }
     if !world.in_sight(id) {
         return match (examine(window, config, None, desktops), examine(window, config, only, desktops)) {

@@ -131,7 +131,7 @@ pub fn look(sights: &[Sight], chosen: usize, size: (f32, f32), theme: &Theme) ->
             ops.push(DrawOp::Thumbnail { rect, window: *id });
             windows.push((*id, rect));
         }
-        let mut name = sight.name.clone();
+        let mut name = sight.label.clone();
         if screens > 1 {
             name += &format!("  \u{b7}  screen {}", sight.screen);
         }
@@ -201,6 +201,7 @@ pub fn told(sights: &[Sight]) -> Json {
         };
         poke::object([
             ("name", poke::text(&sight.name)),
+            ("label", poke::text(&sight.label)),
             ("screen", Json::Number(sight.screen.to_string())),
             ("work", numbers(rect(sight.work))),
             ("in_use", Json::Bool(sight.in_use)),
@@ -226,6 +227,7 @@ pub fn heard(json: &Json) -> Option<Vec<Sight>> {
         let Json::Number(screen) = json.get("screen")? else { return None };
         Some(Sight {
             name: json.get("name")?.as_str()?.into(),
+            label: json.get("label")?.as_str()?.into(),
             screen: screen.parse().ok()?,
             work: rect(&numbers(json.get("work")?)?)?,
             in_use: is("in_use"),
@@ -343,6 +345,7 @@ mod tests {
             |at: usize| if at % 3 == 1 { Rect::new(-1440, -634, 1440, 2560) } else { Rect::new(0, 36, 3440, 1404) };
         let one = |at: usize| Sight {
             name: (at + 1).to_string(),
+            label: (at + 1).to_string(),
             screen: 1 + usize::from(at % 3 == 1),
             work: work(at),
             in_use: at == 1,

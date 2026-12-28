@@ -41,7 +41,8 @@ pub fn run(options: &Plan, config: &Config) -> Result<(), String> {
                 (Some(tile), _) => place(tile.rect) + &too_small(world.smallest(window.id.raw()), tile.rect),
                 (None, _) if world.is_out_of_view(window.id.raw()) => "out of view".into(),
                 (None, _) if world.holds(window.id.raw()) && !world.in_sight(window.id.raw()) => {
-                    let on = world.workspace_of(window.id.raw()).map_or("", |workspace| &workspace.name);
+                    let on = world.workspace_of(window.id.raw());
+                    let on = on.map(|workspace| world.full(&workspace.name)).unwrap_or_default();
                     format!("on workspace {on}")
                 }
                 (None, Treat::Float) => "floats where it is".into(),

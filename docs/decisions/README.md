@@ -50,3 +50,4 @@ and hold here too unless one here says otherwise.
 | [0042](0042-updates.md) | Updates are signed, looked for when asked, and installed after a click | Accepted |
 | [0043](0043-branches.md) | Work is on `dev`; a push to `main` publishes the next version, one to `dev` a preview | Accepted |
 | [0044](0044-games.md) | While a game has a whole screen it gets the keys; Windows' own list says what a game is | Accepted |
+| [0045](0045-separate-numbers.md) | Every screen can have its own workspaces 1 to 9; off unless wanted | Accepted |

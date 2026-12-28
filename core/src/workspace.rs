@@ -278,25 +278,42 @@ impl Workspace {
 
     /// Whether every tiled window gets the size it needs.
     pub fn fits(&self, room: &Room) -> bool {
-        self.tiles(room).iter().all(|(id, place)| {
-            let (width, height) = room.least(*id);
-            place.width >= width && place.height >= height
-        })
+        are_large_enough(&self.tiles(room), room)
     }
 
-    /// Puts a tiled window beside another one, the one with the largest tile first, so that all fit. False, and as it was,
-    /// when there is no such place.
+    /// Has the splits of the dwindle layout that went against their shape for want of room go by it again, now that there may be more.
+    pub fn loosen(&mut self, room: &Room) {
+        self.tiled.loosen(|tree| are_large_enough(&tree.places(room), room));
+    }
+
+    /// Puts a tiled window beside another one, the one with the largest tile first, so that all fit. Where no split fits that goes by its
+    /// shape, one goes the other way, beside the tile in use if it can be. False, and as it was, when there is no such place.
     pub fn find_room(&mut self, id: Id, room: &Room) -> bool {
         let before = self.tiled.clone();
         self.tiled.remove(id);
         let mut others = self.tiles(room);
         others.sort_by_key(|(_, place)| -i64::from(place.width) * i64::from(place.height));
-        for (other, _) in others {
-            self.tiled.insert(id, Some(other));
+        for (other, _) in &others {
+            self.tiled.insert(id, Some(*other));
             if self.fits(room) {
                 return true;
             }
             self.tiled.remove(id);
+        }
+        // Only that layout goes by the tree's splits.
+        if self.layout == Layout::Dwindle {
+            let used = self.last_tiled();
+            others.sort_by_key(|(other, _)| Some(*other) != used);
+            for (other, place) in others {
+                let shape = if place.width >= place.height { Axis::Across } else { Axis::Down };
+                for axis in [shape.other(), shape] {
+                    self.tiled.insert_tight(id, other, axis);
+                    if self.fits(room) {
+                        return true;
+                    }
+                    self.tiled.remove(id);
+                }
+            }
         }
         self.tiled = before;
         false
@@ -595,6 +612,13 @@ impl Workspace {
     pub(crate) fn last_tiled(&self) -> Option<Id> {
         self.recent.iter().copied().find(|id| self.tiled.contains(*id))
     }
+}
+
+fn are_large_enough(tiles: &[(Id, Rect)], room: &Room) -> bool {
+    tiles.iter().all(|(id, place)| {
+        let (width, height) = room.least(*id);
+        place.width >= width && place.height >= height
+    })
 }
 
 /// The side of `place` that a point in it is at; None in its middle.

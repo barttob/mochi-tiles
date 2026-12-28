@@ -219,6 +219,21 @@ What a game is, Windows says. A video in a browser is none. For a game that Wind
 | --- | --- | --- |
 | `daily` | `false` | looks at github.com once a day for a new version, and says so on Mochi's Blob. It installs nothing: `mochi-tiles update --install` or `tiles.update` does |
 
+## [workspaces]
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `separate` | `false` | `true`: every screen has its own workspaces 1 to 9. Mod+2 goes to the second one of the screen in use, and never to another screen |
+
+With separate numbers:
+
+- `2` in a shortcut or in `mochi-tiles run` is that of the screen in use. `2:3` is workspace 3 of screen 2, wherever you are: `"window.take 2:1" = "Mod+Shift+F2"`.
+- In a table or a rule there is no screen in use: `[workspace.3]` is of screen 1, and `[workspace."2:3"]` of screen 2. Neither takes `screen`.
+- Names such as `mail` are there once, for all screens, as without it.
+- A workspace that you move to another screen gets its number there, or the lowest free one. So does each when you turn this on or off while Mochi Tiles runs.
+- While a screen is not plugged in, its workspaces are on another one, as `2:1` and so on, and go back with it.
+- `mochi-tiles state` and `why` always say `2:1`; Mochi's Bar and the picture of all workspaces say `1` on the screen it belongs to.
+
 ## [workspace.<name>]
 
 What is different about one workspace, with a table for each, such as `[workspace.1]` or `[workspace.mail]`. What is not given is as

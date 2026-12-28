@@ -83,7 +83,7 @@ Mochi Tiles drew these itself, with `mochi-tiles render`. The window in use has 
 
 ### Workspaces
 
-A workspace belongs to a screen. There is one as soon as you go to it, and it is gone once you leave it empty. Alt+Tab and Mochi's taskbar find
+With `separate = true` under `[workspaces]` in `tiles.toml`, every screen has its own 1 to 9; otherwise all share one row, and Alt+2 can take you to another screen. A workspace belongs to a screen. There is one as soon as you go to it, and it is gone once you leave it empty. Alt+Tab and Mochi's taskbar find
 the windows of all of them, and go there. With Mochi Shell that takes a build from after 25 December 2026; an older one leaves them out, and
 Alt+W and the shortcuts still find them. When a screen is unplugged its workspaces wait on the main one, and they go back with it. Quit and start again, and every window that is still open is in its place.
 
@@ -97,19 +97,10 @@ Snapping, by Windows or by Mochi's Snap, is for floating windows: a tile goes ba
 
 ### On Mochi's Bar
 
-Put this into Mochi Shell's `mochi.toml`, with your own two paths, and add `"workspaces"` to `left` of your Bar:
+Mochi Shell has a Bit for the workspaces: add `"workspaces"` to a zone of your Bar in `mochi.toml`, or switch it on in Tune. If you made a `[bit.workspaces]` with
+`type = "custom"` for this before, delete that table.
 
-```toml
-[bit.workspaces]                  # the name has to be this one
-type = "custom"
-file = 'C:\Users\me\AppData\Local\MochiTiles\status.json'
-text = "{text}"
-tooltip = "{tip}"
-on_wheel_up = 'C:\path\to\mochi-tiles.exe run workspace.previous'
-on_wheel_down = 'C:\path\to\mochi-tiles.exe run workspace.next'
-```
-
-It shows `1 [2] 3! · (4)`: you are on 2, a window on 3 asks for attention, and the other screen shows 4. The wheel goes through the workspaces of the screen in use.
+A click on a workspace goes there, and the wheel goes through those of the screen in use.
 
 ### Settings
 

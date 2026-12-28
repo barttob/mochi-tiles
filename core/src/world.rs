@@ -116,7 +116,10 @@ pub struct Tabs {
 /// A workspace as it would be seen, whether it is shown or not.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sight {
+    /// As a command takes it, wherever its user is.
     pub name: String,
+    /// The same as it is called on its screen.
+    pub label: String,
     /// The number of its screen, from 1, and where windows may be there.
     pub screen: usize,
     pub work: Rect,
@@ -160,6 +163,13 @@ pub struct World {
     waiting: Vec<Id>,
     /// The tile, and its side, where the next window opens.
     next: Option<(Id, Dir)>,
+    /// Whether each screen is to have numbers of its own.
+    separate: bool,
+    /// Whether the names are for that already: `3` is of screen 1 then, and `2:3` of screen 2. `numbered` reads them.
+    pub(crate) split: bool,
+    /// The numbers of the screens by their keys, those that are there first and in their order. One that is gone keeps its number
+    /// while a workspace waits for it.
+    pub(crate) numbers: Vec<(String, usize)>,
 }
 
 impl World {
@@ -186,6 +196,9 @@ impl World {
             pinned: Vec::new(),
             waiting: Vec::new(),
             next: None,
+            separate: config.numbers.separate,
+            split: false,
+            numbers: Vec::new(),
         }
     }
 
@@ -216,6 +229,7 @@ impl World {
         let own = std::mem::replace(&mut self.own, config.workspaces.clone());
         self.gaps = config.gaps.clone();
         self.scratchpads = config.scratchpads();
+        self.separate = config.numbers.separate;
         for workspace in self.desks.iter_mut().flat_map(Desk::all_mut) {
             let name = workspace.name.as_str();
             let layout = first_layout(&self.own, &self.layout, name);
@@ -331,11 +345,12 @@ impl World {
             self.gather_pinned();
             return true;
         }
+        let mut was_scratch = false;
         match self.spot_named(name) {
             Some(Spot { desk, hidden: None }) => self.current = desk,
             Some(Spot { desk, hidden: Some(at) }) => {
                 let mut next = self.desks[desk].hidden.remove(at);
-                next.scratch = false;
+                was_scratch = std::mem::take(&mut next.scratch);
                 self.desks[desk].turn_to(next);
                 self.current = desk;
             }
@@ -347,6 +362,11 @@ impl World {
             }
         }
         self.last = Some(before);
+        if was_scratch {
+            // It went from screen to screen, and belongs to this one now.
+            self.settle(None);
+            self.make_kept();
+        }
         self.gather_pinned();
         true
     }
@@ -462,8 +482,11 @@ impl World {
         let next = match first(&self.desks[self.current].hidden) {
             Some(at) => self.desks[self.current].hidden.remove(at),
             None => {
-                let taken: Vec<String> = self.workspaces().map(|workspace| workspace.name.clone()).collect();
-                let name = fresh_name(&self.own, &taken, self.current);
+                let mut taken: Vec<String> = self.workspaces().map(|workspace| workspace.name.clone()).collect();
+                // The one that goes gets a number of the other screen.
+                let own = &self.current().workspace.name;
+                taken.retain(|name| !self.split || numbered(name).is_none() || name != own);
+                let name = self.fresh_name(&taken, self.current);
                 Workspace { scratch: false, ..self.new_workspace(name, self.desks.len()) }
             }
         };
@@ -473,6 +496,8 @@ impl World {
         moved.stay();
         self.desks[to].turn_to(moved);
         self.current = to;
+        self.settle(None);
+        self.make_kept();
         self.gather_pinned();
         true
     }
@@ -485,8 +510,171 @@ impl World {
         let mut made = Workspace::new(name, layout, master, strip);
         made.kept = is_kept(&self.own, &made.name);
         made.scratch = self.scratchpads.contains(&made.name);
-        made.waits = own_screen(&self.own, &made.name).is_some_and(|at| at >= screens);
+        made.waits = self.belongs(&made.name).is_some_and(|at| at >= screens);
         made
+    }
+
+    /// The place among the screens of the one that a workspace belongs to; one past them all when that is not there.
+    fn belongs(&self, name: &str) -> Option<usize> {
+        match numbered(name).filter(|_| self.split) {
+            Some((number, _)) => {
+                Some(self.numbers.iter().position(|(_, other)| *other == number).unwrap_or(usize::MAX - 1))
+            }
+            None => own_screen(&self.own, name),
+        }
+    }
+
+    /// The workspace that its user means by `name`: with separate numbers, `2` is that of the screen in use and `1:2` that of screen
+    /// 1. Commands need it, all else here goes by the names as they are.
+    pub fn named(&self, name: &str) -> String {
+        if !self.split {
+            return name.into();
+        }
+        match numbered(name) {
+            Some((_, number)) if !name.contains(':') => name_of(self.numbers[self.current].1, number),
+            _ => plain(name),
+        }
+    }
+
+    /// The name of a workspace that says the same wherever it is said, and that a command takes.
+    pub fn full(&self, name: &str) -> String {
+        match numbered(name).filter(|_| self.split) {
+            Some((screen, number)) => format!("{screen}:{number}"),
+            None => name.into(),
+        }
+    }
+
+    /// The name of a workspace on screen `at`, counted from 0, where its own numbers need no more.
+    pub fn label(&self, at: usize, name: &str) -> String {
+        match numbered(name).filter(|(screen, _)| self.split && self.numbers[at].1 == *screen) {
+            Some((_, number)) => number.to_string(),
+            None => self.full(name),
+        }
+    }
+
+    /// The workspace in use, as it is called on its screen.
+    pub fn used(&self) -> String {
+        self.label(self.current, &self.current().workspace.name)
+    }
+
+    /// Numbers the screens as they are now. Only once no workspace waits for one that is gone can another have its number.
+    fn number_screens(&mut self, screens: &[Screen]) {
+        let is_there = |key: &str| screens.iter().any(|screen| screen.key == key);
+        let used = self.desks.get(self.current).map(|desk| &desk.workspace.name);
+        let mut gone: Vec<String> = Vec::new();
+        for desk in &self.desks {
+            for workspace in desk.all().filter(|workspace| !workspace.is_spare() || Some(&workspace.name) == used) {
+                let key = workspace.home().unwrap_or(&desk.screen.key);
+                if !is_there(key) && !gone.iter().any(|other| other == key) {
+                    gone.push(key.into());
+                }
+            }
+        }
+        let old = if gone.is_empty() { Vec::new() } else { std::mem::take(&mut self.numbers) };
+        let known = |key: &str| old.iter().find(|(other, _)| other == key).map(|(_, number)| *number);
+        let keys = screens.iter().map(|screen| screen.key.clone()).chain(gone);
+        let mut numbers: Vec<(String, usize)> = Vec::new();
+        for (at, key) in keys.enumerate() {
+            let is_free = |number: &usize| {
+                !old.iter().any(|(_, other)| other == number) && !numbers.iter().any(|(_, other)| other == number)
+            };
+            let number = known(&key).or(Some(at + 1).filter(is_free)).or_else(|| (1..).find(is_free));
+            numbers.push((key, number.unwrap_or(at + 1)));
+        }
+        self.numbers = numbers;
+    }
+
+    /// Gives every workspace with a number one of its screen's, the same if that is free. Without separate numbers they all
+    /// share one row again. None gets the name `reserved`. Returns the names before and after of those that changed.
+    fn settle(&mut self, reserved: Option<&String>) -> Vec<(String, String)> {
+        if !self.separate && !self.split {
+            return Vec::new();
+        }
+        // `1:3` can be there from when it was a name as any other.
+        let numbered = |name: &str| numbered(&plain(name));
+        let used = self.current().workspace.name.clone();
+        let (separate, numbers) = (self.separate, &self.numbers);
+        let of = |key: &str| numbers.iter().find(|(other, _)| other == key).map(|(_, number)| *number);
+        for (key, name) in &mut self.shown {
+            if let (Some(screen), Some((_, number))) = (if separate { of(key) } else { Some(1) }, numbered(name)) {
+                *name = name_of(screen, number);
+            }
+        }
+        // Each with the number its screen has now, and whether it is about to go with its screen.
+        let mut all: Vec<(&mut Workspace, Option<usize>, bool)> = Vec::new();
+        for desk in &mut self.desks {
+            let key = desk.screen.key.clone();
+            for workspace in desk.all_mut() {
+                let screen = of(workspace.home().unwrap_or(&key));
+                let goes = separate && screen.is_none() && workspace.is_spare() && workspace.name != used;
+                let screen = if separate { screen } else { Some(1) };
+                all.push((workspace, screen, goes));
+            }
+        }
+        let is_right = |(workspace, screen, goes): &(&mut Workspace, Option<usize>, bool)| {
+            let number = numbered(&workspace.name);
+            // Scratchpads go with their user, and what waits for a screen has its number.
+            let is_exempt = separate && (workspace.scratch || workspace.waits);
+            let is_plain = plain(&workspace.name) == workspace.name;
+            !goes && (is_exempt || is_plain && number.is_none_or(|(own, _)| screen.is_none_or(|screen| screen == own)))
+        };
+        let mut taken: Vec<String> = reserved.into_iter().cloned().collect();
+        for one in all.iter().filter(|one| is_right(one)) {
+            taken.push(one.0.name.clone());
+        }
+        all.retain(|one| !is_right(one));
+        all.sort_by_key(|(workspace, _, goes)| (*goes, order(&workspace.name)));
+        let mut renamed = Vec::new();
+        // First those that can keep their number, so that no other takes it.
+        let mut wanted: Vec<Option<String>> = Vec::new();
+        for (workspace, screen, _) in &all {
+            let name = numbered(&workspace.name).map(|(own, number)| name_of(screen.unwrap_or(own), number));
+            let name = name.filter(|name| !taken.contains(name));
+            taken.extend(name.clone());
+            wanted.push(name);
+        }
+        for ((workspace, screen, _), name) in all.into_iter().zip(wanted) {
+            let Some((own, _)) = numbered(&workspace.name) else { continue };
+            let name = name.unwrap_or_else(|| {
+                let mut names = (1..).map(|number| name_of(screen.unwrap_or(own), number));
+                let name = names.find(|name| !taken.contains(name)).unwrap_or_default();
+                taken.push(name.clone());
+                name
+            });
+            workspace.kept = is_kept(&self.own, &name);
+            renamed.push((std::mem::replace(&mut workspace.name, name.clone()), name));
+        }
+        if let Some((_, name)) = renamed.iter().find(|(old, _)| self.last.as_ref() == Some(old)) {
+            self.last = Some(name.clone());
+        }
+        self.split = separate;
+        renamed
+    }
+
+    /// A workspace for screen `at` that has none: the first that belongs there, else the lowest number that belongs nowhere else.
+    fn fresh_name(&self, taken: &[String], at: usize) -> String {
+        let is_free = |name: &str| !taken.iter().any(|other| other == name);
+        let names = self.own.keys().map(|name| name.get_ref().as_str());
+        let here = names.filter(|name| own_screen(&self.own, name) == Some(at) && is_free(name));
+        let number = || {
+            let screen = if self.split { self.numbers[at].1 } else { 1 };
+            let mut numbers = (1..).map(|number| name_of(screen, number));
+            numbers.find(|name| is_free(name) && own_screen(&self.own, name).is_none_or(|own| own == at))
+        };
+        here.min_by_key(|name| order(name)).map(str::to_string).or_else(number).unwrap_or_default()
+    }
+
+    /// Makes those to be kept that are not there.
+    fn make_kept(&mut self) {
+        let kept: Vec<String> =
+            self.own.iter().filter(|(_, own)| own.keep).map(|(name, _)| name.get_ref().clone()).collect();
+        for name in kept {
+            if self.spot_named(&name).is_none() {
+                let at = self.belongs(&name).filter(|at| *at < self.desks.len()).unwrap_or(0);
+                let made = self.new_workspace(name, self.desks.len());
+                self.add_hidden(at, made);
+            }
+        }
     }
 
     fn add_hidden(&mut self, desk: usize, workspace: Workspace) -> Spot {
@@ -497,7 +685,7 @@ impl World {
 
     /// The screen where a workspace that is not there yet is made.
     fn place_for(&self, name: &str) -> usize {
-        own_screen(&self.own, name).filter(|at| *at < self.desks.len()).unwrap_or(self.current)
+        self.belongs(name).filter(|at| *at < self.desks.len()).unwrap_or(self.current)
     }
 
     fn spot_named(&self, name: &str) -> Option<Spot> {
@@ -543,7 +731,8 @@ impl World {
                 (workspace.floats(*id).is_some(), last)
             });
             Sight {
-                name: workspace.name.clone(),
+                name: self.full(&workspace.name),
+                label: self.label(at, &workspace.name),
                 screen: at + 1,
                 work: desk.screen.work,
                 in_use: workspace.name == self.current().workspace.name,
@@ -551,9 +740,9 @@ impl World {
                 windows,
             }
         };
-        let mut sights: Vec<Sight> = all.map(of).collect();
-        sights.sort_by_key(|sight| order(&sight.name));
-        sights
+        let mut all: Vec<_> = all.collect();
+        all.sort_by_key(|(.., workspace)| order(&workspace.name));
+        all.into_iter().map(of).collect()
     }
 
     /// The tabs of every group in sight. None are where a window has the whole screen.
@@ -638,17 +827,30 @@ impl World {
             return;
         }
         let scratch = self.desks.get(self.current).filter(|desk| desk.under.is_some());
-        let scratch = scratch.map(|desk| desk.workspace.name.clone());
+        let mut scratch = scratch.map(|desk| desk.workspace.name.clone());
         self.desks.iter_mut().for_each(Desk::uncover);
         let is_there = |key: &str| screens.iter().any(|screen| screen.key == key);
-        let old = std::mem::take(&mut self.desks);
-        let in_use = old.get(self.current).map(|desk| (desk.workspace.name.clone(), desk.screen.key.clone()));
-        if old.iter().any(|desk| !is_there(&desk.screen.key)) {
+        if self.desks.iter().any(|desk| !is_there(&desk.screen.key)) {
             // Not those that show another screen's workspace already: what they showed before that counts.
-            for desk in old.iter().filter(|desk| desk.workspace.home().is_none()) {
+            for desk in self.desks.iter().filter(|desk| desk.workspace.home().is_none()) {
                 self.shown.insert(desk.screen.key.clone(), desk.workspace.name.clone());
             }
         }
+        self.number_screens(&screens);
+        if self.separate {
+            // Empty ones that only wait for a screen are made again below, and must not have the number of one in use.
+            self.desks.iter_mut().for_each(|desk| desk.hidden.retain(|own| !own.waits || !own.is_empty()));
+        }
+        if self.desks.is_empty() {
+            self.split = self.separate;
+        } else {
+            // An empty scratchpad is not there while it is covered up.
+            let renamed = self.settle(scratch.as_ref());
+            scratch =
+                scratch.map(|name| renamed.into_iter().find(|(old, _)| *old == name).map_or(name, |(_, new)| new));
+        }
+        let old = std::mem::take(&mut self.desks);
+        let in_use = old.get(self.current).map(|desk| (desk.workspace.name.clone(), desk.screen.key.clone()));
         let mut taken: Vec<String> = old.iter().flat_map(Desk::all).map(|workspace| workspace.name.clone()).collect();
         let used = |workspace: &Workspace| in_use.as_ref().is_some_and(|(name, _)| workspace.name == *name);
         // Every workspace with the screen it goes to, and whether that showed it already.
@@ -657,7 +859,7 @@ impl World {
             let same = screens.iter().position(|screen| screen.key == from.key);
             for (nth, mut workspace) in std::iter::once(workspace).chain(hidden).enumerate() {
                 let home = workspace.home().and_then(|key| screens.iter().position(|screen| screen.key == key));
-                let wanted = own_screen(&self.own, &workspace.name);
+                let wanted = self.belongs(&workspace.name);
                 let wanted = wanted.filter(|at| workspace.waits && *at < screens.len());
                 let to = wanted.or(home).or(same).unwrap_or(0);
                 let carry = |place| carried(place, from.work, screens[to].work);
@@ -695,7 +897,7 @@ impl World {
             let mut here = here.into_iter();
             let shown = if empty.is_none() { here.next() } else { None };
             let workspace = shown.unwrap_or_else(|| {
-                let name = empty.unwrap_or_else(|| fresh_name(&self.own, &taken, at));
+                let name = empty.unwrap_or_else(|| self.fresh_name(&taken, at));
                 taken.push(name.clone());
                 Workspace { scratch: false, ..self.new_workspace(name, count) }
             });
@@ -709,15 +911,7 @@ impl World {
             self.shown.clear();
         }
         // Those to be kept are there from the start.
-        let kept: Vec<String> =
-            self.own.iter().filter(|(_, own)| own.keep).map(|(name, _)| name.get_ref().clone()).collect();
-        for name in kept {
-            if self.spot_named(&name).is_none() {
-                let at = own_screen(&self.own, &name).filter(|at| *at < count).unwrap_or(0);
-                let made = self.new_workspace(name, count);
-                self.add_hidden(at, made);
-            }
-        }
+        self.make_kept();
         self.gather_pinned();
         if let Some(name) = scratch {
             self.toggle(&name);
@@ -1008,6 +1202,8 @@ impl World {
                 *workspace = before;
             }
         }
+        let (workspace, room) = self.space(at);
+        workspace.loosen(&room);
     }
 
     pub fn close(&mut self, id: Id) {
@@ -1029,7 +1225,9 @@ impl World {
     /// A window was minimised; `open` brings it back.
     pub fn minimise(&mut self, id: Id) {
         if let Some(at) = self.spot_of(id) {
-            self.space(at).0.minimise(id);
+            let (workspace, room) = self.space(at);
+            workspace.minimise(id);
+            workspace.loosen(&room);
         }
     }
 
@@ -1202,6 +1400,7 @@ impl World {
         }
         let (here, room) = self.here();
         here.toggle_floating(id, &room);
+        here.loosen(&room);
         true
     }
 
@@ -1254,7 +1453,9 @@ impl World {
     pub fn float(&mut self, id: Id, place: Rect) {
         self.stay_floating(id);
         if let Some(at) = self.spot_of(id) {
-            self.space(at).0.float(id, place);
+            let (workspace, room) = self.space(at);
+            workspace.float(id, place);
+            workspace.loosen(&room);
         }
     }
 
@@ -1413,21 +1614,33 @@ fn gaps_of(own: &Workspaces, everywhere: &Gaps, name: &str) -> Spaces {
     Spaces { inner: *inner.get_ref(), outer: *outer.get_ref(), alone }
 }
 
-/// A workspace for a screen that has none: the first that belongs there, else the lowest number that belongs nowhere else.
-fn fresh_name(own: &Workspaces, taken: &[String], screen: usize) -> String {
-    let is_free = |name: &str| !taken.iter().any(|other| other == name);
-    let names = own.keys().map(|name| name.get_ref().as_str());
-    let here = names.filter(|name| own_screen(own, name) == Some(screen) && is_free(name));
-    let number = || {
-        let mut numbers = (1..).map(|number: u32| number.to_string());
-        numbers.find(|name| is_free(name) && own_screen(own, name).is_none_or(|at| at == screen))
-    };
-    here.min_by_key(|name| order(name)).map(str::to_string).or_else(number).unwrap_or_default()
+/// The number of the screen and that of the workspace in a name such as `3`, which is of screen 1, or `2:3`; None for others.
+pub(crate) fn numbered(name: &str) -> Option<(usize, u32)> {
+    fn number<T: std::str::FromStr + ToString>(word: &str) -> Option<T> {
+        // `02` is a name.
+        word.parse().ok().filter(|number: &T| number.to_string() == word)
+    }
+    match name.split_once(':') {
+        Some((screen, own)) => Some((number(screen).filter(|screen| *screen > 1)?, number(own)?)),
+        None => Some((1, number(name)?)),
+    }
 }
 
-/// Numbers by their value, then names by the alphabet.
-pub(crate) fn order(name: &str) -> (u32, String) {
-    name.parse().map_or_else(|_| (u32::MAX, name.to_lowercase()), |number| (number, String::new()))
+/// The name of a workspace of a screen that has its own numbers.
+fn name_of(screen: usize, number: u32) -> String {
+    if screen == 1 { number.to_string() } else { format!("{screen}:{number}") }
+}
+
+/// `1:3` as it is called here: `3`.
+pub(crate) fn plain(name: &str) -> String {
+    let short = name.strip_prefix("1:").filter(|rest| !rest.contains(':') && numbered(rest).is_some());
+    short.unwrap_or(name).into()
+}
+
+/// Numbers by their value, those of each screen together if it has its own, then names by the alphabet.
+pub(crate) fn order(name: &str) -> (usize, u32, String) {
+    let number = numbered(name).or_else(|| Some((1, name.parse().ok()?)));
+    number.map_or_else(|| (usize::MAX, 0, name.to_lowercase()), |(screen, number)| (screen, number, String::new()))
 }
 
 /// Where a floating window goes when its screen changes from `from` to `to`: nowhere while it can still be taken
@@ -1764,6 +1977,14 @@ mod tests {
 
     /// What must hold whatever happened before.
     fn check(w: &World, open: &BTreeSet<Id>, minimised: &BTreeSet<Id>, told: &str) {
+        assert_eq!(w.split, w.separate, "{told}");
+        for (at, desk) in w.desks.iter().enumerate().filter(|_| w.split) {
+            assert_eq!(w.numbers[at].0, desk.screen.key, "{told}");
+            for workspace in desk.all().filter(|own| own.home().is_none() && !own.scratch && !own.waits) {
+                let number = numbered(&workspace.name).map(|(screen, _)| screen);
+                assert!(number.is_none_or(|own| own == w.numbers[at].1), "{} on {at}: {told}", workspace.name);
+            }
+        }
         assert!(w.urgent().iter().all(|id| open.contains(id)), "{told}");
         for id in open {
             assert_eq!(w.workspaces().filter(|workspace| workspace.holds(*id)).count(), 1, "{id} is once: {told}");
@@ -1827,17 +2048,19 @@ mod tests {
             "",
             "[workspace.mail]\nscreen = 2\nkeep = true\nlayout = 'master'\n[workspace.1]\nscreen = 3\n[workspace.7]\nkeep = true",
             "[workspace.mail]\nscreen = 1\ngaps = { outer = 0 }\n[workspace.2]\nscreen = 3\nkeep = true",
+            "[workspaces]\nseparate = true\n[workspace.mail]\nscreen = 2\nkeep = true\n[workspace.'3:2']\nkeep = true",
+            "[workspaces]\nseparate = true\n[workspace.1]\nlayout = 'master'\nkeep = true",
         ]
         .map(|text| Config::parse(text).unwrap());
         for seed in 1..=300 {
             let mut random = Random(seed);
-            let mut w = World::new(two(), &settings[seed as usize % 3]).unwrap();
+            let mut w = World::new(two(), &settings[seed as usize % 5]).unwrap();
             let (mut open, mut minimised, mut told) = (BTreeSet::new(), BTreeSet::new(), format!("seed {seed}"));
             for next in 1..=150 {
                 let some = open.iter().copied().nth(random.below(open.len().max(1))).unwrap_or(next);
                 let dir = DIRS[random.below(4)];
                 let what = random.below(48);
-                let name = ["1", "2", "3", "7", "mail"][random.below(5)];
+                let name = &w.named(["1", "2", "3", "7", "mail", "2:1", "1:2"][random.below(7)]);
                 match what {
                     // Few enough for each to keep some pixels, even when all are on one screen.
                     0..=2 if open.len() < 9 => {
@@ -1847,7 +2070,7 @@ mod tests {
                             w.set_smallest(next, (random.below(900) as i32, random.below(700) as i32));
                         }
                         let how = Opening {
-                            workspace: (random.below(4) == 0).then(|| name.into()),
+                            workspace: (random.below(4) == 0).then(|| name.clone()),
                             quiet: random.below(4) == 0,
                             place: (random.below(3) == 0).then_some(Anchor::BottomRight),
                             pinned: false,
@@ -1894,13 +2117,21 @@ mod tests {
                         if !w.is_covered()
                             && w.pinned.is_empty()
                             && w.workspaces().all(|workspace| workspace.home().is_none())
+                            // One that waits goes to the first other screen that gets its number, and a scratchpad may
+                            // have the number that another would get.
+                            && !(w.split
+                                && w.workspaces().any(|own| own.waits || own.scratch && numbered(&own.name).is_some()))
                         {
                             let now: Vec<Screen> = w.desks.iter().map(|desk| desk.screen.clone()).collect();
                             let mut back = w.clone();
+                            // Since the last change a screen may have become free to have another number.
+                            back.set_screens(now.clone());
+                            let of = |w: &World| (picture(w), w.places(), w.current, w.focused());
+                            let before = of(&back);
+                            assert!(w.split || before == of(&w), "nothing changed: {told}");
                             back.set_screens(vec![screens[0].clone()]);
                             back.set_screens(now);
-                            let of = |w: &World| (picture(w), w.places(), w.current, w.focused());
-                            assert_eq!(of(&back), of(&w), "unplugged and plugged in: {told}");
+                            assert_eq!(of(&back), before, "unplugged and plugged in: {told}");
                         }
                         screens.truncate(random.below(4));
                         w.set_screens(screens);
@@ -1916,7 +2147,7 @@ mod tests {
                     }
                     26 => {
                         let used = w.focused();
-                        w.follow(&settings[random.below(3)]);
+                        w.follow(&settings[random.below(5)]);
                         // An empty one that goes to another screen has the pinned windows there on it.
                         assert!(w.focused() == used || used.is_none() && !w.pinned.is_empty(), "{told}");
                     }
@@ -1931,7 +2162,9 @@ mod tests {
                     31 | 32 => {
                         let (was, used) = (w.is_covered(), w.focused());
                         w.toggle(name);
-                        assert!(!w.is_covered() || w.current().workspace.scratch && w.current().workspace.name == name);
+                        assert!(
+                            !w.is_covered() || w.current().workspace.scratch && w.current().workspace.name == *name
+                        );
                         if !was && w.is_covered() && next % 2 == 0 {
                             w.toggle(name);
                             assert_eq!((w.is_covered(), w.focused()), (false, used), "{told}");
@@ -1973,9 +2206,11 @@ mod tests {
                 }
                 if next % 10 == 0 {
                     let text = crate::arrangement::write(&[("", &w)], &[]);
-                    let mut again = crate::arrangement::read(&text, &settings[0]).expect(&text).0.remove(0).1;
-                    again.set_screens(w.desks.iter().map(|desk| desk.screen.clone()).collect());
-                    check(&again, &open, &minimised, &told);
+                    for settings in [&settings[0], &settings[3]] {
+                        let mut again = crate::arrangement::read(&text, settings).expect(&text).0.remove(0).1;
+                        again.set_screens(w.desks.iter().map(|desk| desk.screen.clone()).collect());
+                        check(&again, &open, &minimised, &told);
+                    }
                 }
                 told = format!("{told}, {what} {some} {dir:?} {name}");
                 check(&w, &open, &minimised, &told);
@@ -2046,6 +2281,35 @@ mod tests {
         w.toggle_fullscreen();
         w.close(1);
         assert!(w.is_fullscreen(2) && w.is_floating(first));
+    }
+
+    #[test]
+    fn a_split_goes_the_other_way_when_only_that_has_room() {
+        let mut w = world();
+        let place = Rect::new(60, 60, 1500, 600);
+        for id in 1..=5 {
+            w.set_smallest(id, (1500, 600));
+            assert_eq!(w.open(id, "A", place, false), id == 5, "two beside two");
+        }
+        let (one, three) = (at(&w, 1), at(&w, 3));
+        assert_eq!(
+            (one.width, one.height, three.x > one.x, three.y > one.y),
+            (1708, 690, true, true),
+            "below the one in use"
+        );
+        w.close(5);
+        let again = crate::arrangement::read(&crate::arrangement::write(&[("", &w)], &[]), &Config::default());
+        assert_eq!(again.unwrap().0[0].1.desks[0].workspace.tiled, w.desks[0].workspace.tiled);
+        w.close(1);
+        w.close(4);
+        let (two, three) = (at(&w, 2), at(&w, 3));
+        assert_eq!((two.y, two.height), (three.y, 1388), "beside each other again: {two:?} {three:?}");
+        // What its user did stays.
+        w.focus(2);
+        w.turn();
+        w.open(6, "A", Rect::default(), false);
+        w.close(6);
+        assert_eq!(at(&w, 2).x, at(&w, 3).x);
     }
 
     #[test]
@@ -2139,6 +2403,69 @@ mod tests {
         assert!(w.send_to("mail") && !w.in_sight(2) && w.focused() == Some(1));
         w.close(2);
         assert_eq!(names(&w), ["1", "2"], "its last window closed");
+    }
+
+    #[test]
+    fn every_screen_can_have_its_own_numbers() {
+        let separate = Config::parse("[workspaces]\nseparate = true").unwrap();
+        let mut w = World::new(two(), &separate).unwrap();
+        let labels = |w: &World| {
+            let on =
+                |(at, desk): (usize, &Desk)| desk.all().map(|own| w.label(at, &own.name)).collect::<Vec<_>>().join(" ");
+            w.desks.iter().enumerate().map(on).collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&w), ["1", "1"]);
+        w.open(1, "A", Rect::default(), false);
+        w.open(2, "B", Rect::default(), false);
+        assert!(w.show(&w.named("2")) && w.current().screen.name == "B", "it is the second one here");
+        w.open(3, "B", Rect::default(), false);
+        assert!(w.show(&w.named("1")) && w.focused() == Some(2) && w.current().screen.name == "B");
+        assert!(w.show(&w.named("1:1")) && w.focused() == Some(1), "with its screen it can be reached from anywhere");
+        assert!(w.show(&w.named("2:2")) && w.focused() == Some(3));
+        assert_eq!((w.full("1"), w.full("2:2"), w.full("mail")), ("1:1".into(), "2:2".into(), "mail".into()));
+
+        w.set_screens(vec![two().remove(0)]);
+        assert_eq!(labels(&w), ["2:2 1 2:1"], "those of the screen that is gone are told apart");
+        w.show(&w.named("1"));
+        assert_eq!(w.focused(), Some(1));
+        w.set_screens(two());
+        assert_eq!(labels(&w), ["1", "2 1"]);
+
+        // The main one is gone: the other keeps its numbers until it is back.
+        w.set_screens(vec![two().remove(1)]);
+        assert!(w.show(&w.named("2")) && w.focused() == Some(3));
+        w.set_screens(two());
+        assert_eq!(labels(&w), ["1", "2 1"]);
+    }
+
+    #[test]
+    fn a_workspace_that_changes_its_screen_gets_a_number_of_that() {
+        let separate = Config::parse("[workspaces]\nseparate = true").unwrap();
+        let mut w = World::new(two(), &separate).unwrap();
+        w.open(2, "B", Rect::default(), false);
+        w.open(1, "A", Rect::default(), false);
+        assert!(w.move_workspace(Dir::Left));
+        assert_eq!(w.current().workspace.name, "2:2", "1 is taken there");
+        assert_eq!(w.desks[0].workspace.name, "1");
+        assert!(w.show(&w.named("1")) && w.focused() == Some(2));
+    }
+
+    #[test]
+    fn numbers_become_separate_and_shared_again_while_running() {
+        let separate = Config::parse("[workspaces]\nseparate = true").unwrap();
+        let mut w = world();
+        for (id, name) in [(1, "1"), (2, "2"), (3, "3")] {
+            w.show(name);
+            w.open(id, &w.current().screen.name.clone(), Rect::default(), false);
+        }
+        let of = |w: &World, id| w.workspace_of(id).unwrap().name.clone();
+        w.follow(&separate);
+        assert_eq!([of(&w, 1), of(&w, 2), of(&w, 3)], ["1", "2:2", "2:3"], "3 was made on B");
+        assert_eq!((w.focused(), w.last.as_deref()), (Some(3), Some("2:2")));
+        w.show(&w.named("1"));
+        w.open(4, "B", Rect::default(), false);
+        w.follow(&Config::default());
+        assert_eq!([of(&w, 1), of(&w, 2), of(&w, 3), of(&w, 4)], ["1", "2", "3", "4"], "1 is taken");
     }
 
     #[test]

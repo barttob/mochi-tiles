@@ -37,12 +37,31 @@ impl Axis {
     }
 }
 
+/// Which way a split goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// By the shape of its area, so it turns by itself when what is around it changes.
+    Shape,
+    /// Against its shape, since there was no room the other way. By its shape again as soon as there is.
+    Tight(Axis),
+    /// As its user has it.
+    Kept(Axis),
+}
+
+impl Way {
+    fn along(self, area: Rect) -> Axis {
+        match self {
+            Self::Shape => Axis::of(area),
+            Self::Tight(axis) | Self::Kept(axis) => axis,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Node {
     Window(Id),
     Split {
-        /// None follows the shape of the area, so a split turns by itself when what is around it changes.
-        axis: Option<Axis>,
+        way: Way,
         /// The first half's share.
         ratio: f32,
         halves: Box<[Node; 2]>,
@@ -75,8 +94,31 @@ impl Tree {
         }
         let beside = beside.filter(|&other| self.contains(other)).or_else(|| self.windows().last().copied());
         match (&mut self.root, beside) {
-            (Some(root), Some(beside)) => root.split(beside, id, None),
+            (Some(root), Some(beside)) => root.split(beside, id, None, Way::Shape),
             (root, _) => *root = Some(Node::Window(id)),
+        }
+    }
+
+    /// Adds `id` beside another window along `axis`, whatever the shape of the area, until `loosen` finds room to go by that again.
+    pub fn insert_tight(&mut self, id: Id, beside: Id, axis: Axis) {
+        if let Some(root) = self.root.as_mut().filter(|root| root.holds(beside) && !root.holds(id)) {
+            root.split(beside, id, None, Way::Tight(axis));
+        }
+    }
+
+    /// Has the splits that went against their shape for want of room go by it again, where all is well then.
+    pub fn loosen(&mut self, is_well: impl Fn(&Self) -> bool) {
+        let mut skip = 0;
+        loop {
+            let mut next = self.clone();
+            if !next.root.as_mut().is_some_and(|root| root.loosen(&mut skip.clone())) {
+                return;
+            }
+            if is_well(&next) {
+                *self = next;
+            } else {
+                skip += 1;
+            }
         }
     }
 
@@ -138,7 +180,7 @@ impl Tree {
         }
         self.remove(id);
         if let Some(root) = &mut self.root {
-            root.split(other, id, Some(side));
+            root.split(other, id, Some(side), Way::Kept(Axis::toward(side)));
         }
     }
 
@@ -238,28 +280,41 @@ impl Node {
         }
     }
 
-    /// Without a side the shape of the area decides on which `id` goes.
-    fn split(&mut self, beside: Id, id: Id, side: Option<Dir>) {
+    /// `id` comes first at the left or above.
+    fn split(&mut self, beside: Id, id: Id, side: Option<Dir>, way: Way) {
         match self {
             Self::Window(own) if *own == beside => {
                 let mut halves = Box::new([Self::Window(beside), Self::Window(id)]);
                 if matches!(side, Some(Dir::Left | Dir::Up)) {
                     halves.swap(0, 1);
                 }
-                *self = Self::Split { axis: side.map(Axis::toward), ratio: 0.5, halves };
+                *self = Self::Split { way, ratio: 0.5, halves };
             }
             Self::Window(_) => {}
-            Self::Split { halves, .. } => halves.iter_mut().for_each(|half| half.split(beside, id, side)),
+            Self::Split { halves, .. } => halves.iter_mut().for_each(|half| half.split(beside, id, side, way)),
         }
+    }
+
+    /// Has one tight split, after so many others, go by its shape. False when there are no more.
+    fn loosen(&mut self, skip: &mut usize) -> bool {
+        let Self::Split { way, halves, .. } = self else { return false };
+        if matches!(way, Way::Tight(_)) {
+            if *skip == 0 {
+                *way = Way::Shape;
+                return true;
+            }
+            *skip -= 1;
+        }
+        halves.iter_mut().any(|half| half.loosen(skip))
     }
 
     fn without(self, id: Id) -> Option<Self> {
         match self {
             Self::Window(own) => (own != id).then_some(self),
-            Self::Split { axis, ratio, halves } => {
+            Self::Split { way, ratio, halves } => {
                 let [first, second] = *halves;
                 match (first.without(id), second.without(id)) {
-                    (Some(first), Some(second)) => Some(Self::Split { axis, ratio, halves: Box::new([first, second]) }),
+                    (Some(first), Some(second)) => Some(Self::Split { way, ratio, halves: Box::new([first, second]) }),
                     (left, right) => left.or(right),
                 }
             }
@@ -270,8 +325,8 @@ impl Node {
     fn needs(&self, even: Rect, room: &Room) -> (i32, i32) {
         match self {
             Self::Window(id) => room.least(*id),
-            Self::Split { axis, ratio, halves: nodes } => {
-                let along = axis.unwrap_or(Axis::of(even));
+            Self::Split { way, ratio, halves: nodes } => {
+                let along = way.along(even);
                 let [a, b] = divide(nodes, even, even, along, *ratio, room).needs;
                 match along {
                     Axis::Across => (a.0 + b.0 + room.gap, a.1.max(b.1)),
@@ -284,8 +339,8 @@ impl Node {
     fn place(&self, even: Rect, area: Rect, room: &Room, out: &mut Vec<(Id, Rect)>) {
         match self {
             Self::Window(id) => out.push((*id, area)),
-            Self::Split { axis, ratio, halves: nodes } => {
-                let halves = divide(nodes, even, area, axis.unwrap_or(Axis::of(even)), *ratio, room);
+            Self::Split { way, ratio, halves: nodes } => {
+                let halves = divide(nodes, even, area, way.along(even), *ratio, room);
                 for (at, node) in nodes.iter().enumerate() {
                     node.place(halves.even[at], halves.areas[at], room, out);
                 }
@@ -294,16 +349,17 @@ impl Node {
     }
 
     fn keep_ways(&mut self, even: Rect, room: &Room) {
-        let Self::Split { axis, ratio, halves: nodes } = self else { return };
-        let along = *axis.get_or_insert(Axis::of(even));
+        let Self::Split { way, ratio, halves: nodes } = self else { return };
+        let along = way.along(even);
+        *way = Way::Kept(along);
         let halves = halves(even, along, *ratio, room.gap, [(0, 0); 2]);
         nodes.iter_mut().zip(halves).for_each(|(node, even)| node.keep_ways(even, room));
     }
 
     /// Whether anything moved; None when no split goes that way.
     fn resize(&mut self, id: Id, wanted: Axis, by: f32, even: Rect, area: Rect, room: &Room) -> Option<bool> {
-        let Self::Split { axis, ratio, halves: nodes } = self else { return None };
-        let along = axis.unwrap_or(Axis::of(even));
+        let Self::Split { way, ratio, halves: nodes } = self else { return None };
+        let along = way.along(even);
         let Divided { needs, even, areas } = divide(nodes, even, area, along, *ratio, room);
         let half = usize::from(!nodes[0].holds(id));
         let inside = nodes[half].resize(id, wanted, by, even[half], areas[half], room);
@@ -327,8 +383,8 @@ impl Node {
     }
 
     fn set_edge(&mut self, id: Id, side: Dir, at: i32, even: Rect, area: Rect, room: &Room) -> bool {
-        let Self::Split { axis, ratio, halves: nodes } = self else { return false };
-        let along = axis.unwrap_or(Axis::of(even));
+        let Self::Split { way, ratio, halves: nodes } = self else { return false };
+        let along = way.along(even);
         let Divided { needs, even, areas } = divide(nodes, even, area, along, *ratio, room);
         let half = usize::from(!nodes[0].holds(id));
         if nodes[half].set_edge(id, side, at, even[half], areas[half], room) {
@@ -347,10 +403,10 @@ impl Node {
     }
 
     fn turn(&mut self, id: Id, even: Rect, room: &Room) {
-        let Self::Split { axis, ratio, halves: nodes } = self else { return };
-        let along = axis.unwrap_or(Axis::of(even));
+        let Self::Split { way, ratio, halves: nodes } = self else { return };
+        let along = way.along(even);
         if nodes.contains(&Self::Window(id)) {
-            *axis = Some(along.other());
+            *way = Way::Kept(along.other());
             return;
         }
         let halves = halves(even, along, *ratio, room.gap, [(0, 0); 2]);

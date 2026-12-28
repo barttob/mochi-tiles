@@ -15,6 +15,7 @@ use toml::Spanned;
 use crate::command::{Command, LONGEST, is_workspace};
 use crate::layout::{Layout, MASTERS, Side};
 use crate::why::Reason;
+use crate::world::{numbered, plain};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -33,6 +34,8 @@ pub struct Config {
     pub motion: Motion,
     pub games: Games,
     pub updates: Updates,
+    #[serde(rename = "workspaces")]
+    pub numbers: Numbers,
     /// What is different about some workspaces, by name.
     #[serde(rename = "workspace")]
     pub workspaces: Workspaces,
@@ -56,6 +59,7 @@ impl Default for Config {
             motion: Motion::default(),
             games: Games::default(),
             updates: Updates::default(),
+            numbers: Numbers::default(),
             workspaces: Workspaces::new(),
             rules: Vec::new(),
             rule_lines: Vec::new(),
@@ -171,6 +175,14 @@ pub struct Games {
 pub struct Updates {
     /// Looks once a day whether there is a new version, and says so. Without it only when asked.
     pub daily: bool,
+}
+
+/// What the numbers of workspaces are.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Numbers {
+    /// Whether each screen has its own, instead of one row for all.
+    pub separate: bool,
 }
 
 pub type Workspaces = BTreeMap<Spanned<String>, WorkspaceConfig>;
@@ -397,6 +409,17 @@ impl Config {
             if !is_workspace(name.get_ref()) {
                 return wrong(name.span().start, format!("a workspace's name is one word of up to {LONGEST} letters"));
             }
+            if config.numbers.separate {
+                let short = plain(name.get_ref());
+                if short != *name.get_ref() {
+                    return wrong(name.span().start, format!("a workspace of screen 1 is just [workspace.{short}]"));
+                }
+                if let (Some((_, number)), Some(screen)) = (numbered(&short), &own.screen) {
+                    let says =
+                        format!("every screen has its own {number}; that of screen 2 is [workspace.\"2:{number}\"]");
+                    return wrong(screen.span().start, says);
+                }
+            }
             if let Some(screen) = own.screen.as_ref().filter(|screen| *screen.get_ref() == 0) {
                 return wrong(screen.span().start, "screens are counted from 1, which is the main one".into());
             }
@@ -533,7 +556,10 @@ impl Config {
     pub fn opening(&self, window: Traits) -> Opening {
         let rule = self.rules.iter().map(Spanned::get_ref).find(|rule| rule.fits(window));
         rule.map_or_else(Opening::default, |rule| Opening {
-            workspace: rule.workspace.clone(),
+            workspace: rule
+                .workspace
+                .as_ref()
+                .map(|name| if self.numbers.separate { plain(name) } else { name.clone() }),
             size: rule.size,
             place: rule.place,
             quiet: rule.focus == Some(false),
@@ -669,6 +695,9 @@ pub const TEMPLATE: &str = "\
 # [updates]
 # daily = false                 # true: looks at github.com once a day for a new version, and says so. Installs nothing by itself
 
+# [workspaces]
+# separate = false              # true: every screen has its own 1 to 9, and Mod+2 stays on the screen in use
+
 # What is different about one workspace; a table for each. What is not given is as everywhere.
 # [workspace.mail]
 # screen = 1                    # where it belongs: 1 is the main one, then from left to right
@@ -705,6 +734,9 @@ mod tests {
         assert_eq!(line("[layout]\nside = 'middle'"), 2);
         assert_eq!(line("[layout]\ncolumns = 0"), 2);
         assert_eq!(line("[workspace.1]\nside = 'top'\nmasters = 10"), 3);
+        assert_eq!(line("[workspaces]\nseparate = true\n[workspace.2]\nscreen = 2"), 4);
+        assert_eq!(line("[workspaces]\nseparate = true\n[workspace.'1:2']\nkeep = true"), 3);
+        assert!(Config::parse("[workspaces]\nseparate = true\n[workspace.'2:2']\nkeep = true").is_ok());
         assert_eq!(line("[gaps]\n\n[[rule]]\ndo = 'float'"), 3);
         assert_eq!(line("[[rule]]\nexe = 'x'\ndo = 'hide'"), 3);
         for wrong in [

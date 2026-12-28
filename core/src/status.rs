@@ -38,7 +38,7 @@ pub fn status(
             ])
         });
         poke::object([
-            ("name", poke::text(&workspace.name)),
+            ("name", poke::text(&world.full(&workspace.name))),
             ("screen", number(at + 1)),
             ("shown", Json::Bool(shown)),
             ("in_use", Json::Bool(workspace.name == *in_use)),
@@ -110,37 +110,43 @@ pub fn plain(fields: &Fields) -> String {
 }
 
 /// The same in few words, for a Bar that shows text only: the workspaces of each screen, `[2]` the one in use, `(4)` one that
-/// another screen shows, `3!` one with a window that asks for attention. Changes only when a workspace does, not with
-/// every window.
+/// another screen shows, `3!` one with a window that asks for attention. Changes only when a workspace does or another window
+/// was used last on one, whose icon the shell shows; not with every window.
 pub fn bar(world: &World, paused: bool) -> Fields {
     let in_use = world.current().workspace.name.as_str();
-    let screens = world.desks().iter().map(|desk| {
+    let screens = world.desks().iter().enumerate().map(|(at, desk)| {
         let shown: Vec<&str> = desk.in_sight().map(|workspace| workspace.name.as_str()).collect();
         let mut all: Vec<&Workspace> = desk.in_sight().chain(&desk.hidden).collect();
         all.sort_by_key(|workspace| order(&workspace.name));
         let words = all.into_iter().map(|workspace| {
             let mark = if workspace.all().any(|id| world.is_urgent(id)) { "!" } else { "" };
+            let label = world.label(at, &workspace.name);
             match workspace.name.as_str() {
-                name if name == in_use => format!("[{name}{mark}]"),
-                name if shown.contains(&name) => format!("({name}{mark})"),
-                name => format!("{name}{mark}"),
+                name if name == in_use => format!("[{label}{mark}]"),
+                name if shown.contains(&name) => format!("({label}{mark})"),
+                _ => format!("{label}{mark}"),
             }
         });
         let text = words.collect::<Vec<_>>().join(" ");
-        poke::object([("shown", poke::text(&desk.workspace.name)), ("text", poke::text(&text))])
+        poke::object([("shown", poke::text(&world.label(at, &desk.workspace.name))), ("text", poke::text(&text))])
     });
     let screens: Vec<Json> = screens.collect();
+    let mut fronts: Vec<&Workspace> = world.workspaces().collect();
+    fronts.sort_by_key(|workspace| order(&workspace.name));
+    let fronts = fronts.into_iter().map(|workspace| workspace.all().next().map_or(Json::Null, number)).collect();
     let mut text: Vec<&str> = screens.iter().filter_map(|screen| screen.get("text")?.as_str()).collect();
     text.extend(paused.then_some("paused"));
     let layout = world.current().workspace.layout.name();
-    let tip = if paused { "Mochi Tiles is paused".into() } else { format!("Workspace {in_use}, {layout}") };
+    let used = world.used();
+    let tip = if paused { "Mochi Tiles is paused".into() } else { format!("Workspace {used}, {layout}") };
     vec![
         ("text".into(), poke::text(&text.join(" · "))),
         ("tip".into(), poke::text(&tip)),
-        ("shown".into(), poke::text(in_use)),
+        ("shown".into(), poke::text(&used)),
         ("layout".into(), poke::text(layout)),
         ("paused".into(), Json::Bool(paused)),
         ("screens".into(), Json::Array(screens)),
+        ("fronts".into(), Json::Array(fronts)),
     ]
 }
 
@@ -180,10 +186,34 @@ mod tests {
         world.show("10");
         world.open(9, "B", Rect::new(2000, 50, 600, 400), false);
         assert_eq!(says(&world, true, "text"), "3 (10!) · [2] · paused");
+        let fronts = |world: &World| bar(world, false).pop().unwrap().1;
+        assert_eq!(fronts(&world), Json::Array(vec![number(9), number(8), number(7)]), "in the order of their names");
         assert_eq!(
             (says(&world, false, "tip"), says(&world, false, "shown")),
             ("Workspace 2, dwindle".into(), "2".into())
         );
+    }
+
+    #[test]
+    fn separate_numbers_are_short_on_the_bar_and_full_for_scripts() {
+        let screen = |name: &str, x| Screen {
+            name: name.into(),
+            key: name.into(),
+            work: Rect::new(x, 0, 1920, 1080),
+            scale: 1.0,
+        };
+        let config = Config::parse("[workspaces]\nseparate = true").unwrap();
+        let mut world = World::new(vec![screen("A", 0), screen("B", 1920)], &config).unwrap();
+        world.open(7, "A", Rect::new(50, 50, 600, 400), false);
+        world.open(8, "B", Rect::new(2000, 50, 600, 400), false);
+        world.show(&world.named("2"));
+        let text = |world: &World| bar(world, false)[0].1.as_str().unwrap().to_string();
+        assert_eq!(text(&world), "(1) · 1 [2]");
+        world.set_screens(vec![screen("A", 0)]);
+        assert_eq!(text(&world), "1 2:1 [2:2]");
+        let fields = status(&world, None, false, None, |_| String::new());
+        let names: Vec<_> = fields[3].1.items().iter().map(|own| own.get("name").unwrap().as_str().unwrap()).collect();
+        assert_eq!(names, ["1:1", "2:1", "2:2"]);
     }
 
     #[test]

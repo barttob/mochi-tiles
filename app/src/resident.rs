@@ -789,7 +789,7 @@ impl Run {
                 }
             }
             Command::Show(name) => {
-                self.world.show(name);
+                self.world.show(&self.world.named(name));
                 self.turn();
             }
             Command::Toggle(name) => {
@@ -839,14 +839,15 @@ impl Run {
             Command::Quit => window::quit(),
             _ if own.is_none() => return Err("the window in front is none that Mochi Tiles arranges".into()),
             Command::Send(name) => {
-                if self.world.send_to(name) {
+                if self.world.send_to(&self.world.named(name)) {
                     self.turned = true;
                     show(&format!("Sent to workspace {name}"));
                 }
             }
             Command::Take(name) => {
-                self.world.send_to(name);
-                self.world.show(name);
+                let name = self.world.named(name);
+                self.world.send_to(&name);
+                self.world.show(&name);
                 self.turn();
             }
             Command::Move(dir) => {
@@ -967,7 +968,7 @@ impl Run {
     /// Another workspace is shown: what is in use there comes to the front, once it is in sight.
     fn turn(&mut self) {
         self.turned = true;
-        show(&format!("Workspace {}", self.world.current().workspace.name));
+        show(&format!("Workspace {}", self.world.used()));
     }
 
     fn floating(&self) -> HashSet<Id> {
@@ -1001,7 +1002,7 @@ impl Run {
     /// would all be in sight for a moment when theirs is.
     fn hidden(&self) -> Vec<Hide> {
         let of = |world: &World, away: bool| -> Vec<Hide> {
-            world.hidden().map(|(id, name)| Hide { id, name: name.into(), away }).collect()
+            world.hidden().map(|(id, name)| Hide { id, name: world.full(name), away }).collect()
         };
         let others = self.others.values().flat_map(|world| of(world, true));
         of(&self.world, false).into_iter().chain(others).collect()
@@ -1330,7 +1331,7 @@ impl Run {
             }
             match choice {
                 Choice::Workspace(name) => {
-                    self.world.show(&name);
+                    self.world.show(&self.world.named(&name));
                     self.turned = true;
                 }
                 Choice::Window(id) => drop(self.bring(id)),
@@ -1398,7 +1399,7 @@ impl Run {
         }
         let on = match self.world.workspace_of(id) {
             Some(_) if !self.world.is_out_of_view(id) && self.world.desks().iter().any(|desk| desk.shows(id)) => return,
-            Some(own) => format!("workspace {}", own.name),
+            Some(own) => format!("workspace {}", self.world.full(&own.name)),
             None => "another desktop".into(),
         };
         let exe = tasks::identity(window).map(|identity| identity.exe).unwrap_or_default();
