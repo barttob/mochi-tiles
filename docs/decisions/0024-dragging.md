@@ -27,6 +27,10 @@ pausing, switching off, quitting and ending by force in the middle of a drag. 20
 | moving a tile | 312 ms |
 | resizing | 125 ms |
 
+**While a window is dragged only the drag is looked at.** The virtual desktops are read again only when Windows says that they changed, and the Bar, the
+saved arrangement and `watch` are told at the end. With 12 windows and 220 movements a second that takes 9 to 18% less processor time, and 52 to 57% less
+while something watches. Most of what is left is Windows moving the windows and calling the hooks.
+
 A click with Alt arrives in 3 to 8 ms, as without Mochi Tiles. **The first version took 300 to 600**: `SendInput` from inside the hook waits for the hook itself. What
 the hook sends goes through its thread's message loop now.
 

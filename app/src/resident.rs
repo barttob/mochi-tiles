@@ -6,8 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process;
 use std::rc::Rc;
-use std::sync::PoisonError;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -153,7 +154,13 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
     };
     let (config, _file) = settings::follow(settings, on_change)?;
     let waker = window.waker();
-    let _shown = desktops::watch(move || waker.wake()).map_err(|error| error.to_string())?;
+    let desktops_changed = Arc::new(AtomicBool::new(false));
+    let tell = desktops_changed.clone();
+    let on_desktops = move || {
+        tell.store(true, Ordering::Release);
+        waker.wake();
+    };
+    let _shown = desktops::watch(on_desktops).map_err(|error| error.to_string())?;
     let desktops = Desktops::new();
     let monitors = found::monitors();
     let new = World::new(screens(&monitors), &config).ok_or("there is no screen")?;
@@ -188,6 +195,7 @@ pub fn start(settings: Option<PathBuf>, only: Option<String>) -> Result<(), Stri
         world,
         others,
         desktops,
+        desktops_changed,
         covered: HashMap::new(),
         monitors,
         mover,
@@ -459,6 +467,8 @@ struct Run {
     /// Those of the other ones that were shown before, by the id of the desktop.
     others: HashMap<String, World>,
     desktops: Desktops,
+    /// Windows said that something about them is different, and they were not looked at since.
+    desktops_changed: Arc<AtomicBool>,
     /// Windows that something covered while their desktop was shown, or so it seemed, and since when.
     covered: HashMap<Id, Instant>,
     monitors: Vec<Monitor>,
@@ -1275,7 +1285,16 @@ impl Run {
 
     /// Takes in all that was heard, and arranges the windows once for it.
     fn catch_up(&mut self, window: Window) {
-        self.follow_desktop();
+        // While a window is dragged this runs for every step of the pointer, and mostly nothing else has happened. Reading the
+        // desktops takes longer than all the rest then.
+        let mut is_step = self.is_dragging()
+            && !self.desktops_changed.load(Ordering::Acquire)
+            && self.heard.changed.borrow().is_empty()
+            && self.heard.activated.get().is_none();
+        if !is_step {
+            self.desktops_changed.store(false, Ordering::Release);
+            self.follow_desktop();
+        }
         let let_go = self.follow_mouse(window);
         self.follow_hold();
         self.show_landing();
@@ -1289,6 +1308,7 @@ impl Run {
             if changed.is_empty() && news.is_empty() && settings.is_none() && asked.is_empty() {
                 break;
             }
+            is_step = false;
             if let Some(settings) = settings {
                 let daily = self.config.updates.daily;
                 self.follow(settings);
@@ -1386,11 +1406,13 @@ impl Run {
         if std::mem::take(&mut self.chosen) {
             window.set_timer(CHOSEN, CHOSEN_MS);
         }
-        if !self.changing {
+        // Of a drag only what comes of it is told, at its end.
+        let is_step = is_step && self.is_dragging();
+        if !self.changing && !is_step {
             self.memory.note(self.arrangement());
             self.bar.note(status::bar(&self.world, self.paused));
         }
-        if !self.watchers.is_empty() {
+        if !self.watchers.is_empty() && !is_step {
             let line = poke::reply_json(&Ok(self.status())).to_string();
             self.watchers.retain_mut(|watcher| watcher.note(&line));
         }
@@ -1398,6 +1420,11 @@ impl Run {
         if !self.heard.changed.borrow().is_empty() {
             window.waker().wake();
         }
+    }
+
+    /// Whether the user drags a window, by any part of it or as Windows does it.
+    fn is_dragging(&self) -> bool {
+        self.drag.is_some() || self.hold.is_some()
     }
 
     /// A program asks for attention. The one in front has it, and one in sight can be seen to ask.
