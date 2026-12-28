@@ -576,149 +576,8 @@ pub fn is_news(old: (Treat, Reason), new: (Treat, Reason)) -> bool {
     old.0 != new.0 || by_rule(new.1) && !by_rule(old.1)
 }
 
-/// What a new tiles.toml holds: every option at its default, switched off.
-pub const TEMPLATE: &str = "\
-# tiles.toml: Mochi Tiles settings.
-# Colours, corners and motion are Mochi Shell's: [glaze] in mochi.toml, or Mochi Tune.
-
-# mod = \"Alt\"                   # what Mod stands for in [keys]: Alt, Win, Win+Alt …
-
-# [keys]                        # a line changes one shortcut, the others stay; \"\" switches one off, commas are for several
-# \"window.focus left\" = \"Mod+H\"          # goes to the window that way, or on to the next screen
-# \"window.focus down\" = \"Mod+J\"
-# \"window.focus up\" = \"Mod+K\"
-# \"window.focus right\" = \"Mod+L\"
-# \"window.focus floating\" = \"Mod+Shift+V\"  # goes to the next floating window, and after the last one back to the tiles
-# \"window.urgent\" = \"Mod+U\"              # goes to the window that asked for attention last
-# \"window.move left\" = \"Mod+Shift+H\"     # changes places with the window that way, or goes to the next screen
-# \"window.move down\" = \"Mod+Shift+J\"
-# \"window.move up\" = \"Mod+Shift+K\"
-# \"window.move right\" = \"Mod+Shift+L\"
-# \"window.grow right\" = \"Mod+Plus\"       # wider; hold it to go on
-# \"window.grow left\" = \"Mod+Minus\"       # narrower
-# \"window.grow down\" = \"Mod+Shift+Plus\"  # taller
-# \"window.grow up\" = \"Mod+Shift+Minus\"   # lower
-# \"window.float\" = \"Mod+V\"               # out of its tile, or back into one
-# \"window.pin\" = \"\"                     # on every workspace and above others, or on one again
-# \"window.fullscreen\" = \"Mod+F\"
-# \"window.close\" = \"Mod+Q\"
-# \"layout.turn\" = \"Mod+T\"                # beside each other, or one above the other
-# \"layout.next\" = \"Mod+M\"
-# \"layout.open next\" = \"Mod+O\"         # chooses where the next window opens; again, the next side, and then off
-# \"layout.open left\" = \"\"
-# \"layout.open down\" = \"\"
-# \"layout.open up\" = \"\"
-# \"layout.open right\" = \"\"
-# \"layout.use dwindle\" = \"\"              # the layouts by name: dwindle, master, monocle, scrolling
-# \"layout.use master\" = \"\"
-# \"layout.use monocle\" = \"\"
-# \"layout.use scrolling\" = \"\"
-# \"layout.columns more\" = \"\"           # one more column in view in the scrolling layout
-# \"layout.columns fewer\" = \"\"
-# \"layout.masters more\" = \"\"           # one more large window in the master layout
-# \"layout.masters fewer\" = \"\"
-# \"layout.side centre\" = \"\"            # where those are: left, right, top, bottom, centre
-# \"workspace.show 1\" = \"Mod+1\"          # a name will do as well: \"workspace.show mail\"
-# \"workspace.show 2\" = \"Mod+2\"
-# \"workspace.show 3\" = \"Mod+3\"
-# \"workspace.show 4\" = \"Mod+4\"
-# \"workspace.show 5\" = \"Mod+5\"
-# \"workspace.show 6\" = \"Mod+6\"
-# \"workspace.show 7\" = \"Mod+7\"
-# \"workspace.show 8\" = \"Mod+8\"
-# \"workspace.show 9\" = \"Mod+9\"
-# \"window.take 1\" = \"Mod+Shift+1\"       # goes there with the window
-# \"window.take 2\" = \"Mod+Shift+2\"
-# \"window.take 3\" = \"Mod+Shift+3\"
-# \"window.take 4\" = \"Mod+Shift+4\"
-# \"window.take 5\" = \"Mod+Shift+5\"
-# \"window.take 6\" = \"Mod+Shift+6\"
-# \"window.take 7\" = \"Mod+Shift+7\"
-# \"window.take 8\" = \"Mod+Shift+8\"
-# \"window.take 9\" = \"Mod+Shift+9\"
-# \"window.send 1\" = \"\"                   # sends the window there and stays; for any workspace
-# \"workspace.toggle scratchpad\" = \"Mod+S\"      # drops in over the workspace in use, and goes again; any name will do
-# \"window.send scratchpad\" = \"Mod+Shift+S\"
-# \"workspace.next\" = \"Mod+Period\"       # of the screen in use
-# \"workspace.previous\" = \"Mod+Comma\"
-# \"workspace.last\" = \"Mod+Backtick\"     # the one in use before
-# \"workspace.overview\" = \"Mod+W\"      # a picture of every workspace to choose from
-# \"workspace.move left\" = \"\"             # the whole workspace goes to the screen that way
-# \"workspace.move down\" = \"\"
-# \"workspace.move up\" = \"\"
-# \"workspace.move right\" = \"\"
-# \"group.toggle\" = \"Mod+G\"             # a tile that several windows share, with tabs; what opens while it is in use joins it
-# \"group.next\" = \"Mod+N\"
-# \"group.previous\" = \"Mod+Shift+N\"
-# \"group.join left\" = \"\"              # shares the tile that way
-# \"group.join down\" = \"\"
-# \"group.join up\" = \"\"
-# \"group.join right\" = \"\"
-# \"group.leave\" = \"\"
-# \"mode.start group\" = \"Mod+Shift+G\"   # below
-# \"mode.start resize\" = \"Mod+R\"        # more keys until Escape, or until none was pressed for a while
-# \"mode.end\" = \"\"                       # as Escape does
-# \"tiles.shortcuts\" = \"Mod+I\"         # shows every shortcut in use; again, or Escape, and they are gone
-# \"tiles.update\" = \"\"                   # looks for a new version, and asks whether to install it
-# \"tiles.pause\" = \"Mod+Shift+P\"          # moves nothing and frees the other shortcuts, until pressed again
-# \"tiles.quit\" = \"Mod+Shift+E\"           # puts every window back and ends, also while paused
-
-# Keys that count only while a mode lasts, here the two there are. A table for each: \"mode.start <name>\" starts it.
-# [mode.resize]
-# keys = { \"window.grow left\" = \"Left, H\", \"window.grow down\" = \"Down, J\", \"window.grow up\" = \"Up, K\", \"window.grow right\" = \"Right, L\" }
-# [mode.group]
-# keys = { \"group.join left\" = \"Left, H\", \"group.join down\" = \"Down, J\", \"group.join up\" = \"Up, K\", \"group.join right\" = \"Right, L\", \"group.leave\" = \"Space\" }
-
-# [layout]
-# default = \"dwindle\"           # dwindle | master | monocle | scrolling
-# master = 55                   # 10 to 90: the large windows' share in the master layout, percent
-# masters = 1                   # 1 to 9: how many of the first windows are large there
-# side = \"left\"                 # where they are: left | right | top | bottom | centre, with the others at both sides
-# columns = 2                   # 1 to 9: how many columns of the scrolling layout are in view
-
-# [gaps]
-# inner = 8                     # 0 to 64 DIPs between windows
-# outer = 8                     # 0 to 64 DIPs to the edges of the screen or Mochi's Bar
-# alone = true                  # false: a window that is the only one to be seen has neither gaps nor a border
-
-# [mouse]
-# drag = true                   # with Mod held, anywhere in a window: the left button moves it, the right one resizes it
-# focus = false                 # true: the window that the pointer comes to gets the keyboard
-# follow = false                # true: the pointer goes along when a shortcut goes to another window
-
-# [motion]
-# windows = false               # true: windows glide to another place. On trial
-
-# [games]
-# shortcuts = false             # true: the shortcuts work also while a game has the whole screen
-
-# [updates]
-# daily = false                 # true: looks at github.com once a day for a new version, and says so. Installs nothing by itself
-
-# [workspaces]
-# separate = false              # true: every screen has its own 1 to 9, and Mod+2 stays on the screen in use
-
-# What is different about one workspace; a table for each. What is not given is as everywhere.
-# [workspace.mail]
-# screen = 1                    # where it belongs: 1 is the main one, then from left to right
-# layout = \"master\"             # the layout it begins with
-# masters = 1
-# side = \"left\"
-# columns = 2
-# gaps = { inner = 0, outer = 0, alone = false }
-# keep = true                   # there from the start, and also without a window
-
-# The first rule that fits a window decides. Give any of exe (without .exe), title and class; * is any text.
-# [[rule]]
-# exe = \"calculatorapp\"
-# do = \"float\"                  # tile | float | ignore
-# These count when the window opens. size, place and pinned have it float.
-# workspace = \"mail\"            # opens there
-# size = [900, 600]             # DIPs
-# place = \"centre\"              # centre, left, right, top, bottom, top-left, top-right, bottom-left, bottom-right
-# focus = false                 # the keyboard stays where it is
-# pinned = false                # true: on every workspace, above other windows
-";
+/// What a new tiles.toml holds: every option at its default, switched off, and what it is for.
+pub const TEMPLATE: &str = include_str!("tiles.toml");
 
 #[cfg(test)]
 mod tests {
@@ -880,8 +739,12 @@ mod tests {
             .filter_map(|line| line.strip_prefix("# ").filter(|line| line.starts_with('[') || line.contains(" = ")))
             .map(|line| format!("{line}\n"))
             .collect();
+        for line in on.lines().filter(|line| !line.starts_with('[')) {
+            assert!(line.split_once("  # ").is_some_and(|(_, about)| about.len() > 5), "what is it for? {line}");
+        }
         let written = Config::parse(&on).unwrap();
         assert_eq!(written.keys.len(), Command::DEFAULTS.len());
+        assert_eq!((&written.games, &written.numbers), (&Games::default(), &Numbers::default()));
         let sorted = |config: &Config| {
             let mut all: Vec<_> =
                 config.shortcuts().iter().map(|(hotkey, command)| format!("{command} {hotkey}")).collect();

@@ -149,6 +149,6 @@ The shell's, unchanged (`reference/mochi-guidelines.md` has them at length):
 - switched off, it creates no window, thread, timer or hook;
 - it works at 100, 150 and 200% and on two screens with different scales;
 - it works with the keyboard alone and with animations off;
-- a new setting has a default, a check that names its line, a test, and its place in `TEMPLATE` and `docs/config.md`;
+- a new setting has a default, a check that names its line, a test, and its place with a description in `core/src/tiles.toml` (`TEMPLATE`) and in `docs/config.md`;
 - whatever goes online or is stored is in `docs/privacy.md`, in the same change;
 - no budget is broken, and the ROADMAP's box is ticked only for what was tried.

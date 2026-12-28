@@ -1,0 +1,175 @@
+# tiles.toml: the settings of Mochi Tiles.
+
+# Every line that begins with a # is switched off and shows the default, or an example. To change something, take the # away from
+# that line and from the [name] of its table above it. What you save applies at once. `mochi-tiles check` says what is wrong.
+# Everything at more length: https://github.com/barttob/mochi-tiles/blob/main/docs/config.md
+# Colours, corners and motion are those of Mochi Shell: [glaze] in mochi.toml, or Mochi Tune.
+
+# mod = "Alt"                                     # what Mod stands for in [keys] and [mouse]: Alt, Win, or several, such as Win+Alt
+
+# --- Shortcuts ---
+# A line changes the shortcut of one command, and the others stay. "" switches one off, and commas are for several: "Mod+H, Mod+Left".
+# Keys are letters, digits, F1 to F24, Left, Right, Up, Down, Space, Enter, Tab, Escape, Backspace, Delete, Insert, Home, End, PageUp,
+# PageDown, Comma, Period, Minus, Plus and Backtick. Not Ctrl+Alt with a letter if your keyboard has AltGr: letters such as ą are lost.
+# [keys]
+# Going to windows
+# "window.focus left" = "Mod+H"                   # goes to the window at the left, or on to the screen there
+# "window.focus down" = "Mod+J"                   # goes to the window below, or on to the screen there
+# "window.focus up" = "Mod+K"                     # goes to the window above, or on to the screen there
+# "window.focus right" = "Mod+L"                  # goes to the window at the right, or on to the screen there
+# "window.focus floating" = "Mod+Shift+V"         # goes to the next floating window, and after the last one back to the tiles
+# "window.urgent" = "Mod+U"                       # goes to the window whose program asked for attention last; again, to the one before
+# Moving windows and changing their size
+# "window.move left" = "Mod+Shift+H"              # changes places with the window at the left, or goes to the screen there
+# "window.move down" = "Mod+Shift+J"              # changes places with the window below, or goes to the screen there
+# "window.move up" = "Mod+Shift+K"                # changes places with the window above, or goes to the screen there
+# "window.move right" = "Mod+Shift+L"             # changes places with the window at the right, or goes to the screen there
+# "window.grow right" = "Mod+Plus"                # makes the window wider, a tile or a floating one; hold it to go on
+# "window.grow left" = "Mod+Minus"                # makes it narrower
+# "window.grow down" = "Mod+Shift+Plus"           # makes it taller
+# "window.grow up" = "Mod+Shift+Minus"            # makes it lower
+# What a window is
+# "window.float" = "Mod+V"                        # takes the window out of its tile to the middle of the screen, or puts it back into one
+# "window.pin" = ""                               # has the window float on every workspace, above others; again, and it is an ordinary one
+# "window.fullscreen" = "Mod+F"                   # gives the window the whole screen but for the taskbar and Mochi's Bar, or takes it back
+# "window.close" = "Mod+Q"                        # closes the window, as its own button does
+# Layouts
+# "layout.turn" = "Mod+T"                         # puts the window and the one beside it above each other, or back
+# "layout.next" = "Mod+M"                         # uses the next layout: dwindle, master, monocle, scrolling
+# "layout.open next" = "Mod+O"                    # chooses where the next window opens: right, below, left, above, and then off; lights up the place
+# "layout.open left" = ""                         # has the next window open at the left; again, and that is off
+# "layout.open down" = ""                         # has the next window open below
+# "layout.open up" = ""                           # has the next window open above
+# "layout.open right" = ""                        # has the next window open at the right
+# "layout.use dwindle" = ""                       # each new window halves the tile in use
+# "layout.use master" = ""                        # one large window or more, and the others in a stack beside them
+# "layout.use monocle" = ""                       # one window at a time, as large as the screen
+# "layout.use scrolling" = ""                     # columns side by side, of which some are in view
+# "layout.columns more" = ""                      # has one more column in view in the scrolling layout
+# "layout.columns fewer" = ""                     # has one less in view
+# "layout.masters more" = ""                      # has one more large window in the master layout
+# "layout.masters fewer" = ""                     # has one less
+# "layout.side centre" = ""                       # where the large windows of the master layout are; also left, right, top and bottom
+# Workspaces. A name does as well as a number: "workspace.show mail". There is one as soon as you go to it, until you leave it empty
+# "workspace.show 1" = "Mod+1"                    # goes to workspace 1
+# "workspace.show 2" = "Mod+2"                    # goes to workspace 2
+# "workspace.show 3" = "Mod+3"                    # goes to workspace 3
+# "workspace.show 4" = "Mod+4"                    # goes to workspace 4
+# "workspace.show 5" = "Mod+5"                    # goes to workspace 5
+# "workspace.show 6" = "Mod+6"                    # goes to workspace 6
+# "workspace.show 7" = "Mod+7"                    # goes to workspace 7
+# "workspace.show 8" = "Mod+8"                    # goes to workspace 8
+# "workspace.show 9" = "Mod+9"                    # goes to workspace 9
+# "window.take 1" = "Mod+Shift+1"                 # takes the window to workspace 1, and goes along
+# "window.take 2" = "Mod+Shift+2"                 # takes the window to workspace 2, and goes along
+# "window.take 3" = "Mod+Shift+3"                 # takes the window to workspace 3, and goes along
+# "window.take 4" = "Mod+Shift+4"                 # takes the window to workspace 4, and goes along
+# "window.take 5" = "Mod+Shift+5"                 # takes the window to workspace 5, and goes along
+# "window.take 6" = "Mod+Shift+6"                 # takes the window to workspace 6, and goes along
+# "window.take 7" = "Mod+Shift+7"                 # takes the window to workspace 7, and goes along
+# "window.take 8" = "Mod+Shift+8"                 # takes the window to workspace 8, and goes along
+# "window.take 9" = "Mod+Shift+9"                 # takes the window to workspace 9, and goes along
+# "window.send 1" = ""                            # sends the window to workspace 1, and stays; any other number or name will do
+# "workspace.toggle scratchpad" = "Mod+S"         # has workspace scratchpad drop in over the one in use, or go again; any name will do
+# "window.send scratchpad" = "Mod+Shift+S"        # sends the window to the scratchpad
+# "workspace.next" = "Mod+Period"                 # goes to the next workspace of the screen in use
+# "workspace.previous" = "Mod+Comma"              # goes to the one before it
+# "workspace.last" = "Mod+Backtick"               # goes to the workspace that was in use before
+# "workspace.overview" = "Mod+W"                  # shows a picture of every workspace to choose from
+# "workspace.move left" = ""                      # moves the whole workspace to the screen at the left
+# "workspace.move down" = ""                      # moves it to the screen below
+# "workspace.move up" = ""                        # moves it to the screen above
+# "workspace.move right" = ""                     # moves it to the screen at the right
+# Groups: windows that share a tile, with tabs above it
+# "group.toggle" = "Mod+G"                        # makes the window a group, which what opens then joins; or gives each of its windows its own tile
+# "group.next" = "Mod+N"                          # goes to the next tab
+# "group.previous" = "Mod+Shift+N"                # goes to the tab before it
+# "group.join left" = ""                          # has the window share the tile at the left
+# "group.join down" = ""                          # has it share the tile below
+# "group.join up" = ""                            # has it share the tile above
+# "group.join right" = ""                         # has it share the tile at the right
+# "group.leave" = ""                              # has the window leave its group for a tile of its own
+# Modes, whose keys are below
+# "mode.start group" = "Mod+Shift+G"              # has the keys of [mode.group] count; again, and they do not
+# "mode.start resize" = "Mod+R"                   # has the keys of [mode.resize] count; again, and they do not
+# "mode.end" = ""                                 # ends the mode, as Escape does
+# Mochi Tiles itself
+# "tiles.shortcuts" = "Mod+I"                     # shows every shortcut in use; again, or Escape, and the list is gone
+# "tiles.update" = ""                             # looks for a new version, and asks whether to install it
+# "tiles.pause" = "Mod+Shift+P"                   # moves nothing and frees every shortcut but this and the next; again, to go on
+# "tiles.quit" = "Mod+Shift+E"                    # puts every window back and ends, also while paused
+
+# --- Modes ---
+# Keys that count only while a mode lasts, and need no Mod. It ends with Escape, or by itself 5 seconds after the last of its keys.
+# For one of your own, make a table [mode.<name>.keys] and give "mode.start <name>" a shortcut in [keys].
+# [mode.resize.keys]
+# "window.grow left" = "Left, H"                  # makes the window narrower
+# "window.grow down" = "Down, J"                  # makes it taller
+# "window.grow up" = "Up, K"                      # makes it lower
+# "window.grow right" = "Right, L"                # makes it wider
+
+# [mode.group.keys]
+# "group.join left" = "Left, H"                   # shares the tile at the left
+# "group.join down" = "Down, J"                   # shares the tile below
+# "group.join up" = "Up, K"                       # shares the tile above
+# "group.join right" = "Right, L"                 # shares the tile at the right
+# "group.leave" = "Space"                         # leaves the group
+
+# --- How windows are arranged ---
+# [layout]
+# default = "dwindle"             # the layout a workspace begins with: dwindle, master, monocle or scrolling
+# master = 55                     # 10 to 90: how much of the screen the large windows of the master layout get, percent
+# masters = 1                     # 1 to 9: how many of the first windows are large in the master layout
+# side = "left"                   # where those are: left, right, top, bottom, or centre with the others at both sides
+# columns = 2                     # 1 to 9: how many columns of the scrolling layout are in view
+
+# The room around windows, in DIPs: pixels at 100%, and more on a screen that is scaled.
+# [gaps]
+# inner = 8                       # 0 to 64: between windows
+# outer = 8                       # 0 to 64: to the edges of the screen, or to Mochi's Bar
+# alone = true                    # false: a tile that is the only one to be seen has neither gaps nor a border
+
+# --- The mouse ---
+# [mouse]
+# drag = true                     # with Mod held, anywhere in a window: the left button moves it, the right one resizes it
+# focus = false                   # true: the window that the pointer comes to gets the keyboard, without a click
+# follow = false                  # true: the pointer goes along when a shortcut goes to another window, workspace or screen
+
+# --- Motion, games and updates ---
+# [motion]
+# windows = false                 # true: tiles glide to their new place. On trial; not with animations off in Windows or in Mochi
+
+# [games]
+# shortcuts = false               # true: the shortcuts work also while a game has the whole screen; false: the game gets the keys
+
+# [updates]
+# daily = false                   # true: looks at github.com once a day for a new version, and says so. It never installs by itself
+
+# --- Workspaces ---
+# [workspaces]
+# separate = false                # true: every screen has its own 1 to 9, and Mod+2 stays on the screen in use; 2:3 is number 3 of screen 2
+
+# What is different about one workspace, here mail. Make a table for each; what you leave out is as everywhere.
+# [workspace.mail]
+# screen = 1                      # the screen it belongs to: 1 is the main one, then from left to right. Not for a number with separate ones
+# layout = "master"               # the layout it begins with: dwindle, master, monocle or scrolling
+# masters = 1                     # 1 to 9: how many windows are large in its master layout
+# side = "left"                   # where those are: left, right, top, bottom or centre
+# columns = 2                     # 1 to 9: how many columns are in view in its scrolling layout
+# gaps = { inner = 0, outer = 0, alone = false }  # its own gaps, as in [gaps], or only some of them
+# keep = true                     # true: it is there from the start, and also without a window
+
+# --- Rules for certain windows ---
+# The first rule that fits a window decides. Make a [[rule]] for each. `mochi-tiles why` says what decided about every open window,
+# and the names of their programs. Give at least one of exe, title and class; * stands for any text, and case does not matter.
+# [[rule]]
+# exe = "calculatorapp"           # the file name of the program, without .exe
+# title = "*"                     # the title of the window
+# class = "*"                     # the class of the window, a name that its program gave it
+# do = "float"                    # tile; float: it keeps its own place; or ignore: it is left alone altogether
+# The others count once, when the window opens. With size, place or pinned it floats.
+# workspace = "mail"              # the workspace it opens on; you go along
+# size = [900, 600]               # its width and height, each 50 to 10000 DIPs
+# place = "centre"                # where: centre, left, right, top, bottom, top-left, top-right, bottom-left or bottom-right
+# focus = false                   # false: the keyboard stays where it is, and so does the workspace shown
+# pinned = false                  # true: it is on every workspace, above other windows. Not together with workspace
