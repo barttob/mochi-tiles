@@ -1459,10 +1459,33 @@ impl World {
         }
     }
 
-    /// Gives the window in use a larger share along `axis`, or with a negative `by` a smaller one.
+    /// Gives the window in use a larger share along `axis`, or with a negative `by` a smaller one. One that floats gets larger
+    /// by that share of its screen, around its middle. False when nothing changes.
     pub fn grow(&mut self, axis: Axis, by: f32) -> bool {
-        let (here, room) = self.here();
-        here.grow(axis, by, &room)
+        let Some((id, place)) = self.focused().and_then(|id| Some((id, self.current().workspace.floats(id)?))) else {
+            let (here, room) = self.here();
+            return here.grow(axis, by, &room);
+        };
+        if self.is_fullscreen(id) {
+            return false;
+        }
+        let work = self.current().screen.work;
+        let least = self.here().1.least(id);
+        let new = match axis {
+            Axis::Across => {
+                let (x, width) = resized((place.x, place.width), by, least.0, (work.x, work.width));
+                Rect { x, width, ..place }
+            }
+            Axis::Down => {
+                let (y, height) = resized((place.y, place.height), by, least.1, (work.y, work.height));
+                Rect { y, height, ..place }
+            }
+        };
+        new != place && self.current_mut().moved(id, new)
+    }
+
+    fn current_mut(&mut self) -> &mut Workspace {
+        &mut self.desks[self.current].workspace
     }
 
     /// Turns the split the window in use is in. False when it is in none.
@@ -1641,6 +1664,16 @@ pub(crate) fn plain(name: &str) -> String {
 pub(crate) fn order(name: &str) -> (usize, u32, String) {
     let number = numbered(name).or_else(|| Some((1, name.parse().ok()?)));
     number.map_or_else(|| (usize::MAX, 0, name.to_lowercase()), |(screen, number)| (screen, number, String::new()))
+}
+
+/// A stretch of a floating window, its start and size, made larger by a share of `space`, or smaller down to `least`. It stays around its
+/// middle, and inside if it was. What is larger or smaller than it may be already does not jump.
+fn resized((start, size): (i32, i32), by: f32, least: i32, space: (i32, i32)) -> (i32, i32) {
+    let step = (space.1 as f32 * by) as i32;
+    let new = if step > 0 { (size + step).min(space.1.max(size)) } else { (size + step).max(least.min(size)) };
+    let at = start - (new - size) / 2;
+    let was_inside = start >= space.0 && start + size <= space.0 + space.1;
+    (if was_inside { at.min(space.0 + space.1 - new).max(space.0) } else { at }, new)
 }
 
 /// Where a floating window goes when its screen changes from `from` to `to`: nowhere while it can still be taken
@@ -1920,6 +1953,34 @@ mod tests {
         assert!(w.shift(Dir::Right), "one that floats goes over at once");
         assert!(at(&w, 2).x >= 0 && (at(&w, 2).width, at(&w, 2).height) == (place.width, place.height));
         assert_eq!(w.focused(), Some(2));
+    }
+
+    #[test]
+    fn a_floating_window_gets_larger_around_its_middle() {
+        let mut w = world();
+        w.open(1, "A", Rect::default(), false);
+        let tile = at(&w, 1);
+        w.open(2, "A", Rect::new(1000, 400, 800, 600), true);
+        w.set_smallest(2, (700, 0));
+        // 5% of 3440 and of 1404.
+        assert!(w.grow(Axis::Across, 0.05) && at(&w, 2) == Rect::new(914, 400, 972, 600));
+        assert!(w.grow(Axis::Down, 0.05) && at(&w, 2) == Rect::new(914, 365, 972, 670));
+        assert!(w.grow(Axis::Across, -0.05) && w.grow(Axis::Down, -0.05));
+        assert_eq!(at(&w, 2), Rect::new(1000, 400, 800, 600), "and back again");
+        assert!(w.grow(Axis::Across, -0.05) && at(&w, 2).width == 700, "its program takes no less");
+        assert!(!w.grow(Axis::Across, -0.05) && w.is_floating(2));
+        assert_eq!(at(&w, 1), tile, "the tiles stay");
+
+        w.moved(2, Rect::new(2700, 400, 700, 600));
+        assert!(w.grow(Axis::Across, 0.05) && at(&w, 2).right() == 3440, "it stays on its screen");
+        while w.grow(Axis::Across, 0.05) {}
+        assert_eq!((at(&w, 2).x, at(&w, 2).width), (0, 3440));
+        // Partly outside, where its user put it, it is not pulled in; nor made larger when it is to be smaller.
+        w.moved(2, Rect::new(-300, 400, 800, 100));
+        assert!(w.grow(Axis::Across, 0.05) && at(&w, 2).x == -386);
+        assert!(!w.grow(Axis::Down, -0.05) && at(&w, 2).height == 100);
+        w.toggle_fullscreen();
+        assert!(!w.grow(Axis::Across, 0.05), "with the whole screen there is nothing to give");
     }
 
     #[test]

@@ -31,7 +31,7 @@ command is taken from the default that had it. Several for one command have comm
 | `window.focus floating` | Mod+Shift+V | goes to the next floating window of the workspace, and after the last one back to the tiles |
 | `window.urgent` | Mod+U | goes to the window whose program asked for attention last, on whatever workspace; again, to the one before |
 | `window.move left` (`down`, `up`, `right`) | Mod+Shift+H (J, K, L) | changes places with the window that way, or goes to the next screen |
-| `window.grow right`, `window.grow left` | Mod+Plus, Mod+Minus | wider, narrower; hold it to go on |
+| `window.grow right`, `window.grow left` | Mod+Plus, Mod+Minus | wider, narrower; hold it to go on. A floating window too, around its middle |
 | `window.grow down`, `window.grow up` | Mod+Shift+Plus, Mod+Shift+Minus | taller, lower |
 | `window.float` | Mod+V | takes the window out of its tile, to the middle of the screen and no larger than 60% of it; or puts it back into one. One that floats only because there was no room gets a tile by itself when another window closes or goes elsewhere, unless you moved it |
 | `window.pin` | none | has the window float on every workspace, above others; again, and it is an ordinary one |

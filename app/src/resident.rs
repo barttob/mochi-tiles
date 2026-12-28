@@ -862,8 +862,18 @@ impl Run {
                     Dir::Down => (Axis::Down, GROW),
                     Dir::Up => (Axis::Down, -GROW),
                 };
+                let floats = self.world.focused().filter(|id| self.world.is_floating(*id));
+                if let Some(id) = floats {
+                    self.find_floating(id)?;
+                }
                 if !self.world.grow(axis, by) {
-                    return Err("it shares no room with another window that way".into());
+                    let says = "it shares no room with another window that way";
+                    return Err(
+                        if floats.is_some() { "it is as large or small as it can be that way" } else { says }.into()
+                    );
+                }
+                if let Some(id) = floats {
+                    self.keep_floating(id);
                 }
             }
             Command::Group => {
@@ -1764,6 +1774,28 @@ impl Run {
                 self.reasons.insert(id, Reason::Strayed);
             }
         }
+    }
+
+    /// Before a floating window gets another size from here: has the world know where it is, if somebody else moved it since. Says why
+    /// when it cannot be resized.
+    fn find_floating(&mut self, id: Id) -> Result<(), String> {
+        let window = WindowId::from_raw(id);
+        if !limits::is_resizable(window) {
+            return Err("this window has a fixed size".into());
+        }
+        if state::look(window).is_ok_and(|now| now.maximised) {
+            return Err("it is maximised".into());
+        }
+        self.ask_smallest(id, false);
+        let known = self.world.places().into_iter().find(|(other, _)| *other == id).map(|(_, place)| place);
+        // While the Mover still takes it there, as when a key is held, what the world has is newer.
+        let is_there = self.settled.get(&id).is_none_or(|(asked, _)| Some(*asked) == known);
+        if is_there && let Some(now) = placement::frame(window).filter(|now| Some(*now) != known) {
+            self.world.moved(id, now);
+        }
+        // What is heard of the step before must not hold up this one.
+        self.heard.moved.borrow_mut().remove(&id);
+        Ok(())
     }
 
     /// The user gave a floating window its place, which it keeps from now on.
